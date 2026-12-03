@@ -233,6 +233,49 @@ export async function setOnlineLibrary(
   };
 }
 
+export interface ChapterCacheJob {
+  comicId: string;
+  kind: string;
+  status: string;
+  total: number;
+  done: number;
+  failed: number;
+  message?: string;
+  startedAt?: string;
+  updatedAt?: string;
+}
+
+export interface ChapterCacheStatus {
+  cachedCount: number;
+  cached: number[];
+  job: ChapterCacheJob | null;
+}
+
+export async function fetchChapterCacheStatus(virtualId: string): Promise<ChapterCacheStatus> {
+  return apiClient.get<ChapterCacheStatus>(
+    `/api/sources/chapters/cache/${encodeURIComponent(virtualId)}`,
+  );
+}
+
+export async function startChapterCache(
+  virtualId: string,
+  mode: "initial" | "around" | "all",
+  from = 0,
+): Promise<{ job: ChapterCacheJob }> {
+  return apiClient.post<{ job: ChapterCacheJob }>(
+    `/api/sources/chapters/cache/${encodeURIComponent(virtualId)}`,
+    { mode, from },
+  );
+}
+
+export async function cancelChapterCache(virtualId: string): Promise<void> {
+  await apiClient.delete(`/api/sources/chapters/cache/${encodeURIComponent(virtualId)}`);
+}
+
+export async function clearChapterCache(virtualId: string): Promise<void> {
+  await apiClient.delete(`/api/sources/chapters/cache/${encodeURIComponent(virtualId)}/all`);
+}
+
 export async function fetchOnlineLibraryCount(): Promise<number> {
   const response = await apiClient.get<{ count: number }>("/api/sources/library/count");
   return response.count || 0;

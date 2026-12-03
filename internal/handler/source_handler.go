@@ -657,12 +657,116 @@ func (h *SourceHandler) SetOnlineLibrary(c *gin.Context) {
 		}
 		response["cached"] = cached
 		response["meta"] = meta
+		// Warm the first chapters in the background. Adding a book must stay
+		// fast, so this is deliberately fire-and-forget.
+		if cached && meta.ChapterCount > 0 {
+			source.StartInitialCache(id, instanceID, bookRef, h.manager)
+		}
 	}
 	if err := store.SetOnlineComicInLibrary(id, *payload.InLibrary); err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "Online book not found"})
 		return
 	}
 	c.JSON(http.StatusOK, response)
+}
+
+// ChapterCacheStatus reports how many chapter bodies are cached and the
+// progress of the current background prefetch job.
+func (h *SourceHandler) ChapterCacheStatus(c *gin.Context) {
+	id := c.Param("id")
+	if _, _, ok := source.ParseVirtualID(id); !ok {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid online book id"})
+		return
+	}
+	indexes, err := store.CachedChapterIndexes(id)
+	if err != nil {
+		sourceError(c, err)
+		return
+	}
+	job := source.PrefetchStatus(id)
+	c.JSON(http.StatusOK, gin.H{
+		"cachedCount": len(indexes),
+		"cached":      indexes,
+		"job":         job,
+	})
+}
+
+// StartChapterCache starts a background job that caches chapters. Modes:
+// "initial" (first 20), "around" (current + next 20), "all" (whole book).
+func (h *SourceHandler) StartChapterCache(c *gin.Context) {
+	id := c.Param("id")
+	instanceID, bookRef, ok := source.ParseVirtualID(id)
+	if !ok {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid online book id"})
+		return
+	}
+	var payload struct {
+		Mode string `json:"mode"`
+		From int    `json:"from"`
+		All  bool   `json:"all"`
+	}
+	_ = c.ShouldBindJSON(&payload)
+	mode := payload.Mode
+	if payload.All {
+		mode = "all"
+	}
+	if mode == "" {
+		mode = "initial"
+	}
+	var job store.OnlineCacheJob
+	switch mode {
+	case "initial":
+		job = source.StartInitialCache(id, instanceID, bookRef, h.manager)
+	case "around":
+		job = source.StartAroundCache(id, instanceID, bookRef, payload.From, 1<<20, h.manager)
+	case "all":
+		total := 0
+		if meta, _ := store.LoadOnlineMeta(id); meta != nil {
+			total = meta.ChapterCount
+		}
+		if total <= 0 {
+			if manifest, mErr := h.manager.Manifest(c.Request.Context(), instanceID, bookRef); mErr == nil && manifest != nil {
+				total = len(manifest.Items)
+			}
+		}
+		if total <= 0 {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "章节数未知，无法缓存全本"})
+			return
+		}
+		job = source.StartAllCache(id, instanceID, bookRef, total, h.manager)
+	default:
+		c.JSON(http.StatusBadRequest, gin.H{"error": "unknown cache mode"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"job": job})
+}
+
+// CancelChapterCache stops the current prefetch job without deleting chapters
+// that are already cached.
+func (h *SourceHandler) CancelChapterCache(c *gin.Context) {
+	id := c.Param("id")
+	if _, _, ok := source.ParseVirtualID(id); !ok {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid online book id"})
+		return
+	}
+	cancelled := source.CancelPrefetch(id)
+	c.JSON(http.StatusOK, gin.H{"cancelled": cancelled})
+}
+
+// ClearChapterCache removes all cached chapter bodies for one book.
+func (h *SourceHandler) ClearChapterCache(c *gin.Context) {
+	id := c.Param("id")
+	if _, _, ok := source.ParseVirtualID(id); !ok {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid online book id"})
+		return
+	}
+	source.CancelPrefetch(id)
+	if err := store.ClearOnlineChapters(id); err != nil {
+		sourceError(c, err)
+		return
+	}
+	_ = store.ClearCacheJob(id)
+	c.JSON(http.StatusOK, gin.H{"success": true})
 }
 
 func (h *SourceHandler) CacheStats(c *gin.Context) {

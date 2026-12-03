@@ -8,6 +8,8 @@ import {
   BookOpen,
   Check,
   CloudOff,
+  Download,
+  HardDrive,
   Layers,
   Loader2,
   Play,
@@ -19,9 +21,13 @@ import { useToast } from "@/components/Toast";
 import { apiPath } from "@/lib/base-path";
 import { onlineComicId } from "@/lib/online-id";
 import {
+  cancelChapterCache,
+  fetchChapterCacheStatus,
   fetchOnlineAlternatives,
   fetchOnlineBook,
   setOnlineLibrary,
+  startChapterCache,
+  type ChapterCacheStatus,
   type OnlineBookDetail,
   type SourceHit,
 } from "@/api/sources";
@@ -40,6 +46,8 @@ export default function OnlineBookDetailPage() {
   const [alternatives, setAlternatives] = useState<SourceHit[]>([]);
   const [sourcesLoading, setSourcesLoading] = useState(false);
   const [sourcesSearched, setSourcesSearched] = useState(false);
+  const [cacheStatus, setCacheStatus] = useState<ChapterCacheStatus | null>(null);
+  const [cacheBusy, setCacheBusy] = useState(false);
 
   const load = useCallback(async (refresh = false) => {
     if (!bookId) return;
@@ -75,6 +83,61 @@ export default function OnlineBookDetailPage() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  // Cache progress is polled only while a background job is running.
+  useEffect(() => {
+    if (!bookId) return;
+    let cancelled = false;
+    const refresh = () => {
+      fetchChapterCacheStatus(bookId)
+        .then((status) => {
+          if (!cancelled) setCacheStatus(status);
+        })
+        .catch(() => undefined);
+    };
+    refresh();
+    const timer = window.setInterval(refresh, 2000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [bookId]);
+
+  const handleCacheAll = useCallback(async () => {
+    if (!bookId || cacheBusy) return;
+    if ((detail?.book?.type || detail?.meta?.type) === "comic") {
+      const confirmed = window.confirm(
+        "漫画全本缓存会下载大量图片，可能占用较多磁盘空间且耗时较长。确定继续吗？",
+      );
+      if (!confirmed) return;
+    }
+    setCacheBusy(true);
+    try {
+      await startChapterCache(bookId, "all");
+      const status = await fetchChapterCacheStatus(bookId);
+      setCacheStatus(status);
+      toast.success("已开始后台缓存，可继续浏览其它页面");
+    } catch (cacheError) {
+      toast.error(cacheError instanceof Error ? cacheError.message : "启动缓存失败");
+    } finally {
+      setCacheBusy(false);
+    }
+  }, [bookId, cacheBusy, toast, detail]);
+
+  const handleCancelCache = useCallback(async () => {
+    if (!bookId || cacheBusy) return;
+    setCacheBusy(true);
+    try {
+      await cancelChapterCache(bookId);
+      const status = await fetchChapterCacheStatus(bookId);
+      setCacheStatus(status);
+      toast.success("已取消缓存任务");
+    } catch (cacheError) {
+      toast.error(cacheError instanceof Error ? cacheError.message : "取消失败");
+    } finally {
+      setCacheBusy(false);
+    }
+  }, [bookId, cacheBusy, toast]);
 
   const book = detail?.book;
   const meta = detail?.meta;
@@ -257,6 +320,68 @@ export default function OnlineBookDetailPage() {
               {meta?.cachedAt && (
                 <p className="mt-1 text-xs text-muted/70">信息缓存于 {new Date(meta.cachedAt).toLocaleString()}</p>
               )}
+            </section>
+
+            <section className="rounded-2xl border border-border bg-card p-5">
+              <div className="flex flex-wrap items-center gap-2">
+                <HardDrive className="h-4 w-4 text-accent" />
+                <h3 className="text-sm font-semibold text-foreground">离线缓存</h3>
+                <span className="text-xs text-muted">
+                  已缓存 {cacheStatus?.cachedCount ?? 0}{chapterCount > 0 ? ` / ${chapterCount}` : ""} 章
+                </span>
+                {(cacheStatus?.job?.status === "running" ||
+                  cacheStatus?.job?.status === "done" ||
+                  cacheStatus?.job?.status === "cancelled" ||
+                  cacheStatus?.job?.status === "failed") && (
+                  <span className="text-xs text-muted">
+                    · {cacheStatus?.job?.kind === "all" ? "全本" : cacheStatus?.job?.kind === "initial" ? "新书预取" : "阅读预取"}{" "}
+                    {cacheStatus?.job?.status === "running"
+                      ? `${cacheStatus.job.done}/${cacheStatus.job.total}`
+                      : cacheStatus?.job?.status === "done"
+                        ? "已完成"
+                        : cacheStatus?.job?.status === "cancelled"
+                          ? "已取消"
+                          : "部分失败"}
+                  </span>
+                )}
+              </div>
+              {cacheStatus?.job?.status === "running" && cacheStatus.job.total > 0 && (
+                <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-muted/20">
+                  <div
+                    className="h-full rounded-full bg-accent transition-all"
+                    style={{ width: `${Math.min(100, (cacheStatus.job.done / cacheStatus.job.total) * 100)}%` }}
+                  />
+                </div>
+              )}
+              <div className="mt-4 flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => void handleCacheAll()}
+                  disabled={cacheBusy || chapterCount <= 0}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-3 py-1.5 text-xs text-accent-foreground disabled:opacity-40"
+                >
+                  {cacheBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
+                  缓存全本
+                </button>
+                {cacheStatus?.job?.status === "running" && (
+                  <button
+                    type="button"
+                    onClick={() => void handleCancelCache()}
+                    disabled={cacheBusy}
+                    className="rounded-lg border border-border px-3 py-1.5 text-xs text-muted transition hover:border-accent hover:text-accent disabled:opacity-40"
+                  >
+                    取消任务
+                  </button>
+                )}
+              </div>
+              {type === "comic" && (
+                <p className="mt-3 text-xs leading-5 text-muted">
+                  漫画章节包含大量图片，全本缓存可能耗时较久并占用较多磁盘空间。
+                </p>
+              )}
+              <p className="mt-2 text-xs leading-5 text-muted/70">
+                加入书库后自动缓存前 20 章；阅读时会在后台继续缓存当前及后续 20 章。章节目录中的「已缓存」标识表示可直接离线阅读。
+              </p>
             </section>
 
             <section className="rounded-2xl border border-border bg-card p-5">

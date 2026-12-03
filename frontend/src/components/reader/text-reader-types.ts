@@ -41,6 +41,7 @@ export interface ChapterInfo {
   level?: number;
   parentIndex?: number;
   hasChildren?: boolean;
+  cached?: boolean;
 }
 
 export interface TextReaderViewProps {

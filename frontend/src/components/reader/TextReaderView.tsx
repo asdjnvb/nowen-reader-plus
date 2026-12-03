@@ -2707,6 +2707,14 @@ export default function TextReaderView({
                         {bookmarks.some(b => b.chapterIndex === i) && (
                           <Bookmark className="ml-1 inline-block h-3 w-3 fill-amber-500 text-amber-500" />
                         )}
+                        {ch.cached && (
+                          <span
+                            title={locale === "zh-CN" ? "本章已缓存，可离线阅读" : "Cached for offline reading"}
+                            className="ml-1.5 inline-block rounded bg-emerald-500/15 px-1 py-px align-middle text-[9px] leading-tight text-emerald-600 dark:text-emerald-400"
+                          >
+                            {locale === "zh-CN" ? "已缓存" : "cached"}
+                          </span>
+                        )}
                         {showSummaries && chapterSummaries[i] && (
                           <span className={`mt-0.5 block text-[10px] leading-tight ${
                             isDark ? "text-purple-400/60" : "text-purple-500/60"

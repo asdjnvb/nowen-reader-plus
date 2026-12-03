@@ -127,6 +127,7 @@ type onlinePageInfo struct {
 	Level       *int   `json:"level,omitempty"`
 	ParentIndex *int   `json:"parentIndex,omitempty"`
 	HasChildren bool   `json:"hasChildren,omitempty"`
+	Cached      bool   `json:"cached,omitempty"`
 }
 
 // serveOnlinePages answers /api/comics/:id/pages for virtual IDs.
@@ -161,6 +162,7 @@ func serveOnlinePages(c *gin.Context, id string) bool {
 	}
 	_ = store.UpsertOnlineComic(id, book.Title, book.Title, book.Author, book.Description,
 		book.CoverURL, book.Type, sourceName, len(manifest.Items))
+	cachedChapters, _ := store.CachedChapterIndexes(id)
 	pages := make([]onlinePageInfo, len(manifest.Items))
 	for i, item := range manifest.Items {
 		name := item.Title
@@ -170,7 +172,7 @@ func serveOnlinePages(c *gin.Context, id string) bool {
 		if name == "" {
 			name = fmt.Sprintf("%d", i+1)
 		}
-		pi := onlinePageInfo{Index: i, Name: name, Title: item.Title}
+		pi := onlinePageInfo{Index: i, Name: name, Title: item.Title, Cached: cachedChapters[i]}
 		if isNovel {
 			pi.URL = fmt.Sprintf("/api/comics/%s/chapter/%d", id, i)
 			level := 0
@@ -241,12 +243,45 @@ func serveOnlinePageImage(c *gin.Context, id string, pageIndex int) bool {
 	return true
 }
 
+// cachedChapterResponse renders a cached chapter body into the same payload
+// the live fetch path returns, so the reader cannot tell the difference.
+func cachedChapterResponse(instanceID string, payload *store.OnlineChapterPayload) gin.H {
+	title := payload.Title
+	if title == "" {
+		title = "正文"
+	}
+	if len(payload.Images) > 0 {
+		var builder strings.Builder
+		for _, image := range payload.Images {
+			builder.WriteString(`<img src="`)
+			builder.WriteString(onlineProxyURL(instanceID, image, ""))
+			builder.WriteString(`" style="max-width:100%;height:auto" />`)
+		}
+		return gin.H{"content": builder.String(), "title": title, "mimeType": "text/html", "cached": true}
+	}
+	mimeType := payload.MediaType
+	if !strings.Contains(strings.ToLower(mimeType), "html") {
+		mimeType = "text/plain"
+	}
+	return gin.H{"content": payload.Text, "title": title, "mimeType": mimeType, "cached": true}
+}
+
 // serveOnlineChapter answers /api/comics/:id/chapter/:index for virtual IDs.
 func serveOnlineChapter(c *gin.Context, id string, chapterIndex int) bool {
 	instanceID, bookRef, ok := onlineAccess(c, id)
 	if !ok {
 		return true
 	}
+	reload := c.Query("reload") != ""
+	if reload {
+		// "重新加载本章": drop the cached copy and fetch upstream again.
+		_ = store.DeleteOnlineChapter(id, chapterIndex)
+		c.Header("Cache-Control", "no-store")
+	} else if payload, hit := store.LoadOnlineChapter(id, chapterIndex); hit {
+		c.JSON(http.StatusOK, cachedChapterResponse(instanceID, payload))
+		return true
+	}
+
 	manifest, err := source.DefaultManager.Manifest(c.Request.Context(), instanceID, bookRef)
 	if err != nil {
 		sourceError(c, err)
@@ -257,12 +292,9 @@ func serveOnlineChapter(c *gin.Context, id string, chapterIndex int) bool {
 		return true
 	}
 	item := manifest.Items[chapterIndex]
-	reload := c.Query("reload") != ""
 	var content *source.Content
 	if reload {
-		// "重新加载本章": drop the cached copy and fetch upstream again.
 		content, err = source.DefaultManager.RefreshContent(c.Request.Context(), instanceID, bookRef, item.Ref)
-		c.Header("Cache-Control", "no-store")
 	} else {
 		content, err = source.DefaultManager.Content(c.Request.Context(), instanceID, bookRef, item.Ref)
 	}
@@ -274,6 +306,15 @@ func serveOnlineChapter(c *gin.Context, id string, chapterIndex int) bool {
 	if title == "" {
 		title = item.ID
 	}
+	// Mirror the freshly read chapter so the next visit is a local read.
+	_ = store.SaveOnlineChapter(id, chapterIndex, store.OnlineChapterPayload{
+		Title: title, Text: content.Text, Images: content.Images, MediaType: content.MediaType,
+	})
+
+	// Warm the following chapters in the background; this never delays the
+	// current page render.
+	source.StartAroundCache(id, instanceID, bookRef, chapterIndex, len(manifest.Items), source.DefaultManager)
+
 	mimeType := content.MediaType
 	if len(content.Images) > 0 {
 		var builder strings.Builder

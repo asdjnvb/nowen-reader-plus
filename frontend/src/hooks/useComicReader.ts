@@ -16,6 +16,7 @@ interface PagesResponse {
     level?: number;
     parentIndex?: number;
     hasChildren?: boolean;
+    cached?: boolean;
   }[];
   isNovel?: boolean;
   isPdf?: boolean;

@@ -521,6 +521,38 @@ var Migrations = []Migration{
 			 ON "Comic"("contentType") WHERE "onlineMeta" != '';`,
 		}, "\n"),
 	},
+	{
+		Version:     52,
+		Description: "Persistent online chapter cache and cancellation-aware prefetch jobs",
+		SQL: strings.Join([]string{
+			`CREATE TABLE IF NOT EXISTS "OnlineChapterCache" (
+				"comicId" TEXT NOT NULL,
+				"chapterIndex" INTEGER NOT NULL,
+				"title" TEXT NOT NULL DEFAULT '',
+				"mimeType" TEXT NOT NULL DEFAULT '',
+				"size" INTEGER NOT NULL DEFAULT 0,
+				"cachedAt" TEXT NOT NULL DEFAULT '',
+				PRIMARY KEY ("comicId", "chapterIndex")
+			);`,
+			`CREATE INDEX IF NOT EXISTS "OnlineChapterCache_comic_idx" ON "OnlineChapterCache"("comicId");`,
+			`CREATE TABLE IF NOT EXISTS "OnlineCacheJob" (
+				"comicId" TEXT PRIMARY KEY,
+				"kind" TEXT NOT NULL DEFAULT '',
+				"status" TEXT NOT NULL DEFAULT '',
+				"total" INTEGER NOT NULL DEFAULT 0,
+				"done" INTEGER NOT NULL DEFAULT 0,
+				"failed" INTEGER NOT NULL DEFAULT 0,
+				"message" TEXT NOT NULL DEFAULT '',
+				"startedAt" TEXT NOT NULL DEFAULT '',
+				"updatedAt" TEXT NOT NULL DEFAULT ''
+			);`,
+			// A restart kills every in-flight goroutine; mark stale jobs as
+			// cancelled so the UI never shows a permanently running progress bar.
+			`UPDATE "OnlineCacheJob" SET "status" = 'cancelled',
+			 "message" = 'interrupted by server restart', "updatedAt" = CURRENT_TIMESTAMP
+			 WHERE "status" = 'running';`,
+		}, "\n"),
+	},
 }
 
 // ensureMigrationsTable creates the migrations tracking table.
