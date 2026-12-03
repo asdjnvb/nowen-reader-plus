@@ -15,11 +15,31 @@ if (!existsSync(src)) {
 
 // Clean destination
 if (existsSync(dest)) {
-  rmSync(dest, { recursive: true });
+  rmSync(dest, { recursive: true, force: true });
 }
 mkdirSync(dest, { recursive: true });
 
-// Copy
-cpSync(src, dest, { recursive: true });
+// Copy. Windows occasionally reports EIO here when an antivirus scanner or a
+// still-running dev server holds a handle inside the folder; a short pause and
+// a retry clears it. Without the retry the destination is left empty and the
+// Go build fails on the go:embed pattern, which is a very confusing failure.
+function sleepSync(ms) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+let copied = false;
+for (let attempt = 1; attempt <= 4 && !copied; attempt += 1) {
+  try {
+    cpSync(src, dest, { recursive: true });
+    copied = true;
+  } catch (error) {
+    console.warn(`⚠️  copy attempt ${attempt} failed (${error.code || error.message})`);
+    if (attempt === 4) {
+      console.error("❌ Could not copy the build into web/dist. Stop the running server and retry.");
+      throw error;
+    }
+    sleepSync(400 * attempt);
+  }
+}
 
 console.log("✅ Frontend build copied to web/dist/");

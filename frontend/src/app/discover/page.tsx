@@ -1,115 +1,79 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { BookOpen, Compass, Globe2, Loader2 } from "lucide-react";
+import { ChevronRight, Compass, Globe2, Loader2, RefreshCw, ShieldAlert } from "lucide-react";
 import { PageContent, PageHeader } from "@/components/PageHeader";
 import { useToast } from "@/components/Toast";
-import { apiPath } from "@/lib/base-path";
-import { onlineComicId } from "@/lib/online-id";
-import {
-  exploreSource,
-  fetchExploreCategories,
-  fetchSourceCatalog,
-  type ExploreCategory,
-  type SourceBook,
-  type SourceInstance,
-} from "@/api/sources";
+import { fetchSourceCatalog, type SourceInstance } from "@/api/sources";
 
+function hostOf(baseUrl?: string): string {
+  if (!baseUrl) return "";
+  try {
+    return new URL(baseUrl).host;
+  } catch {
+    return baseUrl;
+  }
+}
+
+const CAPABILITY_LABELS: Record<string, string> = {
+  search: "搜索",
+  detail: "详情",
+  manifest: "目录",
+  content: "正文",
+  explore: "发现",
+  image: "图片代理",
+};
+
+/**
+ * 发现首页：每个网站一张卡片，点进去才是该书源自己的发现页。
+ * 早先这里会自动选中第一个书源并直接展示书籍，分类抓取失败时整页就空白了。
+ */
 export default function DiscoverPage() {
   const toast = useToast();
   const [instances, setInstances] = useState<SourceInstance[]>([]);
-  const [instanceId, setInstanceId] = useState("");
-  const [categories, setCategories] = useState<ExploreCategory[]>([]);
-  const [categoryIndex, setCategoryIndex] = useState(0);
-  const [books, setBooks] = useState<SourceBook[]>([]);
-  const [loadingCategories, setLoadingCategories] = useState(true);
-  const [loadingBooks, setLoadingBooks] = useState(false);
+  const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     let cancelled = false;
     fetchSourceCatalog()
       .then((catalog) => {
-        if (cancelled) return;
-        const available = (catalog.instances || []).filter(
-          (item) => item.enabled && (item.capabilities || []).includes("explore"),
-        );
-        setInstances(available);
-        if (available.length > 0) setInstanceId(available[0].id);
+        if (!cancelled) setInstances((catalog.instances || []).filter((item) => item.enabled));
       })
-      .catch(() => {
-        if (!cancelled) toast.error("无法加载在线书源列表");
+      .catch((error) => {
+        if (!cancelled) toast.error(error instanceof Error ? error.message : "无法加载在线书源列表");
       })
       .finally(() => {
-        if (!cancelled) setLoadingCategories(false);
+        if (!cancelled) setLoading(false);
       });
     return () => {
       cancelled = true;
     };
   }, [toast]);
 
-  const loadCategories = useCallback(
-    async (id: string) => {
-      if (!id) return;
-      setLoadingCategories(true);
-      try {
-        const list = await fetchExploreCategories(id);
-        setCategories(list);
-        setCategoryIndex(0);
-        setBooks([]);
-      } catch (error) {
-        setCategories([]);
-        toast.error(error instanceof Error ? error.message : "加载发现分类失败");
-      } finally {
-        setLoadingCategories(false);
-      }
-    },
-    [toast],
-  );
-
-  useEffect(() => {
-    if (instanceId) void loadCategories(instanceId);
-  }, [instanceId, loadCategories]);
-
-  useEffect(() => {
-    if (!instanceId || categories.length === 0) return;
-    let cancelled = false;
-    setLoadingBooks(true);
-    exploreSource(instanceId, categoryIndex, 1)
-      .then((list) => {
-        if (!cancelled) setBooks(list);
-      })
-      .catch((error) => {
-        if (!cancelled) {
-          setBooks([]);
-          toast.error(error instanceof Error ? error.message : "加载书籍失败");
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setLoadingBooks(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [instanceId, categoryIndex, categories.length, toast]);
-
-  const selected = instances.find((item) => item.id === instanceId);
+  const { withExplore, withoutExplore } = useMemo(() => {
+    const supported: SourceInstance[] = [];
+    const unsupported: SourceInstance[] = [];
+    for (const instance of instances) {
+      if ((instance.capabilities || []).includes("explore")) supported.push(instance);
+      else unsupported.push(instance);
+    }
+    return { withExplore: supported, withoutExplore: unsupported };
+  }, [instances]);
 
   return (
     <>
-      <PageHeader title="发现" description="按书源的榜单与分类浏览在线作品" />
+      <PageHeader title="发现" description="选择一个网站，进入它自己的分类榜单" />
       <PageContent>
-        {loadingCategories && instances.length === 0 ? (
+        {loading ? (
           <div className="flex items-center justify-center gap-2 py-16 text-muted">
             <Loader2 className="h-5 w-5 animate-spin" /> 正在加载书源…
           </div>
         ) : instances.length === 0 ? (
           <div className="rounded-2xl border border-dashed border-border p-12 text-center">
             <Compass className="mx-auto mb-3 h-10 w-10 text-muted" />
-            <p className="text-foreground">还没有支持「发现」的书源</p>
-            <p className="mt-1 text-sm text-muted">
-              在书源中设置 exploreUrl（发现地址）后，即可在此按分类浏览。
-            </p>
+            <p className="text-foreground">还没有可用的在线书源</p>
+            <p className="mt-1 text-sm text-muted">请到 设置 → 在线书源 添加并启用书源后再来发现。</p>
             <Link
               href="/settings"
               className="mt-4 inline-flex rounded-xl bg-accent px-4 py-2 text-sm text-accent-foreground"
@@ -118,109 +82,80 @@ export default function DiscoverPage() {
             </Link>
           </div>
         ) : (
-          <>
-            <div className="mb-5 flex flex-wrap items-center gap-3">
-              <select
-                value={instanceId}
-                onChange={(event) => setInstanceId(event.target.value)}
-                className="rounded-xl border border-border bg-background px-3 py-2 text-sm text-foreground"
-                aria-label="选择书源"
-              >
-                {instances.map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {item.name}
-                  </option>
-                ))}
-              </select>
-              {selected?.adult && (
-                <span className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-1.5 text-xs text-amber-600">
-                  成人向书源
-                </span>
-              )}
-            </div>
-
-            {loadingCategories ? (
-              <div className="flex items-center justify-center gap-2 py-12 text-muted">
-                <Loader2 className="h-5 w-5 animate-spin" /> 正在加载分类…
-              </div>
-            ) : categories.length === 0 ? (
-              <p className="py-12 text-center text-sm text-muted">该书源没有配置发现分类</p>
-            ) : (
-              <>
-                <div className="mb-6 flex flex-wrap gap-2">
-                  {categories.map((category, index) => (
-                    <button
-                      key={`${category.title}-${index}`}
-                      type="button"
-                      onClick={() => setCategoryIndex(index)}
-                      className={`rounded-full border px-4 py-1.5 text-sm transition-colors ${
-                        index === categoryIndex
-                          ? "border-accent bg-accent/10 text-accent"
-                          : "border-border text-muted hover:text-foreground"
-                      }`}
+          <div className="space-y-6">
+            {withExplore.length > 0 && (
+              <section>
+                <h2 className="mb-3 text-sm font-semibold text-foreground">
+                  可浏览发现的网站（{withExplore.length}）
+                </h2>
+                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                  {withExplore.map((instance) => (
+                    <Link
+                      key={instance.id}
+                      href={`/sources/discover/${instance.id}`}
+                      className="group flex flex-col gap-3 rounded-xl border border-border bg-card p-4 transition hover:border-accent"
                     >
-                      {category.title || `分类 ${index + 1}`}
-                    </button>
+                      <div className="flex items-start gap-3">
+                        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-background text-accent">
+                          <Globe2 className="h-5 w-5" />
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-sm font-medium text-foreground group-hover:text-accent">
+                            {instance.name}
+                          </p>
+                          <p className="mt-0.5 truncate text-xs text-muted">{hostOf(instance.baseUrl)}</p>
+                        </div>
+                        {instance.adult && (
+                          <span className="inline-flex shrink-0 items-center gap-1 rounded bg-rose-500/10 px-1.5 py-0.5 text-[10px] text-rose-600 dark:text-rose-300">
+                            <ShieldAlert className="h-3 w-3" /> 成人
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {(instance.capabilities || []).slice(0, 4).map((capability) => (
+                          <span
+                            key={capability}
+                            className="rounded border border-border/60 px-1.5 py-0.5 text-[11px] text-muted"
+                          >
+                            {CAPABILITY_LABELS[capability] || capability}
+                          </span>
+                        ))}
+                      </div>
+                      <span className="mt-auto inline-flex items-center gap-1 text-xs text-accent">
+                        进入发现页 <ChevronRight className="h-3.5 w-3.5" />
+                      </span>
+                    </Link>
                   ))}
                 </div>
-
-                {loadingBooks ? (
-                  <div className="flex items-center justify-center gap-2 py-12 text-muted">
-                    <Loader2 className="h-5 w-5 animate-spin" /> 正在加载书籍…
-                  </div>
-                ) : books.length === 0 ? (
-                  <div className="rounded-xl border border-dashed border-border p-10 text-center">
-                    <Globe2 className="mx-auto mb-2 h-8 w-8 text-muted" />
-                    <p className="text-sm text-muted">该分类暂时没有书籍</p>
-                  </div>
-                ) : (
-                  <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5 xl:grid-cols-6">
-                    {books.map((book) => {
-                      const virtualId = onlineComicId(instanceId, book.id);
-                      const href = book.type === "novel" ? `/novel/${virtualId}` : `/reader/${virtualId}`;
-                      const cover = book.coverUrl
-                        ? apiPath(
-                            `/api/sources/instances/${encodeURIComponent(instanceId)}/image?url=${encodeURIComponent(book.coverUrl)}`,
-                          )
-                        : "";
-                      return (
-                        <Link
-                          key={`${instanceId}:${book.id}`}
-                          href={href}
-                          className="group overflow-hidden rounded-xl border border-border bg-card transition hover:border-accent"
-                        >
-                          <div className="relative aspect-[3/4] overflow-hidden bg-muted/30">
-                            {cover ? (
-                              // eslint-disable-next-line @next/next/no-img-element
-                              <img
-                                src={cover}
-                                alt={book.title}
-                                loading="lazy"
-                                className="h-full w-full object-cover"
-                              />
-                            ) : (
-                              <BookOpen className="m-auto h-10 w-10 text-muted" />
-                            )}
-                            <span className="absolute left-2 top-2 rounded-md bg-black/60 px-1.5 py-0.5 text-[10px] text-white">
-                              {book.type === "novel" ? "小说" : "漫画"}
-                            </span>
-                          </div>
-                          <div className="p-2.5">
-                            <p className="line-clamp-2 text-sm text-foreground group-hover:text-accent">
-                              {book.title}
-                            </p>
-                            {book.author && (
-                              <p className="mt-1 truncate text-xs text-muted">{book.author}</p>
-                            )}
-                          </div>
-                        </Link>
-                      );
-                    })}
-                  </div>
-                )}
-              </>
+              </section>
             )}
-          </>
+
+            {withoutExplore.length > 0 && (
+              <section>
+                <h2 className="mb-3 text-sm font-semibold text-foreground">
+                  未配置发现规则的网站（{withoutExplore.length}）
+                </h2>
+                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                  {withoutExplore.map((instance) => (
+                    <div key={instance.id} className="rounded-xl border border-border/60 bg-card/50 p-4">
+                      <div className="flex items-start gap-3">
+                        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-background text-muted">
+                          <RefreshCw className="h-5 w-5" />
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-sm text-foreground">{instance.name}</p>
+                          <p className="mt-0.5 truncate text-xs text-muted">{hostOf(instance.baseUrl)}</p>
+                          <p className="mt-2 text-xs leading-5 text-muted/80">
+                            书源 JSON 中没有 exploreUrl，只能搜索；可到设置里换用带发现规则的书源。
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            )}
+          </div>
         )}
       </PageContent>
     </>

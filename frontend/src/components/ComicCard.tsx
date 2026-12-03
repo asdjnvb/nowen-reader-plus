@@ -11,6 +11,7 @@ import { isNSFW } from "@/lib/nsfw";
 import { useTranslation } from "@/lib/i18n";
 import type { ApiComicTag } from "@/hooks/useComicTypes";
 import { libraryCardState } from "@/lib/library-card";
+import { isOnlineComicId } from "@/lib/online-id";
 import "./book-card-size.css";
 import "./library-book-card.css";
 
@@ -468,6 +469,10 @@ const ComicCard = memo(function ComicCard({
             </div>
             <div className="p-3">
               <h3 className={`mb-2 text-sm font-medium text-foreground/90 ${titleMaxLines === 1 ? "truncate" : `line-clamp-${titleMaxLines}`}`}>{comic.title}</h3>
+              {/* 在线书显示缓存的简介，书库列表也能看出作品内容 */}
+              {isOnlineComicId(comic.id) && comic.description && (
+                <p className="mb-2 line-clamp-2 text-[11px] leading-4 text-muted/70">{comic.description}</p>
+              )}
 <div className="flex flex-wrap items-center gap-1.5">
                 {(comic.tags || []).slice(0, 3).map((tag) => (
                   <TagChip key={tag} tag={tag} tagObj={tagMap.get(tag)} />

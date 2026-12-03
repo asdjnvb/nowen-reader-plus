@@ -1,0 +1,292 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
+import { useParams, useRouter } from "next/navigation";
+import {
+  ArrowLeft,
+  BookOpen,
+  Check,
+  CloudOff,
+  Layers,
+  Loader2,
+  Play,
+  Plus,
+  RefreshCw,
+} from "lucide-react";
+import { PageContent, PageHeader } from "@/components/PageHeader";
+import { useToast } from "@/components/Toast";
+import { apiPath } from "@/lib/base-path";
+import { onlineComicId } from "@/lib/online-id";
+import { fetchOnlineBook, setOnlineLibrary, type OnlineBookDetail } from "@/api/sources";
+
+export default function OnlineBookDetailPage() {
+  const params = useParams();
+  const router = useRouter();
+  const toast = useToast();
+  const bookId = String(params.id || "");
+
+  const [detail, setDetail] = useState<OnlineBookDetail | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [pending, setPending] = useState(false);
+  const [coverFailed, setCoverFailed] = useState(false);
+
+  const load = useCallback(async () => {
+    if (!bookId) return;
+    setLoading(true);
+    setError("");
+    try {
+      const response = await fetchOnlineBook(bookId);
+      setDetail(response);
+      setCoverFailed(false);
+    } catch (loadError) {
+      setError(loadError instanceof Error ? loadError.message : "加载失败");
+    } finally {
+      setLoading(false);
+    }
+  }, [bookId]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const book = detail?.book;
+  const meta = detail?.meta;
+  const type: "comic" | "novel" = (book?.type || meta?.type) === "comic" ? "comic" : "novel";
+  const description = book?.description || meta?.description || "";
+  const chapterCount = meta?.chapterCount || 0;
+  const readerHref = type === "comic" ? `/reader/${bookId}` : `/novel/${bookId}`;
+  const coverSrc = useMemo(() => {
+    if (!detail) return "";
+    if (meta?.coverCached) return apiPath(`/api/comics/${encodeURIComponent(bookId)}/thumbnail`);
+    if (book?.coverUrl) {
+      return apiPath(
+        `/api/sources/instances/${encodeURIComponent(detail.instanceId)}/image?url=${encodeURIComponent(book.coverUrl)}`,
+      );
+    }
+    return apiPath(`/api/comics/${encodeURIComponent(bookId)}/thumbnail`);
+  }, [detail, meta, book, bookId]);
+
+  const handleToggleLibrary = useCallback(async () => {
+    if (!detail || pending) return;
+    setPending(true);
+    try {
+      const response = await setOnlineLibrary(detail.id, {
+        inLibrary: !detail.inLibrary,
+        title: book?.title,
+        author: book?.author,
+        description,
+        coverUrl: book?.coverUrl,
+        type,
+      });
+      setDetail((current) => (current ? { ...current, inLibrary: response.inLibrary } : current));
+      if (response.inLibrary) {
+        toast.success(response.cached === false ? "已加入书库（详情暂未抓取）" : "已加入「在线书源」书库");
+        if (response.cached) void load();
+      } else {
+        toast.success("已从书库移除");
+      }
+    } catch (toggleError) {
+      toast.error(toggleError instanceof Error ? toggleError.message : "操作失败，请重试");
+    } finally {
+      setPending(false);
+    }
+  }, [detail, pending, book, description, type, toast, load]);
+
+  const alternatives = detail?.alternatives || [];
+
+  return (
+    <>
+      <PageHeader
+        title={book?.title || "在线书籍"}
+        description={detail ? `来源：${detail.instanceName}` : "在线书源详情"}
+      />
+      <PageContent>
+        <div className="mb-4 flex flex-wrap items-center gap-2">
+          <Link
+            href="/sources"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-border px-3 py-1.5 text-xs text-muted transition hover:border-accent hover:text-accent"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" /> 返回在线书源
+          </Link>
+          <button
+            type="button"
+            onClick={() => void load()}
+            disabled={loading}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-border px-3 py-1.5 text-xs text-muted transition hover:border-accent hover:text-accent disabled:opacity-40"
+          >
+            {loading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
+            刷新
+          </button>
+        </div>
+
+        {loading && !detail ? (
+          <div className="flex items-center justify-center gap-2 py-20 text-muted">
+            <Loader2 className="h-5 w-5 animate-spin" /> 正在读取书籍信息…
+          </div>
+        ) : error && !detail ? (
+          <div className="rounded-2xl border border-rose-500/30 bg-rose-500/10 p-8 text-center">
+            <p className="text-sm text-rose-600 dark:text-rose-300">{error}</p>
+            <button
+              type="button"
+              onClick={() => void load()}
+              className="mt-4 rounded-xl bg-accent px-4 py-2 text-sm text-accent-foreground"
+            >
+              重试
+            </button>
+          </div>
+        ) : detail ? (
+          <div className="space-y-5">
+            {detail.stale && (
+              <div className="flex items-start gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs leading-5 text-amber-700 dark:text-amber-300">
+                <CloudOff className="mt-0.5 h-4 w-4 shrink-0" />
+                <span>
+                  书源暂时无法连接，当前显示的是本地缓存的信息。
+                  {detail.warning ? `（${detail.warning}）` : ""}
+                </span>
+              </div>
+            )}
+
+            <section className="flex flex-col gap-5 rounded-2xl border border-border bg-card p-5 sm:flex-row">
+              <div className="mx-auto w-40 shrink-0 sm:mx-0">
+                <div className="relative aspect-[3/4] overflow-hidden rounded-xl bg-muted/30">
+                  {coverSrc && !coverFailed ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={coverSrc}
+                      alt={book?.title || ""}
+                      className="h-full w-full object-cover"
+                      onError={() => setCoverFailed(true)}
+                    />
+                  ) : (
+                    <div className="flex h-full items-center justify-center">
+                      <BookOpen className="h-10 w-10 text-muted" />
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <div className="min-w-0 flex-1">
+                <h2 className="text-xl font-semibold text-foreground">{book?.title || "未命名"}</h2>
+                <p className="mt-1 text-sm text-muted">
+                  {book?.author || "未知作者"} · {type === "comic" ? "漫画" : "小说"}
+                </p>
+
+                <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
+                  <span className="rounded-md bg-accent/10 px-2 py-1 text-accent">来源：{detail.instanceName}</span>
+                  {chapterCount > 0 && (
+                    <span className="rounded-md bg-muted/10 px-2 py-1 text-muted">{chapterCount} 章/页</span>
+                  )}
+                  {meta?.status && <span className="rounded-md bg-muted/10 px-2 py-1 text-muted">{meta.status}</span>}
+                  {meta?.wordCount && (
+                    <span className="rounded-md bg-muted/10 px-2 py-1 text-muted">{meta.wordCount}</span>
+                  )}
+                  {meta?.coverCached && (
+                    <span className="rounded-md bg-muted/10 px-2 py-1 text-muted">封面已缓存</span>
+                  )}
+                </div>
+
+                <div className="mt-5 flex flex-wrap gap-2">
+                  <Link
+                    href={readerHref}
+                    className="inline-flex items-center gap-2 rounded-xl bg-accent px-4 py-2 text-sm font-medium text-accent-foreground"
+                  >
+                    <Play className="h-4 w-4" /> 开始阅读
+                  </Link>
+                  <button
+                    type="button"
+                    disabled={pending}
+                    onClick={() => void handleToggleLibrary()}
+                    aria-pressed={detail.inLibrary}
+                    className={`inline-flex items-center gap-2 rounded-xl border px-4 py-2 text-sm transition disabled:opacity-60 ${
+                      detail.inLibrary
+                        ? "border-accent/40 bg-accent/10 text-accent"
+                        : "border-border text-muted hover:border-accent hover:text-accent"
+                    }`}
+                  >
+                    {pending ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : detail.inLibrary ? (
+                      <Check className="h-4 w-4" />
+                    ) : (
+                      <Plus className="h-4 w-4" />
+                    )}
+                    {detail.inLibrary ? "已在书库" : "加入书库"}
+                  </button>
+                </div>
+              </div>
+            </section>
+
+            <section className="rounded-2xl border border-border bg-card p-5">
+              <h3 className="text-sm font-semibold text-foreground">简介</h3>
+              {description ? (
+                <p className="mt-3 whitespace-pre-wrap text-sm leading-6 text-muted">{description}</p>
+              ) : (
+                <p className="mt-3 text-sm text-muted">
+                  该书源没有提供简介。
+                  {detail.inLibrary ? "加入书库后会在下次打开时自动补全。" : "加入书库后会缓存简介，方便离线查看。"}
+                </p>
+              )}
+              {meta?.latestChapter && (
+                <p className="mt-3 text-xs text-muted">最新：{meta.latestChapter}</p>
+              )}
+              {meta?.cachedAt && (
+                <p className="mt-1 text-xs text-muted/70">信息缓存于 {new Date(meta.cachedAt).toLocaleString()}</p>
+              )}
+            </section>
+
+            <section className="rounded-2xl border border-border bg-card p-5">
+              <div className="flex items-center gap-2">
+                <Layers className="h-4 w-4 text-accent" />
+                <h3 className="text-sm font-semibold text-foreground">切换书源</h3>
+                <span className="text-xs text-muted">
+                  {alternatives.length > 0
+                    ? `另外 ${alternatives.length} 个书源有这部作品`
+                    : "没有找到其它书源的同名同作者版本"}
+                </span>
+              </div>
+              {alternatives.length > 0 && (
+                <ul className="mt-3 divide-y divide-border/60 overflow-hidden rounded-xl border border-border">
+                  {alternatives.map((hit) => {
+                    const virtualId = onlineComicId(hit.instanceId, hit.book.id);
+                    const altReader = (hit.book.type || "novel") === "comic" ? `/reader/${virtualId}` : `/novel/${virtualId}`;
+                    return (
+                      <li key={virtualId} className="flex flex-wrap items-center gap-3 bg-background px-3 py-2.5">
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-sm text-foreground">{hit.instanceName}</p>
+                          <p className="mt-0.5 truncate text-xs text-muted">
+                            {hit.book.author || "未知作者"}
+                            {hit.inLibrary ? " · 已在书库" : ""}
+                          </p>
+                        </div>
+                        <Link
+                          href={altReader}
+                          className="rounded-lg bg-accent px-3 py-1.5 text-xs text-accent-foreground"
+                        >
+                          用该书源阅读
+                        </Link>
+                        <button
+                          type="button"
+                          onClick={() => router.push(`/online/${virtualId}`)}
+                          className="rounded-lg border border-border px-3 py-1.5 text-xs text-muted transition hover:border-accent hover:text-accent"
+                        >
+                          查看详情
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+              {alternatives.length === 0 && (
+                <p className="mt-3 text-xs leading-5 text-muted">
+                  换个关键词再搜索一次，通常可以找到更多来源；也可以在阅读页随时切换书源。
+                </p>
+              )}
+            </section>
+          </div>
+        ) : null}
+      </PageContent>
+    </>
+  );
+}

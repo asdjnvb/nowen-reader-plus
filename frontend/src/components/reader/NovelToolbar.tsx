@@ -14,6 +14,7 @@ import {
   Search,
   Volume2,
   Timer,
+  Layers,
 } from "lucide-react";
 import { useTranslation } from "@/lib/i18n";
 import type { ReaderTheme } from "@/components/reader/ReaderToolbar";
@@ -44,6 +45,8 @@ interface NovelToolbarProps {
   onShowSettings?: () => void;
   onShowBookmarks?: () => void;
   onShowSearch?: () => void;
+  onShowSources?: () => void;
+  sourceCount?: number;
   onToggleTTS?: () => void;
   onToggleAutoScroll?: () => void;
   isTTSPlaying?: boolean;
@@ -66,6 +69,8 @@ export default function NovelToolbar({
   onShowSettings,
   onShowBookmarks,
   onShowSearch,
+  onShowSources,
+  sourceCount,
   onToggleTTS,
   onToggleAutoScroll,
   isTTSPlaying,
@@ -190,6 +195,18 @@ export default function NovelToolbar({
                 >
                   <List className="h-4 w-4" />
                   <span className="hidden sm:inline">{t.reader?.toc || "目录"}</span>
+                </button>
+              )}
+
+              {/* 换源按钮：仅在线书且有其它来源时显示 */}
+              {onShowSources && (sourceCount || 0) > 0 && (
+                <button
+                  onClick={onShowSources}
+                  className="flex items-center gap-1 sm:gap-1.5 rounded-lg px-1.5 sm:px-3 py-1.5 text-xs font-medium text-white/60 transition-all duration-200 hover:text-white hover:bg-white/10 shrink-0"
+                >
+                  <Layers className="h-4 w-4" />
+                  <span className="hidden sm:inline">换源</span>
+                  <span className="rounded bg-white/10 px-1 text-[10px] text-white/70">{sourceCount}</span>
                 </button>
               )}
 

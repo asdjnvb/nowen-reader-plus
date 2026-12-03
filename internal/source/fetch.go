@@ -118,5 +118,7 @@ func FetchWithHeaders(ctx context.Context, rawURL, referer string, maxBytes int6
 	if int64(len(data)) > maxBytes {
 		return nil, "", fmt.Errorf("response exceeds %d bytes", maxBytes)
 	}
-	return data, resp.Header.Get("Content-Type"), nil
+	// GBK/Big5 pages are converted here so every rule (and every extracted
+	// chapter) works on UTF-8 text.
+	return decodeBody(resp.Header.Get("Content-Type"), data), resp.Header.Get("Content-Type"), nil
 }

@@ -35,11 +35,44 @@ export interface SourceBook {
   id: string;
   title: string;
   author?: string;
+  description?: string;
   coverUrl?: string;
   type: "comic" | "novel";
   sourceId: string;
   /** 该书是否已加入「在线书源」书库（由服务端按虚拟 ID 回填）。 */
   inLibrary?: boolean;
+}
+
+/** 某个书源对同一部作品的一份副本。 */
+export interface SourceHit {
+  instanceId: string;
+  instanceName: string;
+  book: SourceBook;
+  inLibrary: boolean;
+}
+
+/** 跨书源合并后的作品。 */
+export interface SourceBookGroup {
+  key: string;
+  title: string;
+  author?: string;
+  description?: string;
+  coverUrl?: string;
+  type: "comic" | "novel";
+  sources: SourceHit[];
+}
+
+export interface SourceSearchFailure {
+  instanceId: string;
+  instanceName: string;
+  message: string;
+}
+
+export interface AggregatedSearchResult {
+  query: string;
+  page: number;
+  groups: SourceBookGroup[];
+  failures: SourceSearchFailure[];
 }
 
 export interface SourceCatalog {
@@ -86,6 +119,47 @@ export async function searchSource(id: string, query: string, page = 1): Promise
   return response.books || [];
 }
 
+/** 全部书源聚合搜索，服务端已把同名同作者的作品合并。 */
+export async function searchAllSources(query: string, page = 1): Promise<AggregatedSearchResult> {
+  const params = new URLSearchParams({ q: query, page: String(page) });
+  return apiClient.get<AggregatedSearchResult>(`/api/sources/search?${params.toString()}`);
+}
+
+export interface OnlineBookMeta {
+  instanceId?: string;
+  instanceName?: string;
+  ref?: string;
+  title?: string;
+  author?: string;
+  description?: string;
+  coverUrl?: string;
+  type?: string;
+  tags?: string[];
+  status?: string;
+  wordCount?: string;
+  latestChapter?: string;
+  chapterCount?: number;
+  cachedAt?: string;
+  coverCached?: boolean;
+}
+
+export interface OnlineBookDetail {
+  id: string;
+  instanceId: string;
+  instanceName: string;
+  inLibrary: boolean;
+  book: SourceBook;
+  alternatives: SourceHit[];
+  meta?: OnlineBookMeta | null;
+  /** 上游详情抓取失败时为 true，此时 book 来自本地快照。 */
+  stale?: boolean;
+  warning?: string;
+}
+
+export async function fetchOnlineBook(virtualId: string): Promise<OnlineBookDetail> {
+  return apiClient.get<OnlineBookDetail>(`/api/sources/books/${encodeURIComponent(virtualId)}`);
+}
+
 export async function fetchExploreCategories(id: string): Promise<ExploreCategory[]> {
   const response = await apiClient.get<{ categories: ExploreCategory[] }>(
     `/api/sources/instances/${encodeURIComponent(id)}/explore`,
@@ -111,17 +185,67 @@ export interface OnlineLibraryPayload {
   type?: "comic" | "novel";
 }
 
-export async function setOnlineLibrary(virtualId: string, payload: OnlineLibraryPayload): Promise<boolean> {
-  const response = await apiClient.put<{ success: boolean; inLibrary: boolean }>(
-    `/api/sources/library/${encodeURIComponent(virtualId)}`,
-    payload,
-  );
-  return response.inLibrary;
+export interface SetOnlineLibraryResult {
+  inLibrary: boolean;
+  /** 服务端是否成功抓取并缓存了详情（失败时用列表页字段兜底）。 */
+  cached?: boolean;
+  meta?: OnlineBookMeta;
+  warning?: string;
+}
+
+export async function setOnlineLibrary(
+  virtualId: string,
+  payload: OnlineLibraryPayload,
+): Promise<SetOnlineLibraryResult> {
+  const response = await apiClient.put<{
+    success: boolean;
+    inLibrary: boolean;
+    cached?: boolean;
+    meta?: OnlineBookMeta;
+    warning?: string;
+  }>(`/api/sources/library/${encodeURIComponent(virtualId)}`, payload);
+  return {
+    inLibrary: response.inLibrary,
+    cached: response.cached,
+    meta: response.meta,
+    warning: response.warning,
+  };
 }
 
 export async function fetchOnlineLibraryCount(): Promise<number> {
   const response = await apiClient.get<{ count: number }>("/api/sources/library/count");
   return response.count || 0;
+}
+
+export interface VerifyStep {
+  key: string;
+  name: string;
+  ok: boolean;
+  skipped?: boolean;
+  message?: string;
+  samples?: string[];
+  durationMs: number;
+}
+
+export interface VerifyResult {
+  instanceId: string;
+  name: string;
+  ok: boolean;
+  score: number;
+  error?: string;
+  checkedAt: string;
+  steps: VerifyStep[];
+}
+
+/** 校验单个书源：站点、搜索、详情、目录、正文逐项检查。 */
+export async function verifySource(id: string): Promise<VerifyResult> {
+  return apiClient.post<VerifyResult>(`/api/sources/instances/${encodeURIComponent(id)}/verify`, {});
+}
+
+/** 批量校验；不传 ids 时校验全部已启用书源。 */
+export async function verifySources(ids?: string[]): Promise<VerifyResult[]> {
+  const response = await apiClient.post<{ results: VerifyResult[] }>("/api/sources/verify", { ids: ids || [] });
+  return response.results || [];
 }
 
 export async function importLegadoJSON(json: string): Promise<LegadoImportResult> {

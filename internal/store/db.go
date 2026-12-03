@@ -228,6 +228,7 @@ func createTables() error {
 			"contentType"    TEXT NOT NULL DEFAULT '',
 			"comicType"      TEXT NOT NULL DEFAULT '',
 			"inLibrary"      BOOLEAN NOT NULL DEFAULT 0,
+			"onlineMeta"     TEXT NOT NULL DEFAULT '',
 			"externalRating"          REAL,
 			"externalRatingMax"       REAL NOT NULL DEFAULT 0,
 			"externalRatingSource"    TEXT NOT NULL DEFAULT '',

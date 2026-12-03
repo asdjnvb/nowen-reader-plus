@@ -194,8 +194,15 @@ type ExploreCategory struct {
 	Style map[string]interface{} `json:"style,omitempty"`
 }
 
-// ParseExploreURL parses exploreUrl, which Legado stores either as a JSON array
-// of {title,url} objects or as newline-separated "title,url" lines.
+// ParseExploreURL parses exploreUrl. Legado accepts three shapes:
+//   - a JSON array of {title,url} objects;
+//   - newline-separated "title::url" lines (the classic text form), where an
+//     entry may be "title::urlWithPage::urlWithoutPage";
+//   - newline-separated "title,url" lines.
+//
+// The "::" form used to fall through to the comma splitter, so the whole
+// "最近更新::/zuixin/{{page}}.html" string became the URL and every request
+// failed with "first path segment in URL cannot contain colon".
 func ParseExploreURL(raw string) ([]ExploreCategory, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
@@ -218,6 +225,31 @@ func ParseExploreURL(raw string) ([]ExploreCategory, error) {
 	for _, line := range strings.Split(raw, "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" {
+			continue
+		}
+		if strings.Contains(line, "::") {
+			parts := strings.Split(line, "::")
+			category := ExploreCategory{Title: strings.TrimSpace(parts[0])}
+			// Prefer the paginated variant; Legado lists it first.
+			for _, candidate := range parts[1:] {
+				candidate = strings.TrimSpace(candidate)
+				if candidate == "" {
+					continue
+				}
+				if category.URL == "" {
+					category.URL = candidate
+				}
+				if strings.Contains(candidate, "{{page}}") {
+					category.URL = candidate
+					break
+				}
+			}
+			if category.Title == "" {
+				category.Title = category.URL
+			}
+			if category.URL != "" {
+				result = append(result, category)
+			}
 			continue
 		}
 		parts := strings.SplitN(line, ",", 2)

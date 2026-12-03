@@ -10,13 +10,16 @@ import {
   Globe2,
   Layers3,
   Link2,
+  MinusCircle,
   Pencil,
   Plus,
   RefreshCw,
   Search,
   ShieldAlert,
+  ShieldCheck,
   Trash2,
   X,
+  XCircle,
 } from "lucide-react";
 import {
   clearSourceCache,
@@ -30,11 +33,14 @@ import {
   importLegadoSubscription,
   searchSource,
   updateSourceInstance,
+  verifySource,
+  verifySources,
   type SourceBook,
   type SourceCacheStats,
   type SourceDescriptor,
   type SourceInstance,
   type SourceInstancePayload,
+  type VerifyResult,
 } from "@/api/sources";
 import { useToast } from "@/components/Toast";
 import { useSiteSettings } from "@/hooks/useSiteSettings";
@@ -109,6 +115,49 @@ function formatBytes(bytes: number): string {
   return `${value.toFixed(unit === 0 ? 0 : 1)} ${units[unit]}`;
 }
 
+/** 校验报告：逐项显示站点、搜索、详情、目录、正文的结果。 */
+function VerifyReport({ result }: { result: VerifyResult }) {
+  return (
+    <div className="mt-3 rounded-lg border border-border/60 bg-background p-3">
+      <div className="flex flex-wrap items-center gap-2 text-xs">
+        <span
+          className={`inline-flex items-center gap-1 rounded px-2 py-0.5 ${
+            result.ok
+              ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-300"
+              : "bg-rose-500/10 text-rose-600 dark:text-rose-300"
+          }`}
+        >
+          {result.ok ? <CheckCircle2 className="h-3 w-3" /> : <XCircle className="h-3 w-3" />}
+          {result.ok ? "校验通过" : "校验未通过"}
+        </span>
+        <span className="text-muted">评分 {result.score}</span>
+        {result.error && <span className="text-rose-600 dark:text-rose-300">{result.error}</span>}
+      </div>
+      <ul className="mt-2 space-y-1.5">
+        {result.steps.map((step) => (
+          <li key={step.key} className="flex items-start gap-2 text-xs">
+            {step.skipped ? (
+              <MinusCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted/60" />
+            ) : step.ok ? (
+              <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-500" />
+            ) : (
+              <XCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-500" />
+            )}
+            <div className="min-w-0 flex-1">
+              <span className="text-foreground">{step.name}</span>
+              {step.message && <span className="ml-2 break-words text-muted">{step.message}</span>}
+              {step.samples && step.samples.length > 0 && (
+                <p className="mt-0.5 truncate text-[11px] text-muted/70">{step.samples.join(" / ")}</p>
+              )}
+            </div>
+            <span className="shrink-0 text-[11px] text-muted/60">{step.durationMs}ms</span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 export function SourceManagementPanel() {
   const toast = useToast();
   const siteSettings = useSiteSettings();
@@ -132,6 +181,10 @@ export function SourceManagementPanel() {
   const [importURL, setImportURL] = useState("");
   const [importFile, setImportFile] = useState<File | null>(null);
   const [importBusy, setImportBusy] = useState(false);
+  const [verifyResults, setVerifyResults] = useState<Record<string, VerifyResult>>({});
+  const [verifyBusyId, setVerifyBusyId] = useState<string | null>(null);
+  const [verifyAllBusy, setVerifyAllBusy] = useState(false);
+  const [verifyOpenId, setVerifyOpenId] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -314,6 +367,44 @@ export function SourceManagementPanel() {
     setTestError("");
     setTested(false);
     setEditingId(null);
+  };
+
+  const handleVerify = async (instance: SourceInstance) => {
+    setVerifyBusyId(instance.id);
+    try {
+      const result = await verifySource(instance.id);
+      setVerifyResults((prev) => ({ ...prev, [instance.id]: result }));
+      setVerifyOpenId(instance.id);
+      if (result.ok) {
+        toast.success(`${instance.name} 校验通过（${result.score} 分）`);
+      } else {
+        const failed = result.steps.find((step) => !step.ok && !step.skipped);
+        toast.error(`${instance.name} 校验未通过：${failed?.name || "未知步骤"} ${failed?.message || ""}`);
+      }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "校验失败");
+    } finally {
+      setVerifyBusyId(null);
+    }
+  };
+
+  const handleVerifyAll = async () => {
+    if (instances.length === 0) return;
+    setVerifyAllBusy(true);
+    try {
+      const results = await verifySources();
+      const merged: Record<string, VerifyResult> = {};
+      results.forEach((result) => {
+        merged[result.instanceId] = result;
+      });
+      setVerifyResults((prev) => ({ ...prev, ...merged }));
+      const passed = results.filter((result) => result.ok).length;
+      toast.success(`已校验 ${results.length} 个书源，${passed} 个正常`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "批量校验失败");
+    } finally {
+      setVerifyAllBusy(false);
+    }
   };
 
   const hasAdultInstance = instances.some((instance) => instance.adult);
@@ -595,14 +686,25 @@ export function SourceManagementPanel() {
       <section className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h3 className="text-sm font-semibold text-foreground">已配置书源（{instances.length}）</h3>
-          <button
-            type="button"
-            onClick={openNew}
-            className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-accent px-4 text-sm font-medium text-white transition-colors hover:bg-accent/90"
-          >
-            <Plus className="h-4 w-4" />
-            新增书源
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={verifyAllBusy || instances.length === 0}
+              onClick={() => void handleVerifyAll()}
+              className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-border px-4 text-sm text-foreground transition-colors hover:bg-card-hover disabled:opacity-40"
+            >
+              {verifyAllBusy ? <RefreshCw className="h-4 w-4 animate-spin" /> : <ShieldCheck className="h-4 w-4" />}
+              校验全部
+            </button>
+            <button
+              type="button"
+              onClick={openNew}
+              className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-accent px-4 text-sm font-medium text-white transition-colors hover:bg-accent/90"
+            >
+              <Plus className="h-4 w-4" />
+              新增书源
+            </button>
+          </div>
         </div>
 
         {loading ? (
@@ -652,6 +754,19 @@ export function SourceManagementPanel() {
                   <div className="flex items-center gap-1">
                     <button
                       type="button"
+                      disabled={verifyBusyId === instance.id}
+                      onClick={() => void handleVerify(instance)}
+                      title="校验书源"
+                      className="flex h-9 w-9 items-center justify-center rounded-lg text-muted transition-colors hover:bg-card-hover hover:text-foreground disabled:opacity-40"
+                    >
+                      {verifyBusyId === instance.id ? (
+                        <RefreshCw className="h-4 w-4 animate-spin" />
+                      ) : (
+                        <ShieldCheck className="h-4 w-4" />
+                      )}
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => openTest(instance)}
                       title="测试搜索"
                       className="flex h-9 w-9 items-center justify-center rounded-lg text-muted transition-colors hover:bg-card-hover hover:text-foreground"
@@ -687,6 +802,22 @@ export function SourceManagementPanel() {
                     )}
                   </div>
                 </div>
+                {verifyResults[instance.id] && (
+                  <div className="mt-3">
+                    <button
+                      type="button"
+                      onClick={() => setVerifyOpenId(verifyOpenId === instance.id ? null : instance.id)}
+                      className="text-xs text-muted transition-colors hover:text-accent"
+                    >
+                      {verifyOpenId === instance.id
+                        ? "收起校验报告"
+                        : `查看校验报告（${verifyResults[instance.id].score} 分 · ${
+                            verifyResults[instance.id].ok ? "通过" : "未通过"
+                          }）`}
+                    </button>
+                    {verifyOpenId === instance.id && <VerifyReport result={verifyResults[instance.id]} />}
+                  </div>
+                )}
               </div>
             );
           })

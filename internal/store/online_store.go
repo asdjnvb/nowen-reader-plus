@@ -2,6 +2,7 @@ package store
 
 import (
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"strings"
 )
@@ -137,4 +138,81 @@ func CountOnlineLibraryComics() (int, error) {
 	var count int
 	err := db.QueryRow(`SELECT COUNT(*) FROM "Comic" WHERE "contentType" = 'online' AND "inLibrary" = 1`).Scan(&count)
 	return count, err
+}
+
+// OnlineMeta is the cached snapshot of an online book's upstream metadata.
+// It is stored as JSON so the shelf can keep showing a title, author and
+// synopsis when the source site is slow, rate-limited or temporarily down.
+type OnlineMeta struct {
+	InstanceID    string   `json:"instanceId,omitempty"`
+	InstanceName  string   `json:"instanceName,omitempty"`
+	Ref           string   `json:"ref,omitempty"`
+	Title         string   `json:"title,omitempty"`
+	Author        string   `json:"author,omitempty"`
+	Description   string   `json:"description,omitempty"`
+	CoverURL      string   `json:"coverUrl,omitempty"`
+	Type          string   `json:"type,omitempty"`
+	Tags          []string `json:"tags,omitempty"`
+	Status        string   `json:"status,omitempty"`
+	WordCount     string   `json:"wordCount,omitempty"`
+	LatestChapter string   `json:"latestChapter,omitempty"`
+	ChapterCount  int      `json:"chapterCount,omitempty"`
+	CachedAt      string   `json:"cachedAt,omitempty"`
+	CoverCached   bool     `json:"coverCached,omitempty"`
+}
+
+// SaveOnlineMeta stores the metadata snapshot for an online book.
+func SaveOnlineMeta(id string, meta OnlineMeta) error {
+	if id == "" {
+		return fmt.Errorf("online comic id is required")
+	}
+	data, err := json.Marshal(meta)
+	if err != nil {
+		return err
+	}
+	_, err = db.Exec(`
+		UPDATE "Comic" SET "onlineMeta" = ?, "updatedAt" = CURRENT_TIMESTAMP
+		WHERE "id" = ? AND "contentType" = 'online'
+	`, string(data), id)
+	return err
+}
+
+// LoadOnlineMeta reads the cached metadata snapshot, returning nil when the
+// book has never been cached.
+func LoadOnlineMeta(id string) (*OnlineMeta, error) {
+	var raw sql.NullString
+	err := db.QueryRow(`SELECT "onlineMeta" FROM "Comic" WHERE "id" = ?`, id).Scan(&raw)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !raw.Valid || strings.TrimSpace(raw.String) == "" {
+		return nil, nil
+	}
+	var meta OnlineMeta
+	if err := json.Unmarshal([]byte(raw.String), &meta); err != nil {
+		return nil, nil
+	}
+	return &meta, nil
+}
+
+// UpdateOnlineComicDetails refreshes the shelf-visible fields of an online
+// book from a freshly fetched snapshot.
+func UpdateOnlineComicDetails(id, title, author, description, coverURL string, pageCount int) error {
+	if id == "" {
+		return fmt.Errorf("online comic id is required")
+	}
+	_, err := db.Exec(`
+		UPDATE "Comic" SET
+			"title" = CASE WHEN ? != '' THEN ? ELSE "title" END,
+			"author" = CASE WHEN ? != '' THEN ? ELSE "author" END,
+			"description" = CASE WHEN ? != '' THEN ? ELSE "description" END,
+			"coverImageUrl" = CASE WHEN ? != '' THEN ? ELSE "coverImageUrl" END,
+			"pageCount" = CASE WHEN ? > 0 THEN ? ELSE "pageCount" END,
+			"updatedAt" = CURRENT_TIMESTAMP
+		WHERE "id" = ? AND "contentType" = 'online'
+	`, title, title, author, author, description, description, coverURL, coverURL, pageCount, pageCount, id)
+	return err
 }

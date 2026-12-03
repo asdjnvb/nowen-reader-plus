@@ -13,7 +13,7 @@ import {
 } from "@/hooks/useComics";
 import TextReaderView from "@/components/reader/TextReaderView";
 import NovelToolbar from "@/components/reader/NovelToolbar";
-import { Heart, Star, Tag, X, Plus, Trash2 } from "lucide-react";
+import { Heart, Star, Tag, X, Plus, Trash2, Layers, Loader2 } from "lucide-react";
 import { useTranslation, useLocale } from "@/lib/i18n";
 import ForbiddenPage from "@/components/ForbiddenPage";
 import { calculateReadingProgress } from "@/lib/progress";
@@ -22,6 +22,8 @@ import type { ReaderTheme } from "@/components/reader/ReaderToolbar";
 import AIChatPanel from "@/components/reader/AIChatPanel";
 import { useAIStatus } from "@/hooks/useAIStatus";
 import { useReadingActivity } from "@/hooks/useReadingActivity";
+import { fetchOnlineBook, type SourceHit } from "@/api/sources";
+import { isOnlineComicId, onlineComicId } from "@/lib/online-id";
 
 export default function NovelReaderPage() {
   const params = useParams();
@@ -80,6 +82,10 @@ export default function NovelReaderPage() {
   // TOC 和 Settings 的外部控制状态
   const [showTOC, setShowTOC] = useState(false);
   const [showSettingsPanel, setShowSettingsPanel] = useState(false);
+  const [showSourcesPanel, setShowSourcesPanel] = useState(false);
+  const [alternatives, setAlternatives] = useState<SourceHit[]>([]);
+  const [sourcesLoading, setSourcesLoading] = useState(false);
+  const [currentSourceName, setCurrentSourceName] = useState("");
   // TTS 和 自动翻页状态（仅用于工具栏按钮状态同步）
   const [isTTSPlaying, setIsTTSPlaying] = useState(false);
   const [isAutoScrolling, setIsAutoScrolling] = useState(false);
@@ -127,19 +133,32 @@ export default function NovelReaderPage() {
     if (comicDetail && totalChapters > 0) {
       if (initialProgressAppliedForRef.current !== comicId) {
         initialProgressAppliedForRef.current = comicId;
-        if (comicDetail.lastReadPage > 0 && comicDetail.lastReadPage < totalChapters) {
+        // 换源跳转带上 ?ch=&ratio=，优先按它定位，保持切换前后的阅读位置。
+        const params = new URLSearchParams(window.location.search);
+        const chapterParam = Number.parseInt(params.get("ch") || "", 10);
+        const ratioParam = Number.parseFloat(params.get("ratio") || "");
+        if (Number.isFinite(chapterParam)) {
+          setCurrentPage(Math.max(0, Math.min(totalChapters - 1, chapterParam)));
+          if (Number.isFinite(ratioParam)) {
+            const clamped = Math.max(0, Math.min(1, ratioParam));
+            setInitialPositionRatio(clamped);
+            updatePositionRatio(clamped);
+          }
+        } else if (comicDetail.lastReadPage > 0 && comicDetail.lastReadPage < totalChapters) {
           setCurrentPage(comicDetail.lastReadPage);
         }
-        if (
-          typeof comicDetail.lastReadPositionRatio === "number" &&
-          comicDetail.lastReadPositionRatio > 0
-        ) {
-          const clampedRatio = Math.max(0, Math.min(1, comicDetail.lastReadPositionRatio));
-          setInitialPositionRatio(clampedRatio);
-          updatePositionRatio(clampedRatio);
-        } else {
-          setInitialPositionRatio(undefined);
-          updatePositionRatio(undefined);
+        if (!Number.isFinite(chapterParam)) {
+          if (
+            typeof comicDetail.lastReadPositionRatio === "number" &&
+            comicDetail.lastReadPositionRatio > 0
+          ) {
+            const clampedRatio = Math.max(0, Math.min(1, comicDetail.lastReadPositionRatio));
+            setInitialPositionRatio(clampedRatio);
+            updatePositionRatio(clampedRatio);
+          } else {
+            setInitialPositionRatio(undefined);
+            updatePositionRatio(undefined);
+          }
         }
       }
       setIsFavorite(comicDetail.isFavorite);
@@ -147,6 +166,47 @@ export default function NovelReaderPage() {
       setActivityReadyComicID(comicId);
     }
   }, [comicDetail, comicId, totalChapters, updatePositionRatio]);
+
+  // 在线书：加载其它书源的同名同作者版本，供阅读页直接切换。
+  useEffect(() => {
+    if (!isOnlineComicId(comicId)) {
+      setAlternatives([]);
+      return;
+    }
+    let cancelled = false;
+    setSourcesLoading(true);
+    fetchOnlineBook(comicId)
+      .then((detail) => {
+        if (cancelled) return;
+        setAlternatives(detail.alternatives || []);
+        setCurrentSourceName(detail.instanceName || "");
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setAlternatives([]);
+          setCurrentSourceName("");
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setSourcesLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [comicId]);
+
+  // 换源：保持当前章节与阅读比例，跳到另一个书源的同一部作品。
+  const handleSwitchSource = useCallback(
+    (hit: SourceHit) => {
+      const targetId = onlineComicId(hit.instanceId, hit.book.id);
+      if (!targetId || targetId === comicId) return;
+      const ratio = totalChapters > 0 ? (currentPage + 1) / totalChapters : 0;
+      const base = (hit.book.type || "novel") === "comic" ? "/reader" : "/novel";
+      router.replace(`${base}/${targetId}?ch=${currentPage}&ratio=${ratio.toFixed(4)}`);
+      setShowSourcesPanel(false);
+    },
+    [comicId, currentPage, totalChapters, router],
+  );
 
   // 从 TextReaderView 已加载的章节内容中惰性提取纯文本（仅在打开 AI Chat 后计算）
   const extractChapterContext = useCallback((raw: string) => {
@@ -201,10 +261,10 @@ export default function NovelReaderPage() {
   useEffect(() => {
     if (!toolbarVisible) return;
     // 如果有面板处于打开状态，不自动隐藏工具栏
-    if (showTOC || showSettingsPanel || showInfoPanel) return;
+    if (showTOC || showSettingsPanel || showInfoPanel || showSourcesPanel) return;
     const timer = setTimeout(() => setToolbarVisible(false), 4000);
     return () => clearTimeout(timer);
-  }, [toolbarVisible, currentPage, showTOC, showSettingsPanel, showInfoPanel]);
+  }, [toolbarVisible, currentPage, showTOC, showSettingsPanel, showInfoPanel, showSourcesPanel]);
 
   // Keyboard navigation (Escape, F, I)
   const handleKeyDown = useCallback(
@@ -258,12 +318,13 @@ export default function NovelReaderPage() {
     }
     const handlePopState = (e: PopStateEvent) => {
       // 如果有面板打开，先关闭面板而不是返回
-      if (showTOC || showSettingsPanel || showInfoPanel) {
+      if (showTOC || showSettingsPanel || showInfoPanel || showSourcesPanel) {
         // 重新 push state 以保持历史栈
         window.history.pushState({ novelReader: true }, "");
         setShowTOC(false);
         setShowSettingsPanel(false);
         setShowInfoPanel(false);
+        setShowSourcesPanel(false);
         return;
       }
       // 否则返回上一页
@@ -271,7 +332,7 @@ export default function NovelReaderPage() {
     };
     window.addEventListener("popstate", handlePopState);
     return () => window.removeEventListener("popstate", handlePopState);
-  }, [handleBack, showTOC, showSettingsPanel, showInfoPanel]);
+  }, [handleBack, showTOC, showSettingsPanel, showInfoPanel, showSourcesPanel]);
 
   const handleTapCenter = useCallback(() => {
     setToolbarVisible((v) => !v);
@@ -422,6 +483,8 @@ export default function NovelReaderPage() {
         onShowInfo={() => setShowInfoPanel(true)}
         onShowTOC={() => setShowTOC(true)}
         onShowSettings={() => setShowSettingsPanel(true)}
+        onShowSources={isOnlineComicId(comicId) ? () => setShowSourcesPanel(true) : undefined}
+        sourceCount={alternatives.length}
         onShowBookmarks={() => {
           setShowTOC(true);
           // 利用自定义事件通知 TextReaderView 切换到书签Tab
@@ -453,6 +516,65 @@ export default function NovelReaderPage() {
             readerTheme={readerTheme}
           />
         </div>
+      )}
+
+      {/* 换源面板 */}
+      {showSourcesPanel && (
+        <>
+          <div
+            className="fixed inset-0 z-40 bg-black/50 animate-backdrop-in"
+            onClick={() => setShowSourcesPanel(false)}
+          />
+          <div className="fixed bottom-0 left-0 right-0 z-50 max-h-[70vh] overflow-y-auto rounded-t-2xl bg-zinc-900/95 p-5 shadow-2xl backdrop-blur-xl animate-modal-in sm:left-1/2 sm:right-auto sm:bottom-auto sm:top-1/2 sm:w-[420px] sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-2xl">
+            <div className="mb-3 flex items-center justify-between">
+              <h2 className="flex items-center gap-2 text-sm font-semibold text-white">
+                <Layers className="h-4 w-4" /> 切换书源
+              </h2>
+              <button
+                onClick={() => setShowSourcesPanel(false)}
+                aria-label="关闭"
+                className="rounded-lg p-1 text-white/50 transition-colors hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <p className="mb-3 text-xs text-white/40">
+              切换后保持当前章节与阅读位置；不同书源的章节划分可能略有差异。
+            </p>
+            {sourcesLoading ? (
+              <div className="flex items-center justify-center gap-2 py-8 text-xs text-white/50">
+                <Loader2 className="h-4 w-4 animate-spin" /> 正在查找其它书源…
+              </div>
+            ) : alternatives.length === 0 ? (
+              <p className="rounded-lg border border-dashed border-white/15 px-4 py-6 text-center text-xs text-white/40">
+                没有找到其它书源的同名同作者版本
+              </p>
+            ) : (
+              <ul className="space-y-2">
+                {alternatives.map((hit) => (
+                  <li
+                    key={onlineComicId(hit.instanceId, hit.book.id)}
+                    className="flex items-center gap-3 rounded-xl bg-white/5 px-3 py-2.5"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-sm text-white/90">{hit.instanceName}</p>
+                      <p className="mt-0.5 truncate text-xs text-white/40">
+                        {hit.book.author || "未知作者"}
+                        {hit.book.description ? ` · ${hit.book.description.slice(0, 24)}…` : ""}
+                      </p>
+                    </div>
+                    <button
+                      onClick={() => handleSwitchSource(hit)}
+                      className="shrink-0 rounded-lg bg-accent px-3 py-1.5 text-xs font-medium text-white"
+                    >
+                      换到该书源
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </>
       )}
 
       {/* Info Panel (slide-in from right) */}
@@ -615,6 +737,43 @@ export default function NovelReaderPage() {
                 />
               </div>
             </div>
+
+            {/* 书源（在线书）— 与工具栏的「换源」入口一致 */}
+            {isOnlineComicId(comicId) && (
+              <div className="mb-4 sm:mb-6">
+                <div className="mb-2 flex items-center justify-between">
+                  <h3 className="text-xs font-medium uppercase tracking-wider text-white/40">
+                    书源
+                  </h3>
+                  <button
+                    onClick={() => {
+                      setShowInfoPanel(false);
+                      setShowSourcesPanel(true);
+                    }}
+                    className="text-[10px] text-accent"
+                  >
+                    全部来源
+                  </button>
+                </div>
+                <div className="space-y-1.5 text-xs text-white/60">
+                  <div className="flex items-center justify-between rounded-lg bg-white/5 px-2 py-1.5">
+                    <span className="truncate">{currentSourceName || "在线书源"}</span>
+                    <span className="shrink-0 text-accent">当前</span>
+                  </div>
+                  {alternatives.slice(0, 3).map((hit) => (
+                    <button
+                      key={onlineComicId(hit.instanceId, hit.book.id)}
+                      onClick={() => handleSwitchSource(hit)}
+                      className="flex w-full items-center justify-between rounded-lg bg-white/5 px-2 py-1.5 text-left transition-colors hover:bg-white/10"
+                    >
+                      <span className="truncate">{hit.instanceName}</span>
+                      <span className="shrink-0 text-white/40">换源</span>
+                    </button>
+                  ))}
+                  {alternatives.length === 0 && <p className="text-white/30">暂无其它书源</p>}
+                </div>
+              </div>
+            )}
 
             {/* Keyboard Shortcuts - 仅桌面端显示 */}
             <div className="hidden sm:block">

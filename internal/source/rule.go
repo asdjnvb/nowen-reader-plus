@@ -436,7 +436,18 @@ func defaultStepSelector(step string) (cascadia.Selector, error) {
 	var selector string
 	switch strings.ToLower(kind) {
 	case "class":
-		selector = "." + name
+		// Legado delegates to Jsoup's getElementsByClass, where "des bb" means
+		// "has both classes" (e.g. class.des bb@tag.p@text). Emitting ".des bb"
+		// instead would silently match a descendant element and return nothing.
+		names := strings.Fields(name)
+		if len(names) == 0 {
+			return nil, fmt.Errorf("invalid default rule step %q", step)
+		}
+		classParts := make([]string, 0, len(names))
+		for _, className := range names {
+			classParts = append(classParts, "."+className)
+		}
+		selector = strings.Join(classParts, "")
 	case "id":
 		selector = "#" + name
 	case "tag":

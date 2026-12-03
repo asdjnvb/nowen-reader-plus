@@ -25,7 +25,23 @@ func (p *LegadoProvider) Explore(ctx context.Context, categoryURL string, page i
 	if strings.TrimSpace(categoryURL) == "" {
 		return nil, fmt.Errorf("explore URL is required")
 	}
-	target := p.resolve(fillTemplate(categoryURL, "", page))
+	// Legado allows a trailing request-options object (",{\"charset\":\"gbk\"}")
+	// and several alternative URLs. Keeping the options inside the URL makes the
+	// request 404 on every site that uses that syntax.
+	var target string
+	for _, candidate := range strings.FieldsFunc(categoryURL, func(r rune) bool { return r == '\n' || r == '|' }) {
+		candidate = strings.TrimSpace(candidate)
+		if candidate == "" {
+			continue
+		}
+		target = p.resolve(stripRequestOptions(fillTemplate(candidate, "", page)))
+		if target != "" {
+			break
+		}
+	}
+	if target == "" {
+		return nil, fmt.Errorf("explore URL is required")
+	}
 	listCtx, err := p.fetchAndContext(ctx, target, p.source.BookSourceURL)
 	if err != nil {
 		return nil, err

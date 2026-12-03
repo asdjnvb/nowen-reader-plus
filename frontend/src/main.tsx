@@ -37,6 +37,8 @@ const GroupDetail = React.lazy(() => import("@/app/group/[id]/page"));
 const Scraper = React.lazy(() => import("@/app/scraper/page"));
 const Collections = React.lazy(() => import("@/app/collections/page"));
 const OnlineSources = React.lazy(() => import("@/app/sources/page"));
+const SourceDiscover = React.lazy(() => import("@/app/sources/discover/[id]/page"));
+const OnlineBookDetail = React.lazy(() => import("@/app/online/[id]/page"));
 const Discover = React.lazy(() => import("@/app/discover/page"));
 const TagManager = React.lazy(() => import("@/app/tag-manager/page"));
 const DataAdmin = React.lazy(() => import("@/app/data-admin/page"));
@@ -126,6 +128,8 @@ function AppRoutes() {
         <Route path="scraper" element={<AdminRoute><Scraper /></AdminRoute>} />
         <Route path="collections" element={<AdminRoute><Collections /></AdminRoute>} />
         <Route path="sources" element={<OnlineSources />} />
+        <Route path="sources/discover/:id" element={<SourceDiscover />} />
+        <Route path="online/:id" element={<OnlineBookDetail />} />
         <Route path="discover" element={<Discover />} />
         <Route path="tag-manager" element={<AdminRoute><TagManager /></AdminRoute>} />
         <Route path="data-admin" element={<AdminRoute><DataAdmin /></AdminRoute>} />

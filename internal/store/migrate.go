@@ -512,6 +512,15 @@ var Migrations = []Migration{
 			 ON "Comic"("inLibrary") WHERE "contentType" = 'online';`,
 		}, "\n"),
 	},
+	{
+		Version:     51,
+		Description: "Cache online book metadata snapshot on Comic",
+		SQL: strings.Join([]string{
+			`ALTER TABLE "Comic" ADD COLUMN "onlineMeta" TEXT NOT NULL DEFAULT '';`,
+			`CREATE INDEX IF NOT EXISTS "Comic_online_meta_idx"
+			 ON "Comic"("contentType") WHERE "onlineMeta" != '';`,
+		}, "\n"),
+	},
 }
 
 // ensureMigrationsTable creates the migrations tracking table.

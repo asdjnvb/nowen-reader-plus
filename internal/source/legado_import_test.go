@@ -51,6 +51,36 @@ func TestParseExploreURL(t *testing.T) {
 	}
 }
 
+// TestParseExploreURLColonForm covers the classic "title::url" text form, which
+// live sources use far more often than the JSON array.
+func TestParseExploreURLColonForm(t *testing.T) {
+	raw := "最近更新::/zuixin/{{page}}.html\n" +
+		"热门小说::/paihang/{{page}}.html\n" +
+		"三合一::/withpage/{{page}}.html::/nopage/\n" +
+		"带选项::/gbk/{{page}}.html,{\"charset\":\"gbk\"}"
+	categories, err := ParseExploreURL(raw)
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if len(categories) != 4 {
+		t.Fatalf("expected 4 categories, got %+v", categories)
+	}
+	if categories[0].Title != "最近更新" || categories[0].URL != "/zuixin/{{page}}.html" {
+		t.Fatalf("title/url not split: %+v", categories[0])
+	}
+	if categories[2].URL != "/withpage/{{page}}.html" {
+		t.Fatalf("paginated variant should win: %+v", categories[2])
+	}
+	if !strings.Contains(categories[3].URL, "{{page}}") {
+		t.Fatalf("request options should stay attached to the url: %+v", categories[3])
+	}
+	for _, category := range categories {
+		if strings.Contains(category.URL, "::") {
+			t.Fatalf("separator leaked into the url: %+v", category)
+		}
+	}
+}
+
 func TestParseLegadoHeaders(t *testing.T) {
 	headers := parseLegadoHeaders(`{"User-Agent":"Legado/3.0","Cookie":"k=v"}`)
 	if headers["User-Agent"] != "Legado/3.0" || headers["Cookie"] != "k=v" {

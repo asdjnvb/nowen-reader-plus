@@ -1,8 +1,21 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { BookOpen, Check, Globe2, Loader2, Plus, Search, ShieldAlert } from "lucide-react";
+import { useRouter } from "next/navigation";
+import {
+  BookOpen,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Compass,
+  Globe2,
+  Layers,
+  Loader2,
+  Plus,
+  Search,
+  ShieldAlert,
+} from "lucide-react";
 import { PageContent, PageHeader } from "@/components/PageHeader";
 import { useToast } from "@/components/Toast";
 import { apiPath } from "@/lib/base-path";
@@ -11,33 +24,58 @@ import { ONLINE_SHELF_ID, ONLINE_SHELF_NAME } from "@/lib/online-shelf";
 import {
   fetchOnlineLibraryCount,
   fetchSourceCatalog,
-  searchSource,
+  searchAllSources,
   setOnlineLibrary,
-  type SourceBook,
+  type AggregatedSearchResult,
+  type SourceBookGroup,
+  type SourceInstance,
 } from "@/api/sources";
 
-type InstanceView = { id: string; name: string; provider: string; adult?: boolean };
+type Tab = "search" | "discover";
+
+/** 组的封面/详情以第一个有封面或第一个来源为准。 */
+function coverOf(group: SourceBookGroup): { url: string; instanceId: string } | null {
+  for (const hit of group.sources) {
+    if (hit.book.coverUrl) {
+      return { url: hit.book.coverUrl, instanceId: hit.instanceId };
+    }
+  }
+  return null;
+}
+
+function primaryHit(group: SourceBookGroup) {
+  return group.sources[0];
+}
+
+function hostOf(baseUrl?: string): string {
+  if (!baseUrl) return "";
+  try {
+    return new URL(baseUrl).host;
+  } catch {
+    return baseUrl;
+  }
+}
 
 export default function OnlineSourcesPage() {
   const toast = useToast();
-  const [instances, setInstances] = useState<InstanceView[]>([]);
-  const [instanceId, setInstanceId] = useState("");
-  const [query, setQuery] = useState("");
-  const [books, setBooks] = useState<SourceBook[]>([]);
-  const [loading, setLoading] = useState(false);
+  const { replace: replaceUrl } = useRouter();
+  const [tab, setTab] = useState<Tab>("search");
+  const [instances, setInstances] = useState<SourceInstance[]>([]);
   const [catalogLoading, setCatalogLoading] = useState(true);
+  const [query, setQuery] = useState("");
+  const [submittedQuery, setSubmittedQuery] = useState("");
+  const [page, setPage] = useState(1);
+  const [result, setResult] = useState<AggregatedSearchResult | null>(null);
+  const [loading, setLoading] = useState(false);
   const [libraryIds, setLibraryIds] = useState<Set<string>>(() => new Set());
-  const [pendingIds, setPendingIds] = useState<Set<string>>(() => new Set());
+  const [pendingKeys, setPendingKeys] = useState<Set<string>>(() => new Set());
   const [shelfCount, setShelfCount] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
     fetchSourceCatalog()
       .then((catalog) => {
-        if (cancelled) return;
-        const available = catalog.instances.filter((item) => item.enabled);
-        setInstances(available);
-        if (available.length > 0) setInstanceId(available[0].id);
+        if (!cancelled) setInstances(catalog.instances.filter((item) => item.enabled));
       })
       .catch(() => {
         if (!cancelled) toast.error("无法加载在线书源列表");
@@ -60,75 +98,131 @@ export default function OnlineSourcesPage() {
     refreshShelfCount();
   }, [refreshShelfCount]);
 
-  const handleSearch = useCallback(
-    async (event?: React.FormEvent) => {
-      event?.preventDefault();
-      if (!instanceId || !query.trim()) return;
+  const runSearch = useCallback(
+    async (keyword: string, targetPage: number) => {
+      const trimmed = keyword.trim();
+      if (!trimmed) return;
       setLoading(true);
       try {
-        const found = await searchSource(instanceId, query.trim(), 1);
-        setBooks(found);
-        // 服务端已回填 inLibrary，一次搜索即可同步按钮状态。
-        setLibraryIds(
-          new Set(
-            found
-              .filter((book) => book.inLibrary)
-              .map((book) => onlineComicId(instanceId, book.id)),
-          ),
-        );
+        const response = await searchAllSources(trimmed, targetPage);
+        setResult(response);
+        setSubmittedQuery(trimmed);
+        setPage(targetPage);
+        const inLibrary = new Set<string>();
+        for (const group of response.groups) {
+          for (const hit of group.sources) {
+            if (hit.inLibrary) inLibrary.add(onlineComicId(hit.instanceId, hit.book.id));
+          }
+        }
+        setLibraryIds(inLibrary);
+        const params = new URLSearchParams({ q: trimmed });
+        if (targetPage > 1) params.set("page", String(targetPage));
+        replaceUrl(`/sources?${params.toString()}`);
       } catch (error) {
         toast.error(error instanceof Error ? error.message : "搜索失败");
       } finally {
         setLoading(false);
       }
     },
-    [instanceId, query, toast],
+    [toast, replaceUrl],
+  );
+
+  const handleSearch = useCallback(
+    (event?: React.FormEvent) => {
+      event?.preventDefault();
+      void runSearch(query, 1);
+    },
+    [query, runSearch],
+  );
+
+  // Deep link: /sources?q=剑来&page=1 re-runs the aggregated search on load, so
+  // a result page can be refreshed or shared without retyping the keyword.
+  const bootstrappedRef = useRef(false);
+  useEffect(() => {
+    if (bootstrappedRef.current) return;
+    bootstrappedRef.current = true;
+    const params = new URLSearchParams(window.location.search);
+    const keyword = (params.get("q") || "").trim();
+    if (!keyword) return;
+    setQuery(keyword);
+    const parsed = Number.parseInt(params.get("page") || "1", 10);
+    void runSearch(keyword, Number.isFinite(parsed) && parsed > 0 ? parsed : 1);
+  }, [runSearch]);
+
+  const groupMembership = useCallback(
+    (group: SourceBookGroup) => {
+      const members = group.sources
+        .map((hit) => onlineComicId(hit.instanceId, hit.book.id))
+        .filter((id) => libraryIds.has(id));
+      return { inLibrary: members.length > 0, members };
+    },
+    [libraryIds],
   );
 
   const handleToggleLibrary = useCallback(
-    async (book: SourceBook) => {
-      const virtualId = onlineComicId(instanceId, book.id);
-      if (pendingIds.has(virtualId)) return;
-      const next = !libraryIds.has(virtualId);
-      setPendingIds((prev) => new Set(prev).add(virtualId));
+    async (group: SourceBookGroup) => {
+      const { inLibrary, members } = groupMembership(group);
+      if (pendingKeys.has(group.key)) return;
+      setPendingKeys((prev) => new Set(prev).add(group.key));
       try {
-        const result = await setOnlineLibrary(virtualId, {
-          inLibrary: next,
-          title: book.title,
-          author: book.author,
-          coverUrl: book.coverUrl,
-          type: book.type,
-        });
-        setLibraryIds((prev) => {
-          const updated = new Set(prev);
-          if (result) updated.add(virtualId);
-          else updated.delete(virtualId);
-          return updated;
-        });
-        setShelfCount((count) => Math.max(0, count + (result ? 1 : -1)));
-        toast.success(result ? "已加入「在线书源」书库" : "已从书库移除");
+        if (inLibrary) {
+          for (const virtualId of members) {
+            await setOnlineLibrary(virtualId, { inLibrary: false });
+          }
+          setLibraryIds((prev) => {
+            const next = new Set(prev);
+            members.forEach((id) => next.delete(id));
+            return next;
+          });
+          setShelfCount((count) => Math.max(0, count - members.length));
+          toast.success("已从书库移除");
+        } else {
+          const hit = primaryHit(group);
+          const virtualId = onlineComicId(hit.instanceId, hit.book.id);
+          const response = await setOnlineLibrary(virtualId, {
+            inLibrary: true,
+            title: group.title,
+            author: group.author,
+            description: group.description || hit.book.description,
+            coverUrl: coverOf(group)?.url || hit.book.coverUrl,
+            type: group.type,
+          });
+          setLibraryIds((prev) => new Set(prev).add(virtualId));
+          setShelfCount((count) => count + 1);
+          if (response.cached === false) {
+            toast.success("已加入书库（详情暂未抓取，稍后自动补全）");
+          } else {
+            toast.success(`已加入「${ONLINE_SHELF_NAME}」书库`);
+          }
+        }
       } catch (error) {
         toast.error(error instanceof Error ? error.message : "操作失败，请重试");
       } finally {
-        setPendingIds((prev) => {
-          const updated = new Set(prev);
-          updated.delete(virtualId);
-          return updated;
+        setPendingKeys((prev) => {
+          const next = new Set(prev);
+          next.delete(group.key);
+          return next;
         });
       }
     },
-    [instanceId, libraryIds, pendingIds, toast],
+    [groupMembership, pendingKeys, toast],
   );
 
-  const selected = useMemo(() => instances.find((item) => item.id === instanceId), [instances, instanceId]);
+  const groups = result?.groups || [];
+  const failures = result?.failures || [];
+  const discoverable = useMemo(
+    () => instances.filter((instance) => (instance.capabilities || []).includes("explore")),
+    [instances],
+  );
 
   return (
     <>
-      <PageHeader title="在线书源" description="搜索在线书源，加入书库后即可在书库中继续阅读" />
+      <PageHeader title="在线书源" description="一个关键词搜遍所有书源，同一部作品自动合并，可直接换源阅读" />
       <PageContent>
         <div className="mb-5 flex flex-wrap items-center gap-3 rounded-xl border border-border bg-card/60 px-4 py-3">
           <span className="text-sm text-muted">
-            书库中的在线书共 <span className="font-semibold text-foreground">{shelfCount}</span> 本
+            已启用 <span className="font-semibold text-foreground">{instances.length}</span> 个书源 · 书库中的在线书共{" "}
+            <span className="font-semibold text-foreground">{shelfCount}</span> 本
           </span>
           <Link
             href={`/books?lib=${ONLINE_SHELF_ID}`}
@@ -146,9 +240,7 @@ export default function OnlineSourcesPage() {
           <div className="rounded-2xl border border-dashed border-border p-12 text-center">
             <Globe2 className="mx-auto mb-3 h-10 w-10 text-muted" />
             <p className="text-foreground">还没有可用的在线书源</p>
-            <p className="mt-1 text-sm text-muted">
-              请到 设置 → 在线书源 添加并启用一个书源实例
-            </p>
+            <p className="mt-1 text-sm text-muted">请到 设置 → 在线书源 添加并启用一个书源实例</p>
             <Link
               href="/settings"
               className="mt-4 inline-flex rounded-xl bg-accent px-4 py-2 text-sm text-accent-foreground"
@@ -158,114 +250,246 @@ export default function OnlineSourcesPage() {
           </div>
         ) : (
           <>
-            <form onSubmit={handleSearch} className="mb-6 flex flex-wrap gap-3">
-              <select
-                value={instanceId}
-                onChange={(event) => setInstanceId(event.target.value)}
-                className="rounded-xl border border-border bg-background px-3 py-2 text-sm text-foreground"
-                aria-label="选择书源"
-              >
-                {instances.map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {item.name}（{item.provider}）
-                  </option>
-                ))}
-              </select>
-              <input
-                value={query}
-                onChange={(event) => setQuery(event.target.value)}
-                placeholder="搜索书名、作者…"
-                className="min-w-[220px] flex-1 rounded-xl border border-border bg-background px-4 py-2 text-sm text-foreground"
-              />
-              <button
-                type="submit"
-                disabled={loading || !query.trim()}
-                className="inline-flex items-center gap-2 rounded-xl bg-accent px-4 py-2 text-sm text-accent-foreground disabled:opacity-50"
-              >
-                {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Search className="h-4 w-4" />}
-                搜索
-              </button>
-            </form>
+            <div className="mb-5 flex gap-1 rounded-xl border border-border bg-card/60 p-1">
+              {(
+                [
+                  { key: "search" as Tab, label: "搜索", icon: Search },
+                  { key: "discover" as Tab, label: "发现", icon: Compass },
+                ] as const
+              ).map(({ key, label, icon: Icon }) => (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => setTab(key)}
+                  aria-pressed={tab === key}
+                  className={`inline-flex flex-1 items-center justify-center gap-2 rounded-lg px-4 py-2 text-sm transition ${
+                    tab === key ? "bg-accent text-accent-foreground" : "text-muted hover:text-foreground"
+                  }`}
+                >
+                  <Icon className="h-4 w-4" /> {label}
+                </button>
+              ))}
+            </div>
 
-            {selected?.adult && (
-              <div className="mb-4 flex items-center gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-sm text-amber-600">
-                <ShieldAlert className="h-4 w-4" /> 该书源包含成人向内容，请自行确认浏览环境。
-              </div>
-            )}
+            {tab === "search" ? (
+              <>
+                <form onSubmit={handleSearch} className="mb-5 flex flex-wrap gap-3">
+                  <div className="flex min-w-[220px] flex-1 items-center gap-2 rounded-xl border border-border bg-background px-3">
+                    <Search className="h-4 w-4 shrink-0 text-muted" />
+                    <input
+                      value={query}
+                      onChange={(event) => setQuery(event.target.value)}
+                      placeholder="搜索书名、作者（默认搜索全部书源）"
+                      className="h-10 w-full bg-transparent text-sm text-foreground outline-none"
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={loading || !query.trim()}
+                    className="inline-flex items-center gap-2 rounded-xl bg-accent px-4 py-2 text-sm text-accent-foreground disabled:opacity-50"
+                  >
+                    {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Search className="h-4 w-4" />}
+                    {loading ? "搜索中…" : "搜索全部书源"}
+                  </button>
+                </form>
 
-            {books.length === 0 && !loading ? (
-              <p className="py-12 text-center text-sm text-muted">
-                输入关键词开始搜索在线书籍
-              </p>
-            ) : (
-              <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5 xl:grid-cols-6">
-                {books.map((book) => {
-                  const virtualId = onlineComicId(instanceId, book.id);
-                  const href = book.type === "novel" ? `/novel/${virtualId}` : `/reader/${virtualId}`;
-                  const inLibrary = libraryIds.has(virtualId);
-                  const pending = pendingIds.has(virtualId);
-                  const cover = book.coverUrl
-                    ? apiPath(
-                        `/api/sources/instances/${encodeURIComponent(instanceId)}/image?url=${encodeURIComponent(book.coverUrl)}`,
-                      )
-                    : "";
-                  return (
-                    <div
-                      key={`${instanceId}:${book.id}`}
-                      className="group relative overflow-hidden rounded-xl border border-border bg-card transition hover:border-accent"
-                    >
-                      <Link href={href} className="block">
-                        <div className="relative aspect-[3/4] overflow-hidden bg-muted/30">
-                          {cover ? (
-                            // eslint-disable-next-line @next/next/no-img-element
-                            <img
-                              src={cover}
-                              alt={book.title}
-                              loading="lazy"
-                              className="h-full w-full object-cover"
-                            />
-                          ) : (
-                            <BookOpen className="m-auto h-10 w-10 text-muted" />
-                          )}
-                          <span className="absolute left-2 top-2 rounded-md bg-black/60 px-1.5 py-0.5 text-[10px] text-white">
-                            {book.type === "novel" ? "小说" : "漫画"}
-                          </span>
-                        </div>
-                        <div className="p-2.5 pb-1">
-                          <p className="line-clamp-2 text-sm text-foreground group-hover:text-accent">
-                            {book.title}
-                          </p>
-                          {book.author && (
-                            <p className="mt-1 truncate text-xs text-muted">{book.author}</p>
-                          )}
-                        </div>
-                      </Link>
-                      <div className="px-2.5 pb-2.5 pt-1">
-                        <button
-                          type="button"
-                          disabled={pending}
-                          onClick={() => handleToggleLibrary(book)}
-                          aria-pressed={inLibrary}
-                          className={`inline-flex w-full items-center justify-center gap-1 rounded-lg border px-2 py-1.5 text-xs transition disabled:opacity-60 ${
-                            inLibrary
-                              ? "border-accent/40 bg-accent/10 text-accent hover:bg-accent/15"
-                              : "border-border text-muted hover:border-accent hover:text-accent"
-                          }`}
-                        >
-                          {pending ? (
-                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                          ) : inLibrary ? (
-                            <Check className="h-3.5 w-3.5" />
-                          ) : (
-                            <Plus className="h-3.5 w-3.5" />
-                          )}
-                          {inLibrary ? "已在书库" : "加入书库"}
-                        </button>
-                      </div>
+                {loading && (
+                  <p className="mb-4 rounded-xl border border-border bg-card/60 px-4 py-3 text-xs text-muted">
+                    正在并行请求 {instances.length} 个书源，较慢的站点可能需要十几秒…
+                  </p>
+                )}
+
+                {failures.length > 0 && !loading && (
+                  <details className="mb-4 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs text-amber-700 dark:text-amber-300">
+                    <summary className="cursor-pointer">
+                      {failures.length} 个书源没有返回结果（点击查看）
+                    </summary>
+                    <ul className="mt-2 space-y-1">
+                      {failures.map((failure) => (
+                        <li key={failure.instanceId || failure.instanceName}>
+                          <span className="font-medium">{failure.instanceName}</span>：{failure.message}
+                        </li>
+                      ))}
+                    </ul>
+                  </details>
+                )}
+
+                {!result && !loading && (
+                  <p className="py-12 text-center text-sm text-muted">
+                    输入关键词，立即在所有书源中查找同一部作品
+                  </p>
+                )}
+
+                {result && groups.length === 0 && !loading && (
+                  <p className="py-12 text-center text-sm text-muted">没有找到「{submittedQuery}」相关的作品</p>
+                )}
+
+                {groups.length > 0 && (
+                  <>
+                    <p className="mb-3 text-xs text-muted">
+                      「{submittedQuery}」共 {groups.length} 部作品，合并自{" "}
+                      {groups.reduce((sum, group) => sum + group.sources.length, 0)} 条搜索结果
+                    </p>
+                    <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
+                      {groups.map((group) => {
+                        const primary = primaryHit(group);
+                        const virtualId = onlineComicId(primary.instanceId, primary.book.id);
+                        const cover = coverOf(group);
+                        const { inLibrary } = groupMembership(group);
+                        const pending = pendingKeys.has(group.key);
+                        const coverSrc = cover
+                          ? apiPath(
+                              `/api/sources/instances/${encodeURIComponent(cover.instanceId)}/image?url=${encodeURIComponent(cover.url)}`,
+                            )
+                          : "";
+                        return (
+                          <div
+                            key={group.key}
+                            className="group flex flex-col overflow-hidden rounded-xl border border-border bg-card transition hover:border-accent"
+                          >
+                            <Link href={`/online/${virtualId}`} className="block">
+                              <div className="relative aspect-[3/4] overflow-hidden bg-muted/30">
+                                {coverSrc ? (
+                                  // eslint-disable-next-line @next/next/no-img-element
+                                  <img src={coverSrc} alt={group.title} loading="lazy" className="h-full w-full object-cover" />
+                                ) : (
+                                  <div className="flex h-full items-center justify-center">
+                                    <BookOpen className="h-10 w-10 text-muted" />
+                                  </div>
+                                )}
+                                <span className="absolute left-2 top-2 rounded-md bg-black/60 px-1.5 py-0.5 text-[10px] text-white">
+                                  {group.type === "novel" ? "小说" : "漫画"}
+                                </span>
+                                <span className="absolute right-2 top-2 inline-flex items-center gap-1 rounded-md bg-accent/90 px-1.5 py-0.5 text-[10px] text-accent-foreground">
+                                  <Layers className="h-3 w-3" />
+                                  {group.sources.length} 源
+                                </span>
+                              </div>
+                              <div className="px-2.5 pt-2">
+                                <p className="line-clamp-2 text-sm text-foreground group-hover:text-accent">{group.title}</p>
+                                {group.author && <p className="mt-1 truncate text-xs text-muted">{group.author}</p>}
+                                {(group.description || primary.book.description) && (
+                                  <p className="mt-1 line-clamp-2 text-[11px] leading-4 text-muted/70">
+                                    {group.description || primary.book.description}
+                                  </p>
+                                )}
+                              </div>
+                            </Link>
+                            <div className="mt-auto flex gap-1.5 px-2.5 pb-2.5 pt-2">
+                              <button
+                                type="button"
+                                disabled={pending}
+                                onClick={() => void handleToggleLibrary(group)}
+                                aria-pressed={inLibrary}
+                                className={`inline-flex flex-1 items-center justify-center gap-1 rounded-lg border px-2 py-1.5 text-xs transition disabled:opacity-60 ${
+                                  inLibrary
+                                    ? "border-accent/40 bg-accent/10 text-accent hover:bg-accent/15"
+                                    : "border-border text-muted hover:border-accent hover:text-accent"
+                                }`}
+                              >
+                                {pending ? (
+                                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                ) : inLibrary ? (
+                                  <Check className="h-3.5 w-3.5" />
+                                ) : (
+                                  <Plus className="h-3.5 w-3.5" />
+                                )}
+                                {inLibrary ? "已在书库" : "加入书库"}
+                              </button>
+                              <Link
+                                href={`/online/${virtualId}`}
+                                className="inline-flex items-center justify-center rounded-lg border border-border px-2 py-1.5 text-xs text-muted transition hover:border-accent hover:text-accent"
+                              >
+                                详情
+                              </Link>
+                            </div>
+                          </div>
+                        );
+                      })}
                     </div>
-                  );
-                })}
-              </div>
+
+                    <div className="mt-6 flex items-center justify-center gap-2">
+                      <button
+                        type="button"
+                        disabled={page <= 1 || loading}
+                        onClick={() => void runSearch(submittedQuery, page - 1)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-border px-3 py-1.5 text-xs text-muted disabled:opacity-40"
+                      >
+                        <ChevronLeft className="h-3.5 w-3.5" /> 上一页
+                      </button>
+                      <span className="text-xs text-muted">第 {page} 页</span>
+                      <button
+                        type="button"
+                        disabled={loading}
+                        onClick={() => void runSearch(submittedQuery, page + 1)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-border px-3 py-1.5 text-xs text-muted disabled:opacity-40"
+                      >
+                        下一页 <ChevronRight className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </>
+                )}
+              </>
+            ) : (
+              <>
+                {discoverable.length === 0 ? (
+                  <div className="rounded-2xl border border-dashed border-border p-12 text-center">
+                    <Compass className="mx-auto mb-3 h-10 w-10 text-muted" />
+                    <p className="text-foreground">当前书源都没有配置「发现」规则</p>
+                    <p className="mt-1 text-sm text-muted">
+                      书源 JSON 中的 exploreUrl 决定发现页内容；可以用搜索功能查找作品。
+                    </p>
+                  </div>
+                ) : (
+                  <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                    {discoverable.map((instance) => (
+                      <Link
+                        key={instance.id}
+                        href={`/sources/discover/${instance.id}`}
+                        className="group flex flex-col gap-3 rounded-xl border border-border bg-card p-4 transition hover:border-accent"
+                      >
+                        <div className="flex items-start gap-3">
+                          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-background text-accent">
+                            <Globe2 className="h-5 w-5" />
+                          </span>
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate text-sm font-medium text-foreground group-hover:text-accent">
+                              {instance.name}
+                            </p>
+                            <p className="mt-0.5 truncate text-xs text-muted">{hostOf(instance.baseUrl)}</p>
+                          </div>
+                          {instance.adult && (
+                            <span className="inline-flex shrink-0 items-center gap-1 rounded bg-rose-500/10 px-1.5 py-0.5 text-[10px] text-rose-600 dark:text-rose-300">
+                              <ShieldAlert className="h-3 w-3" /> 成人
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {(instance.capabilities || []).slice(0, 4).map((capability) => (
+                            <span
+                              key={capability}
+                              className="rounded border border-border/60 px-1.5 py-0.5 text-[11px] text-muted"
+                            >
+                              {capability === "explore"
+                                ? "发现"
+                                : capability === "search"
+                                  ? "搜索"
+                                  : capability === "manifest"
+                                    ? "目录"
+                                    : capability === "content"
+                                      ? "正文"
+                                      : capability}
+                            </span>
+                          ))}
+                        </div>
+                        <span className="mt-auto inline-flex items-center gap-1 text-xs text-accent">
+                          进入发现页 <ChevronRight className="h-3.5 w-3.5" />
+                        </span>
+                      </Link>
+                    ))}
+                  </div>
+                )}
+              </>
             )}
           </>
         )}

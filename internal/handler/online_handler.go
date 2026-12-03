@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/nowen-reader/nowen-reader/internal/source"
@@ -63,6 +64,32 @@ func ensureOnlineComic(c *gin.Context, id string) bool {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to register online book"})
 		return false
 	}
+	if pageCount > 0 {
+		_ = store.UpdateOnlineComicDetails(id, book.Title, book.Author, book.Description, book.CoverURL, pageCount)
+	}
+	// Keep the offline snapshot fresh without re-downloading the cover on every
+	// visit: a missing mirror is filled once, then reused from disk.
+	meta := store.OnlineMeta{
+		InstanceID:   instanceID,
+		InstanceName: sourceName,
+		Ref:          bookRef,
+		Title:        book.Title,
+		Author:       book.Author,
+		Description:  book.Description,
+		CoverURL:     book.CoverURL,
+		Type:         book.Type,
+		ChapterCount: pageCount,
+		CachedAt:     time.Now().Format(time.RFC3339),
+	}
+	if meta.CoverURL != "" && !store.HasOnlineCover(id) {
+		if data, _, err := source.DefaultManager.Image(c.Request.Context(), instanceID, meta.CoverURL, ""); err == nil && len(data) > 0 {
+			if _, saveErr := store.SaveOnlineCover(id, data); saveErr == nil {
+				meta.CoverCached = true
+			}
+		}
+	}
+	meta.CoverCached = store.HasOnlineCover(id)
+	_ = store.SaveOnlineMeta(id, meta)
 	return true
 }
 
@@ -234,9 +261,15 @@ func serveOnlineChapter(c *gin.Context, id string, chapterIndex int) bool {
 }
 
 // serveOnlineThumbnail proxies the source cover through the existing cover URL.
+// A mirrored copy on disk always wins so the shelf renders offline.
 func serveOnlineThumbnail(c *gin.Context, id string) bool {
 	instanceID, bookRef, ok := onlineAccess(c, id)
 	if !ok {
+		return true
+	}
+	if data, mediaType, found := store.LoadOnlineCover(id); found {
+		c.Header("Cache-Control", "public, max-age=86400")
+		c.Data(http.StatusOK, mediaType, data)
 		return true
 	}
 	rawURL := ""
@@ -258,7 +291,9 @@ func serveOnlineThumbnail(c *gin.Context, id string) bool {
 		sourceError(c, err)
 		return true
 	}
-	c.Header("Cache-Control", "public, max-age=3600")
+	// Mirror on first success so later requests never touch the source.
+	_, _ = store.SaveOnlineCover(id, data)
+	c.Header("Cache-Control", "public, max-age=86400")
 	c.Data(http.StatusOK, mediaType, data)
 	return true
 }

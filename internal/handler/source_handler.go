@@ -1,9 +1,11 @@
 package handler
 
 import (
+	"context"
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/nowen-reader/nowen-reader/internal/middleware"
@@ -167,6 +169,103 @@ func (h *SourceHandler) Search(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"books": h.enrichBooks(c.Param("id"), books)})
+}
+
+// SearchAll queries every enabled source and merges the same work across
+// sources. The client renders one card per work with a source count.
+func (h *SourceHandler) SearchAll(c *gin.Context) {
+	query := strings.TrimSpace(c.Query("q"))
+	if query == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "q is required"})
+		return
+	}
+	page, err := strconv.Atoi(c.DefaultQuery("page", "1"))
+	if err != nil || page < 1 {
+		page = 1
+	}
+	groups, failures := h.manager.SearchAll(c.Request.Context(), query, page)
+
+	ids := make([]string, 0, len(groups)*2)
+	for _, group := range groups {
+		for _, hit := range group.Sources {
+			ids = append(ids, source.VirtualID(hit.InstanceID, hit.Book.ID))
+		}
+	}
+	status, statusErr := store.OnlineLibraryStatus(ids)
+	if statusErr != nil {
+		status = map[string]bool{}
+	}
+	for groupIndex := range groups {
+		for hitIndex := range groups[groupIndex].Sources {
+			hit := &groups[groupIndex].Sources[hitIndex]
+			hit.InLibrary = status[source.VirtualID(hit.InstanceID, hit.Book.ID)]
+		}
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"query":    query,
+		"page":     page,
+		"groups":   groups,
+		"failures": failures,
+	})
+}
+
+// OnlineBook returns one online book's detail plus the same work on other
+// sources so the detail page and the reader can switch sources in place.
+func (h *SourceHandler) OnlineBook(c *gin.Context) {
+	id := c.Param("id")
+	instanceID, bookRef, ok := source.ParseVirtualID(id)
+	if !ok {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid online book id"})
+		return
+	}
+	instanceName := instanceID
+	if instance, _, resolveErr := h.manager.Resolve(instanceID); resolveErr == nil {
+		instanceName = instance.Name
+	}
+	inLibrary, _ := store.OnlineComicInLibrary(id)
+	meta, _ := store.LoadOnlineMeta(id)
+
+	book, detailErr := h.manager.Detail(c.Request.Context(), instanceID, bookRef)
+	response := gin.H{
+		"id":           id,
+		"instanceId":   instanceID,
+		"instanceName": instanceName,
+		"inLibrary":    inLibrary,
+		"meta":         meta,
+	}
+	if detailErr != nil {
+		// Fall back to the cached snapshot so the shelf keeps working when the
+		// upstream site is unreachable.
+		if meta == nil || strings.TrimSpace(meta.Title) == "" {
+			sourceError(c, detailErr)
+			return
+		}
+		response["book"] = source.Book{
+			ID:          bookRef,
+			Title:       meta.Title,
+			Author:      meta.Author,
+			Description: meta.Description,
+			CoverURL:    meta.CoverURL,
+			Type:        meta.Type,
+			SourceID:    instanceID,
+		}
+		response["stale"] = true
+		response["warning"] = detailErr.Error()
+	} else {
+		response["book"] = book
+	}
+
+	alternatives := h.manager.CrossSource(c.Request.Context(), book.Title, book.Author, instanceID, 8)
+	altIDs := make([]string, 0, len(alternatives))
+	for _, hit := range alternatives {
+		altIDs = append(altIDs, source.VirtualID(hit.InstanceID, hit.Book.ID))
+	}
+	altStatus, _ := store.OnlineLibraryStatus(altIDs)
+	for i := range alternatives {
+		alternatives[i].InLibrary = altStatus[source.VirtualID(alternatives[i].InstanceID, alternatives[i].Book.ID)]
+	}
+	response["alternatives"] = alternatives
+	c.JSON(http.StatusOK, response)
 }
 
 func decodeRef(c *gin.Context, key string) (string, bool) {
@@ -334,12 +433,97 @@ func (h *SourceHandler) OnlineLibraryCount(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"count": count})
 }
 
+// cacheOnlineBook fills the local snapshot of an online book. The client sends
+// whatever it already knows from the list page, and anything the source can
+// still provide is fetched once and stored so the shelf stays readable when the
+// site is slow, blocked or gone.
+func (h *SourceHandler) cacheOnlineBook(ctx context.Context, id, instanceID, bookRef string, payload struct {
+	InLibrary   *bool  `json:"inLibrary"`
+	Title       string `json:"title"`
+	Author      string `json:"author"`
+	Description string `json:"description"`
+	CoverURL    string `json:"coverUrl"`
+	Type        string `json:"type"`
+}) (store.OnlineMeta, bool, string) {
+	meta := store.OnlineMeta{
+		InstanceID:  instanceID,
+		Ref:         bookRef,
+		Title:       strings.TrimSpace(payload.Title),
+		Author:      strings.TrimSpace(payload.Author),
+		Description: strings.TrimSpace(payload.Description),
+		CoverURL:    strings.TrimSpace(payload.CoverURL),
+		Type:        strings.TrimSpace(payload.Type),
+		CachedAt:    time.Now().Format(time.RFC3339),
+	}
+	if instance, _, err := h.manager.Resolve(instanceID); err == nil {
+		meta.InstanceName = instance.Name
+	} else {
+		meta.InstanceName = instanceID
+	}
+
+	cached := false
+	warning := ""
+	if book, err := h.manager.Detail(ctx, instanceID, bookRef); err != nil {
+		warning = err.Error()
+	} else if book != nil {
+		cached = true
+		if book.Title != "" {
+			meta.Title = book.Title
+		}
+		if book.Author != "" {
+			meta.Author = book.Author
+		}
+		if book.Description != "" {
+			meta.Description = book.Description
+		}
+		if book.CoverURL != "" {
+			meta.CoverURL = book.CoverURL
+		}
+		if book.Type != "" {
+			meta.Type = book.Type
+		}
+	}
+	if manifest, err := h.manager.Manifest(ctx, instanceID, bookRef); err == nil && manifest != nil {
+		meta.ChapterCount = len(manifest.Items)
+		if len(manifest.Items) > 0 {
+			meta.LatestChapter = strings.TrimSpace(manifest.Items[len(manifest.Items)-1].Title)
+		}
+	}
+	if meta.CoverURL != "" {
+		if data, _, err := h.manager.Image(ctx, instanceID, meta.CoverURL, ""); err == nil && len(data) > 0 {
+			if _, saveErr := store.SaveOnlineCover(id, data); saveErr == nil {
+				meta.CoverCached = true
+			}
+		}
+	}
+
+	title := meta.Title
+	if title == "" {
+		title = id
+	}
+	filename := title
+	if runes := []rune(filename); len(runes) > 120 {
+		filename = string(runes[:120])
+	}
+	bookType := meta.Type
+	if bookType == "" {
+		bookType = "novel"
+	}
+	if err := store.UpsertOnlineComic(id, title, filename, meta.Author, meta.Description,
+		meta.CoverURL, bookType, meta.InstanceName, meta.ChapterCount); err != nil {
+		return meta, cached, err.Error()
+	}
+	_ = store.UpdateOnlineComicDetails(id, title, meta.Author, meta.Description, meta.CoverURL, meta.ChapterCount)
+	_ = store.SaveOnlineMeta(id, meta)
+	return meta, cached, warning
+}
+
 // SetOnlineLibrary adds or removes an online book from the dedicated shelf.
-// The client sends the search-result metadata so adding does not require a
-// second upstream detail request (which may be slow or rate-limited).
+// Adding caches the book's metadata (title, author, synopsis, chapter count and
+// cover) so the shelf does not depend on the source staying online.
 func (h *SourceHandler) SetOnlineLibrary(c *gin.Context) {
 	id := c.Param("id")
-	instanceID, _, ok := source.ParseVirtualID(id)
+	instanceID, bookRef, ok := source.ParseVirtualID(id)
 	if !ok {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid online book id"})
 		return
@@ -361,34 +545,23 @@ func (h *SourceHandler) SetOnlineLibrary(c *gin.Context) {
 		return
 	}
 
+	response := gin.H{"success": true, "inLibrary": *payload.InLibrary}
 	if *payload.InLibrary {
-		title := strings.TrimSpace(payload.Title)
-		if title == "" {
-			title = id
+		cachedCtx, cancel := context.WithTimeout(c.Request.Context(), 45*time.Second)
+		defer cancel()
+		meta, cached, warning := h.cacheOnlineBook(cachedCtx, id, instanceID, bookRef, payload)
+		if warning != "" && !cached {
+			// The book is still added using the client-provided fields.
+			response["warning"] = warning
 		}
-		filename := title
-		if runes := []rune(filename); len(runes) > 120 {
-			filename = string(runes[:120])
-		}
-		bookType := strings.TrimSpace(payload.Type)
-		if bookType == "" {
-			bookType = "novel"
-		}
-		sourceName := instanceID
-		if instance, _, err := h.manager.Resolve(instanceID); err == nil {
-			sourceName = instance.Name
-		}
-		if err := store.UpsertOnlineComic(id, title, filename, payload.Author,
-			payload.Description, payload.CoverURL, bookType, sourceName, 0); err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to register online book"})
-			return
-		}
+		response["cached"] = cached
+		response["meta"] = meta
 	}
 	if err := store.SetOnlineComicInLibrary(id, *payload.InLibrary); err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "Online book not found"})
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"success": true, "inLibrary": *payload.InLibrary})
+	c.JSON(http.StatusOK, response)
 }
 
 func (h *SourceHandler) CacheStats(c *gin.Context) {
@@ -401,4 +574,38 @@ func (h *SourceHandler) ClearCache(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"success": true})
+}
+
+// VerifySource runs the full rule chain against one source and reports each
+// stage, so an admin can see whether the site is down or a rule broke.
+func (h *SourceHandler) VerifySource(c *gin.Context) {
+	result := h.manager.Verify(c.Request.Context(), c.Param("id"))
+	c.JSON(http.StatusOK, result)
+}
+
+// VerifySources verifies all enabled instances, or the requested subset.
+func (h *SourceHandler) VerifySources(c *gin.Context) {
+	var payload struct {
+		IDs []string `json:"ids"`
+	}
+	_ = c.ShouldBindJSON(&payload)
+	ids := payload.IDs
+	if len(ids) == 0 {
+		instances, err := source.ListInstances()
+		if err != nil {
+			sourceError(c, err)
+			return
+		}
+		for _, instance := range instances {
+			if instance.Enabled {
+				ids = append(ids, instance.ID)
+			}
+		}
+	}
+	if len(ids) == 0 {
+		c.JSON(http.StatusOK, gin.H{"results": []source.VerifyResult{}})
+		return
+	}
+	results := h.manager.VerifyMany(c.Request.Context(), ids)
+	c.JSON(http.StatusOK, gin.H{"results": results})
 }

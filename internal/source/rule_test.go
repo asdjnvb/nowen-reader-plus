@@ -14,6 +14,21 @@ const sampleHTML = `<html><body>
 
 const sampleJSON = `{"code":0,"data":{"books":[{"title":"JSON书甲","author":"作者A","id":"b1"},{"title":"JSON书乙","author":"作者B","id":"b2"}]}}`
 
+// TestRuleDefaultMultiClass covers Legado's "class.a b" shorthand, which means
+// the element carries every listed class (Jsoup getElementsByClass semantics).
+func TestRuleDefaultMultiClass(t *testing.T) {
+	html := `<html><body>
+<div class="des bb"><p>这里是一段简介</p></div>
+<div class="des"><p>不应命中</p></div>
+</body></html>`
+	ctx := newEvalContext("text/html", html, "https://example.com")
+	got := queryRule("class.des bb@tag.p@text", ctx)
+	want := ruleResult{"这里是一段简介"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("multi-class rule: got %v want %v", got, want)
+	}
+}
+
 func TestRuleCSS(t *testing.T) {
 	ctx := newEvalContext("text/html", sampleHTML, "https://example.com")
 	got := queryRule("@css:.book-item .name a@text", ctx)
