@@ -393,7 +393,13 @@ func (h *SourceHandler) OnlineBook(c *gin.Context) {
 	}
 
 	if refresh || book == nil {
-		fetched, detailErr := h.manager.Detail(c.Request.Context(), instanceID, bookRef)
+		// ?refresh=1 is the user's "re-fetch this book" button, so it must not
+		// replay the 30 minute snapshot it is trying to replace.
+		fetch := h.manager.Detail
+		if refresh {
+			fetch = h.manager.RefreshDetail
+		}
+		fetched, detailErr := fetch(c.Request.Context(), instanceID, bookRef)
 		if detailErr != nil {
 			if book == nil {
 				sourceError(c, detailErr)
@@ -409,9 +415,9 @@ func (h *SourceHandler) OnlineBook(c *gin.Context) {
 			meta.InstanceID = instanceID
 			meta.InstanceName = instanceName
 			meta.Ref = bookRef
-			// A refresh must not replace a good cached title with the URL some
-			// sources return when their title rule misses.
-			if source.PlausibleBookTitle(book.Title) {
+			// A refresh must not replace a good cached title with the URL or
+			// site name some sources return when their title rule misses.
+			if source.PlausibleBookTitle(book.Title) && !source.LooksLikeSiteName(book.Title, instanceName) {
 				meta.Title = book.Title
 			}
 			meta.Author = book.Author
@@ -420,6 +426,11 @@ func (h *SourceHandler) OnlineBook(c *gin.Context) {
 			meta.Type = book.Type
 			meta.CachedAt = time.Now().Format(time.RFC3339)
 			_ = store.SaveOnlineMeta(id, *meta)
+			// A refresh is also the repair path for entries cached with a bad
+			// title (site name or URL): push the corrected name to the shelf row.
+			if source.PlausibleBookTitle(meta.Title) {
+				_ = store.UpdateOnlineComicDetails(id, meta.Title, meta.Author, meta.Description, meta.CoverURL, meta.ChapterCount)
+			}
 			response["meta"] = meta
 		}
 	}
@@ -512,10 +523,20 @@ func (h *SourceHandler) Detail(c *gin.Context) {
 	if !ok {
 		return
 	}
-	book, err := h.manager.Detail(c.Request.Context(), c.Param("id"), ref)
+	instanceID := c.Param("id")
+	book, err := h.manager.Detail(c.Request.Context(), instanceID, ref)
 	if err != nil {
 		sourceError(c, err)
 		return
+	}
+	// The detail rule may have no name at all. Fall back to whatever the shelf
+	// already cached from search rather than showing an empty heading.
+	if book != nil && strings.TrimSpace(book.Title) == "" {
+		if meta, metaErr := store.LoadOnlineMeta(source.VirtualID(instanceID, ref)); metaErr == nil && meta != nil {
+			if source.PlausibleBookTitle(meta.Title) {
+				book.Title = meta.Title
+			}
+		}
 	}
 	c.JSON(http.StatusOK, gin.H{"book": book})
 }
@@ -690,6 +711,11 @@ func (h *SourceHandler) cacheOnlineBook(ctx context.Context, id, instanceID, boo
 	} else {
 		meta.InstanceName = instanceID
 	}
+	// The client sends the title the list page showed, which comes from the
+	// search rule. Drop it only when it is not a title at all.
+	if !source.PlausibleBookTitle(meta.Title) || source.LooksLikeSiteName(meta.Title, meta.InstanceName) {
+		meta.Title = ""
+	}
 
 	cached := false
 	warning := ""
@@ -698,9 +724,9 @@ func (h *SourceHandler) cacheOnlineBook(ctx context.Context, id, instanceID, boo
 	} else if book != nil {
 		cached = true
 		// Some sources answer the detail page without a title rule and fall
-		// back to the book URL. The search page already resolved the real
-		// title, so never let a URL or empty value clobber it.
-		if book.Title != "" && source.PlausibleBookTitle(book.Title) {
+		// back to the book URL or to their own site name. The search page
+		// already resolved the real title, so never let either clobber it.
+		if source.PlausibleBookTitle(book.Title) && !source.LooksLikeSiteName(book.Title, meta.InstanceName) {
 			meta.Title = strings.TrimSpace(book.Title)
 		}
 		if book.Author != "" {
@@ -732,7 +758,9 @@ func (h *SourceHandler) cacheOnlineBook(ctx context.Context, id, instanceID, boo
 
 	title := meta.Title
 	if title == "" {
-		title = id
+		// Nothing usable was known about this work. Say so instead of showing
+		// the site's own name or a URL, both of which read as a real title.
+		title = "未命名作品"
 	}
 	filename := title
 	if runes := []rune(filename); len(runes) > 120 {

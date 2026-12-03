@@ -204,15 +204,25 @@ func UpdateOnlineComicDetails(id, title, author, description, coverURL string, p
 	if id == "" {
 		return fmt.Errorf("online comic id is required")
 	}
+	// The shelf row keeps a filename alongside the title, and a corrected title
+	// must not leave the old (wrong) name sitting in it.
+	filename := ""
+	if title != "" {
+		filename = title
+		if runes := []rune(filename); len(runes) > 120 {
+			filename = string(runes[:120])
+		}
+	}
 	_, err := db.Exec(`
 		UPDATE "Comic" SET
 			"title" = CASE WHEN ? != '' THEN ? ELSE "title" END,
+			"filename" = CASE WHEN ? != '' THEN ? ELSE "filename" END,
 			"author" = CASE WHEN ? != '' THEN ? ELSE "author" END,
 			"description" = CASE WHEN ? != '' THEN ? ELSE "description" END,
 			"coverImageUrl" = CASE WHEN ? != '' THEN ? ELSE "coverImageUrl" END,
 			"pageCount" = CASE WHEN ? > 0 THEN ? ELSE "pageCount" END,
 			"updatedAt" = CURRENT_TIMESTAMP
 		WHERE "id" = ? AND "contentType" = 'online'
-	`, title, title, author, author, description, description, coverURL, coverURL, pageCount, pageCount, id)
+	`, title, title, filename, filename, author, author, description, description, coverURL, coverURL, pageCount, pageCount, id)
 	return err
 }

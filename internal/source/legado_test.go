@@ -99,9 +99,10 @@ func TestLegadoProviderSearchAndExplore(t *testing.T) {
 }
 
 // TestLegadoDetailNeverReturnsURLAsTitle guards the "title becomes the site URL
-// after adding to the shelf" bug: when ruleBookInfo.name is missing the title
-// rule cannot match, and the old code fell back to the book URL. The detail
-// page must fall back to the source name instead of a raw URL.
+// or the site name after adding to the shelf" bug: when ruleBookInfo.name is
+// missing the title rule cannot match, and older code fell back to the book URL
+// and later to bookSourceName. Both read as a real book name, so the caller's
+// already-resolved title got clobbered. Detail must report "unknown" instead.
 func TestLegadoDetailNeverReturnsURLAsTitle(t *testing.T) {
 	t.Setenv("NOWEN_ALLOW_PRIVATE_SOURCES", "1")
 	t.Setenv("DATA_DIR", t.TempDir())
@@ -139,8 +140,11 @@ func TestLegadoDetailNeverReturnsURLAsTitle(t *testing.T) {
 	if strings.Contains(detail.Title, "://") || strings.HasPrefix(detail.Title, "http") {
 		t.Fatalf("detail title must not be a URL, got %q", detail.Title)
 	}
-	if detail.Title != "无标题源" {
-		t.Fatalf("expected fallback to source name, got %q", detail.Title)
+	if detail.Title != "" {
+		t.Fatalf("detail must report an unknown title rather than the site name, got %q", detail.Title)
+	}
+	if LooksLikeSiteName("无标题源", "无标题源") != true {
+		t.Fatal("LooksLikeSiteName must recognise the source's own name")
 	}
 }
 
@@ -162,5 +166,63 @@ func TestLegadoSourceJSONRoundTrip(t *testing.T) {
 	categories, err := ParseExploreURL(book.ExploreURL)
 	if err != nil || len(categories) != 1 {
 		t.Fatalf("explore: %v %+v", err, categories)
+	}
+}
+
+// TestLegadoDetailGuessesTitleFromMetadata covers sources whose bookInfo.name
+// rule is missing entirely: the page still declares the book name in og:title
+// (or <title>), and the shelf must show "斗破苍穹" rather than the site name.
+func TestLegadoDetailGuessesTitleFromMetadata(t *testing.T) {
+	t.Setenv("NOWEN_ALLOW_PRIVATE_SOURCES", "1")
+	t.Setenv("DATA_DIR", t.TempDir())
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		fmt.Fprint(w, `<html><head>
+			<title>《斗破苍穹》全文在线阅读_最新章节 - 红袖读书</title>
+			<meta property="og:title" content="斗破苍穹">
+			</head><body><p class="author">天蚕土豆</p></body></html>`)
+	}))
+	defer server.Close()
+
+	raw := fmt.Sprintf(`{"bookSourceName":%q,"bookSourceUrl":%q,"searchUrl":"/search?q={{key}}",`+
+		`"ruleBookInfo":{"author":"@css:.author@text"},"ruleSearch":{"bookList":"@css:.item","name":"@css:a@text","bookUrl":"@css:a@href"}}`,
+		"红袖读书", server.URL)
+	instance, err := SaveInstance(Instance{
+		Provider: "legado",
+		Name:     "红袖读书",
+		BaseURL:  server.URL,
+		Enabled:  true,
+		Options:  map[string]string{"legadoJson": raw},
+	})
+	if err != nil {
+		t.Fatalf("save instance: %v", err)
+	}
+	defer DeleteInstance(instance.ID)
+
+	provider, err := NewProvider(instance)
+	if err != nil {
+		t.Fatalf("provider: %v", err)
+	}
+	detail, err := provider.Detail(context.Background(), server.URL+"/book/1")
+	if err != nil {
+		t.Fatalf("detail: %v", err)
+	}
+	if detail.Title != "斗破苍穹" {
+		t.Fatalf("expected title from page metadata, got %q", detail.Title)
+	}
+}
+
+func TestCleanDocumentTitle(t *testing.T) {
+	cases := map[string]string{
+		"《斗破苍穹》全文在线阅读_最新章节 - 红袖读书": "斗破苍穹",
+		"剑来最新章节_剑来全文阅读_速读谷":       "剑来最新章节",
+		"  凡人修仙传 | 某某小说网 ":        "凡人修仙传",
+		"":                        "",
+	}
+	for input, want := range cases {
+		if got := cleanDocumentTitle(input); got != want {
+			t.Errorf("cleanDocumentTitle(%q) = %q, want %q", input, got, want)
+		}
 	}
 }

@@ -196,6 +196,28 @@ func plausibleBookTitle(title string) bool {
 	return true
 }
 
+// LooksLikeSiteName reports whether a candidate title is really the source's
+// own name. Several sites answer a detail request without a usable name rule
+// and the parser then falls back to bookSourceName, which is a perfectly
+// plausible-looking string. Callers must prefer the title the search page
+// already resolved (the real book name) over it.
+func LooksLikeSiteName(title string, names ...string) bool {
+	trimmed := strings.TrimSpace(title)
+	if trimmed == "" {
+		return false
+	}
+	for _, name := range names {
+		name = strings.TrimSpace(name)
+		if name == "" {
+			continue
+		}
+		if strings.EqualFold(trimmed, name) {
+			return true
+		}
+	}
+	return false
+}
+
 func sourceHitLabel(instance Instance) string {
 	if strings.TrimSpace(instance.Name) != "" {
 		return instance.Name
@@ -378,11 +400,13 @@ func (a *searchAccumulator) sorted() []BookGroup {
 	groups := make([]*BookGroup, len(a.groups))
 	copy(groups, a.groups)
 	sort.SliceStable(groups, func(i, j int) bool {
-		if groups[i].rank != groups[j].rank {
-			return groups[i].rank < groups[j].rank
-		}
+		// Sources that carry the work first: a title available on five sites is a
+		// better answer than one a single site happens to return.
 		if len(groups[i].Sources) != len(groups[j].Sources) {
 			return len(groups[i].Sources) > len(groups[j].Sources)
+		}
+		if groups[i].rank != groups[j].rank {
+			return groups[i].rank < groups[j].rank
 		}
 		return groups[i].Title < groups[j].Title
 	})

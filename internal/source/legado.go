@@ -237,22 +237,77 @@ func (p *LegadoProvider) Detail(ctx context.Context, ref string) (*Book, error) 
 	if p.source.BookSourceType == 1 {
 		bookType = "comic"
 	}
+	title := strings.TrimSpace(first(rules.Name))
+	// A missing name rule usually still leaves the book name in the page's own
+	// metadata (og:title / og:novel:book_name / <title>). Try that before
+	// giving up, otherwise the caller has nothing to show.
+	if !PlausibleBookTitle(title) || LooksLikeSiteName(title, p.source.BookSourceName, p.instance.Name) {
+		if guessed := guessDetailTitle(detailCtx); guessed != "" && !LooksLikeSiteName(guessed, p.source.BookSourceName, p.instance.Name) {
+			title = guessed
+		}
+	}
 	book := &Book{
 		ID:          target,
-		Title:       strings.TrimSpace(first(rules.Name, p.source.BookSourceName)),
+		Title:       title,
 		Author:      strings.TrimSpace(first(rules.Author)),
 		Description: strings.TrimSpace(first(rules.Intro)),
 		CoverURL:    p.resolve(first(rules.CoverURL)),
 		Type:        bookType,
 		SourceID:    p.instance.ID,
 	}
-	// Do not fall back to the book URL here: callers already have the title the
-	// search page resolved, and a URL would leak into the shelf as a "title".
-	// The source name is a far better last resort than a raw URL.
-	if !PlausibleBookTitle(book.Title) {
-		book.Title = strings.TrimSpace(p.source.BookSourceName)
-	}
+	// Deliberately no fallback to the book URL *or* bookSourceName: both read
+	// as a real title on the shelf, and the caller already holds the title the
+	// search page resolved. An empty title tells callers "unknown, use yours".
 	return book, nil
+}
+
+// guessDetailTitle recovers the book name from the metadata nearly every book
+// site ships: og:novel:book_name, og:title, or the document <title>. It is a
+// last resort for sources whose own name rule is missing or only matches the
+// site's name.
+func guessDetailTitle(ctx *evalContext) string {
+	if ctx == nil {
+		return ""
+	}
+	for _, rule := range []string{
+		`@css:meta[property="og:novel:book_name"]@content`,
+		`@css:meta[property="og:title"]@content`,
+		`@css:meta[name="og:novel:book_name"]@content`,
+		`@css:meta[name="og:title"]@content`,
+	} {
+		if value := strings.TrimSpace(queryRule(rule, ctx).first()); value != "" && PlausibleBookTitle(value) {
+			return value
+		}
+	}
+	raw := strings.TrimSpace(queryRule(`@css:title@text`, ctx).first())
+	return cleanDocumentTitle(raw)
+}
+
+// cleanDocumentTitle turns "《斗破苍穹》全文在线阅读_最新章节 - 红袖读书" into
+// "斗破苍穹": prefer the bracketed name, otherwise cut at the usual separators.
+func cleanDocumentTitle(title string) string {
+	title = strings.TrimSpace(title)
+	if title == "" {
+		return ""
+	}
+	if start := strings.Index(title, "《"); start >= 0 {
+		if end := strings.Index(title[start+len("《"):], "》"); end > 0 {
+			if name := strings.TrimSpace(title[start+len("《") : start+len("《")+end]); name != "" {
+				return name
+			}
+		}
+	}
+	cut := title
+	for _, separator := range []string{"_", "|", "—", " - ", "，", ","} {
+		if idx := strings.Index(cut, separator); idx > 0 {
+			cut = cut[:idx]
+		}
+	}
+	cut = strings.TrimSpace(cut)
+	if !PlausibleBookTitle(cut) {
+		return ""
+	}
+	return cut
 }
 
 func (p *LegadoProvider) Manifest(ctx context.Context, ref string) (*Manifest, error) {

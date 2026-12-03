@@ -161,11 +161,16 @@ export default function OnlineSourcesPage() {
       streamAbortRef.current?.();
 
       // Group results by key so late-arriving sources can enrich an existing
-      // card instead of replacing the whole list. Sorting by title keeps the
-      // grid stable as new groups stream in.
+      // card instead of replacing the whole list. Ordering is by how many
+      // sources carry the work (most first), so a card climbs the grid as more
+      // sites confirm it; ties fall back to title for a predictable layout.
       const byKey = new Map<string, SourceBookGroup>();
       const flush = () => {
-        const next = Array.from(byKey.values()).sort((a, b) => a.title.localeCompare(b.title, "zh"));
+        const next = Array.from(byKey.values()).sort((a, b) => {
+          const bySources = b.sources.length - a.sources.length;
+          if (bySources !== 0) return bySources;
+          return a.title.localeCompare(b.title, "zh");
+        });
         setGroups(next);
       };
       const inLibrary = new Set<string>();
@@ -490,6 +495,7 @@ export default function OnlineSourcesPage() {
                     <p className="mb-3 text-xs text-muted">
                       「{submittedQuery}」共 {groups.length} 部作品，合并自{" "}
                       {groups.reduce((sum, group) => sum + group.sources.length, 0)} 条搜索结果
+                      <span className="ml-2 text-muted/70">按命中书源数排序</span>
                     </p>
                     <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
                       {groups.map((group) => {

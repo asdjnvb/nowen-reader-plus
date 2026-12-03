@@ -64,14 +64,15 @@ func ensureOnlineComic(c *gin.Context, id string) bool {
 	if book.Type == "" {
 		book.Type = "comic"
 	}
-	// Never register a URL as the shadow row's title: some sources fall back to
-	// the book URL when their title rule misses. Prefer the cached snapshot and
-	// only fall back to the ref as an absolute last resort.
-	if !source.PlausibleBookTitle(book.Title) {
-		if meta != nil && source.PlausibleBookTitle(meta.Title) {
+	// Never register a URL or the site's own name as the shadow row's title.
+	// Some sources fall back to either when their title rule misses, and both
+	// read as a real title on the shelf. Prefer the cached snapshot, which was
+	// filled from the search result that resolved the actual book name.
+	if !source.PlausibleBookTitle(book.Title) || source.LooksLikeSiteName(book.Title, sourceName) {
+		if meta != nil && source.PlausibleBookTitle(meta.Title) && !source.LooksLikeSiteName(meta.Title, sourceName) {
 			book.Title = meta.Title
 		} else {
-			book.Title = sourceName
+			book.Title = "未命名作品"
 		}
 	}
 	filename := book.Title
