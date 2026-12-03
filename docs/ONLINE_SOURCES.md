@@ -28,13 +28,26 @@
 规则引擎（`internal/source/rule.go`）支持：
 
 - **JSOUP default**：`class.odd.0@tag.a@text`、`id.content@html`、`tag.div`、`children`
+- **列表索引**：`class.item.1` / `tag.li[-1]`（最后一个）/ `tag.li[!0]`（排除第 0 个）/ `tag.li[1:3]`（区间）/ `tag.li!0`
 - **CSS**：`@css:.name>a@text`（基于 cascadia）
 - **XPath**：`@XPath://div/text()` 或直接 `//div/a/@href`
 - **JSONPath**：`@json:$.data.books[*].title` 或 `$.title`（`[*]` 会归一化为 gjson 的 `.#`）
 - **正则**：列表用 `:pattern`（捕获组 $1/$2），净化用 `##pattern##replacement`
 - **连接符**：`&&` 合并、`||` 取首个非空、`%%` 交错
+- **模板**：`{{key}}`、`{{page}}`、`{{page-1}}`、`{{baseUrl}}`、`{{java.encodeURI(key)}}`
 
-**不执行 JavaScript**（`@js:` 与 `{{}}` 中的 JS 会被忽略），因此依赖 JS 渲染或 JS 解密的书源不可用。未知字段在书源 JSON 中会被保留，便于往返编辑。
+### JavaScript 规则
+
+`@js:`、`rule@js:`、`<js>…</js>` 都通过内置 goja 沙箱真正执行，脚本可读写 `result`、`key`、`page`、`baseUrl`、`book`、`cookie`、`source`、`java`、`org`，单条规则超时 8 秒。已实现的 API：
+
+- `java.ajax/connect/get/post/ajaxAll`、`java.getString/getElement/getElements`、`java.setContent`
+- `java.base64*`、`java.md5*`、`java.encodeURI*`、`java.timeFormat`、`java.put/get`
+- `source.getKey/getUrl/getVariable/put`、`book.*`、`cookie.*`、`java.log/toast`（空实现）
+- `org.jsoup.Jsoup.parse(...).select(...)`（`select/first/last/get/eq/size/text/html/outerHtml/attr`）
+- 书源自带的 `jsLib` 会在规则引用到库内函数时按需加载
+
+受限项：`java.createSymmetricCrypto`（不提供加解密）、`java.connect(...).raw()` 这类底层连接对象尚未模拟；`webJs`、`loginUrl`、`loginCheckJs` 等需要真实浏览器的字段不执行。未知字段在书源 JSON 中会被保留，便于往返编辑。
+
 
 ## API
 

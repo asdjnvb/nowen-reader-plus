@@ -113,3 +113,16 @@ func TestResolveURLAndTemplate(t *testing.T) {
 		t.Fatalf("fillTemplate: %s", got)
 	}
 }
+
+// TestRuleCSSUnquotedAttributeValue covers meta rules written the way Jsoup
+// allows them ([property=og:image]); cascadia needs the value quoted.
+func TestRuleCSSUnquotedAttributeValue(t *testing.T) {
+	page := `<html><head><meta property="og:image" content="https://img.example.com/a.jpg"></head><body></body></html>`
+	ctx := newEvalContext("text/html", page, "https://example.com")
+	if got := queryRule(`meta[property=og:image]@content`, ctx); len(got) != 1 || got[0] != "https://img.example.com/a.jpg" {
+		t.Fatalf("default rule with unquoted attr: got %v", got)
+	}
+	if got := queryRule(`@css:meta[property=og:image]@content`, ctx); len(got) != 1 || got[0] != "https://img.example.com/a.jpg" {
+		t.Fatalf("css rule with unquoted attr: got %v", got)
+	}
+}

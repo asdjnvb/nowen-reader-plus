@@ -169,6 +169,7 @@ func (s *jsScope) install() {
 	_ = vm.Set("source", s.sourceObject())
 	_ = vm.Set("book", s.bookObject())
 	_ = vm.Set("cookie", s.cookieObject())
+	_ = vm.Set("org", jsoupObject(vm))
 	_ = vm.Set("baseUrl", s.baseURL())
 	_ = vm.Set("src", s.sourceText())
 	_ = vm.Set("key", s.env.key)
@@ -448,6 +449,11 @@ func (s *jsScope) javaObject() *goja.Object {
 		return goja.Undefined()
 	})
 	set("log", func(call goja.FunctionCall) goja.Value { return goja.Undefined() })
+	// toast/longToast only show a message in the reader UI. Sources call them
+	// inside content and explore rules, where an undefined method throws and
+	// takes the whole rule down with it, so they must exist as no-ops.
+	set("toast", func(call goja.FunctionCall) goja.Value { return goja.Undefined() })
+	set("longToast", func(call goja.FunctionCall) goja.Value { return goja.Undefined() })
 	set("base64Encode", func(raw string) string {
 		return base64.StdEncoding.EncodeToString([]byte(raw))
 	})

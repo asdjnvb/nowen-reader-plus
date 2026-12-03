@@ -1,14 +1,16 @@
 package source
 
 // Legado rule engine. It parses the rule syntax used by 开源阅读 3.0 and
-// evaluates it against an HTML or JSON response. JavaScript rules are not
-// executed; a rule that requires JS simply yields no result.
+// evaluates it against an HTML or JSON response.
 //
 // Supported forms:
 //   - JSOUP default: class.foo.0@tag.a@href, id.x@text, tag.div, children
+//   - Index/range:   class.foo.0, tag.li[-1], tag.li[!0], tag.li[1:3]
 //   - CSS:           @css:.name>a@text   (via cascadia)
 //   - XPath:         @XPath://div/text() or //div/a/@href
 //   - JSONPath:      @json:$.data[*] or $.title
+//   - JavaScript:    @js:code, rule@js:code, <js>code</js>  (see jsrule.go)
+//   - Templates:     {{key}}, {{page}}, {{baseUrl}}, {{java.encodeURI(key)}}
 //   - Regex all:     :pattern (capture groups become $1,$2 on list items)
 //   - Regex filter:  ##pattern##replacement (purify/only-one)
 //   - Connectors:    && (concat), || (first non-empty), %% (interleave)
@@ -280,7 +282,10 @@ func queryCSS(rule string, ctx *evalContext) ruleResult {
 	if ctx.htmlRoot == nil {
 		return nil
 	}
-	compiled, err := cascadia.Compile(selector)
+	// Jsoup accepts unquoted attribute values such as [property=og:image];
+	// cascadia rejects any value containing ':' or '|', so those rules used to
+	// return nothing at all.
+	compiled, err := cascadia.Compile(quoteAttributeValues(selector))
 	if err != nil || compiled == nil {
 		return nil
 	}
@@ -465,30 +470,29 @@ func queryDefault(rule string, ctx *evalContext) ruleResult {
 			}
 			continue
 		}
-		// "children" means the direct child elements of the current nodes, which a
-		// CSS selector cannot express for an arbitrary node.
-		if strings.EqualFold(step, "children") {
-			next := make([]*html.Node, 0, len(nodes))
-			for _, node := range nodes {
-				for child := node.FirstChild; child != nil; child = child.NextSibling {
-					if child.Type == html.ElementNode {
-						next = append(next, child)
-					}
-				}
-			}
-			nodes = next
+		// An index picks an element out of the *matched list* (Legado: "第N个
+		// 元素"), not the Nth sibling. Compiling it to :nth-of-type matched every
+		// second <span> on the page instead of the second span of this block,
+		// which quietly returned the wrong author or summary for 295 rules in
+		// the shipped sources.
+		base, spec, hasIndex := splitIndexStep(step)
+		if hasIndex && strings.TrimSpace(base) == "" {
+			nodes = selectIndexedNodes(nodes, spec)
 			if len(nodes) == 0 {
 				return nil
 			}
 			continue
 		}
-		selector, err := defaultStepSelector(step)
+		selector, err := defaultStepSelector(base)
 		if err != nil {
 			return nil
 		}
 		next := []*html.Node{}
 		for _, node := range nodes {
 			next = append(next, cascadia.QueryAll(node, selector)...)
+		}
+		if hasIndex {
+			next = selectIndexedNodes(next, spec)
 		}
 		nodes = next
 		if len(nodes) == 0 {
@@ -545,26 +549,19 @@ func isContentGetter(step string) bool {
 	}
 }
 
-// defaultStepSelector converts a JSOUP default step into a CSS selector.
-// Supported: class.NAME[.INDEX], id.NAME[.INDEX], tag.NAME[.INDEX],
-// text.SUBSTRING[.INDEX], children[.INDEX], and plain "index" shorthands.
+// defaultStepSelector converts a JSOUP default step (already stripped of any
+// trailing index) into a CSS selector. Supported: class.NAME, id.NAME,
+// tag.NAME, text.SUBSTRING, and plain CSS.
 func defaultStepSelector(step string) (cascadia.Selector, error) {
 	step = strings.TrimSpace(step)
-	// Array notation: [i], [!i], [start:end], or a bare index.
-	if index, ok := parseIndex(step); ok {
-		return cascadia.Compile(fmt.Sprintf("*:nth-child(%d)", index+1))
+	if step == "" {
+		return nil, fmt.Errorf("empty default rule step")
 	}
 	parts := strings.Split(step, ".")
 	kind := parts[0]
 	name := ""
 	if len(parts) > 1 {
 		name = parts[1]
-	}
-	index := -1
-	if len(parts) > 2 {
-		if parsed, err := strconv.Atoi(parts[2]); err == nil {
-			index = parsed
-		}
 	}
 	var selector string
 	switch strings.ToLower(kind) {
@@ -590,10 +587,7 @@ func defaultStepSelector(step string) (cascadia.Selector, error) {
 		selector = fmt.Sprintf("*:contains(%s)", name)
 	default:
 		// Bare selector: treat the whole step as CSS.
-		selector = step
-	}
-	if index >= 0 {
-		selector = fmt.Sprintf("%s:nth-of-type(%d)", selector, index+1)
+		selector = quoteAttributeValues(step)
 	}
 	compiled, err := cascadia.Compile(selector)
 	if err != nil || compiled == nil {
@@ -602,24 +596,203 @@ func defaultStepSelector(step string) (cascadia.Selector, error) {
 	return compiled, nil
 }
 
-func parseIndex(step string) (int, bool) {
-	trimmed := strings.TrimSpace(step)
-	if trimmed == "" {
-		return 0, false
+// indexSpec is the element selector Legado allows at the end of a default rule
+// step: ".2", "[2]", "[-1]" (last), "[!2]" (all but 2), "[0,2]" (list) and
+// "[1:5]" / "[1:9:2]" (slice, negative bounds allowed).
+type indexSpec struct {
+	indexes []int // absolute or negative positions, one of them selected
+	negate  bool  // [!n]: keep everything except indexes
+	isRange bool
+	from    int
+	to      int // exclusive
+	stride  int
+	hasFrom bool
+	hasTo   bool
+}
+
+var trailingIndexBracket = regexp.MustCompile(`\[([^\[\]]*)\]$`)
+
+// trailingExcludeIndex matches "li!0" / "dd!-1": drop that position from the
+// matched list. Sources use it to skip a table header row.
+var trailingExcludeIndex = regexp.MustCompile(`!(-?\d+)$`)
+
+// splitIndexStep separates a default step into its selector and index part.
+func splitIndexStep(step string) (string, indexSpec, bool) {
+	step = strings.TrimSpace(step)
+	if match := trailingIndexBracket.FindStringSubmatch(step); match != nil {
+		if spec, ok := parseIndexSpec(match[1]); ok {
+			return strings.TrimSpace(step[:len(step)-len(match[0])]), spec, true
+		}
+		return step, indexSpec{}, false
 	}
-	if strings.HasPrefix(trimmed, "[") && strings.HasSuffix(trimmed, "]") {
-		inner := strings.TrimSpace(trimmed[1 : len(trimmed)-1])
-		if strings.HasPrefix(inner, "!") {
+	if match := trailingExcludeIndex.FindStringSubmatch(step); match != nil {
+		if position, err := strconv.Atoi(match[1]); err == nil {
+			return strings.TrimSpace(step[:len(step)-len(match[0])]),
+				indexSpec{indexes: []int{position}, negate: true}, true
+		}
+	}
+	if dot := strings.LastIndex(step, "."); dot > 0 {
+		if position, err := strconv.Atoi(step[dot+1:]); err == nil {
+			return step[:dot], indexSpec{indexes: []int{position}}, true
+		}
+	}
+	// A whole step that is just a number ("class.list@0") selects from the
+	// current node list.
+	if position, err := strconv.Atoi(step); err == nil {
+		return "", indexSpec{indexes: []int{position}}, true
+	}
+	return step, indexSpec{}, false
+}
+
+func parseIndexSpec(raw string) (indexSpec, bool) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return indexSpec{}, false
+	}
+	spec := indexSpec{}
+	if strings.HasPrefix(raw, "!") {
+		spec.negate = true
+		raw = strings.TrimSpace(raw[1:])
+	}
+	if strings.Contains(raw, ":") {
+		fields := strings.Split(raw, ":")
+		if len(fields) != 2 && len(fields) != 3 {
+			return indexSpec{}, false
+		}
+		spec.isRange = true
+		spec.stride = 1
+		for i, field := range fields {
+			field = strings.TrimSpace(field)
+			if field == "" {
+				// An omitted bound is "from the start" / "to the end" (or the
+				// mirrors of those for a negative stride); resolve it later,
+				// once the list length is known.
+				continue
+			}
+			number, err := strconv.Atoi(field)
+			if err != nil {
+				return indexSpec{}, false
+			}
+			switch i {
+			case 0:
+				spec.from, spec.hasFrom = number, true
+			case 1:
+				spec.to, spec.hasTo = number, true
+			case 2:
+				spec.stride = number
+			}
+		}
+		if spec.stride == 0 {
+			return indexSpec{}, false
+		}
+		return spec, true
+	}
+	for _, field := range strings.Split(raw, ",") {
+		field = strings.TrimSpace(field)
+		if field == "" {
+			continue
+		}
+		position, err := strconv.Atoi(field)
+		if err != nil {
+			return indexSpec{}, false
+		}
+		spec.indexes = append(spec.indexes, position)
+	}
+	if len(spec.indexes) == 0 {
+		return indexSpec{}, false
+	}
+	return spec, true
+}
+
+// selectIndexedNodes applies the index spec to a matched node list.
+func selectIndexedNodes(nodes []*html.Node, spec indexSpec) []*html.Node {
+	positions := spec.selectPositions(len(nodes))
+	selected := make([]*html.Node, 0, len(positions))
+	for _, position := range positions {
+		selected = append(selected, nodes[position])
+	}
+	return selected
+}
+
+// selectPositions resolves the spec against a list of the given length.
+func (s indexSpec) selectPositions(length int) []int {
+	normalize := func(value int) (int, bool) {
+		if value < 0 {
+			value += length
+		}
+		if value < 0 || value >= length {
 			return 0, false
 		}
-		if index, err := strconv.Atoi(inner); err == nil {
-			return index, true
+		return value, true
+	}
+	var positions []int
+	if s.isRange {
+		from := s.from
+		switch {
+		case !s.hasFrom && s.stride < 0:
+			from = length - 1
+		case !s.hasFrom:
+			from = 0
+		case from < 0:
+			from += length
+		}
+		to := s.to
+		switch {
+		case !s.hasTo && s.stride < 0:
+			to = -1
+		case !s.hasTo:
+			to = length
+		case to < 0:
+			to += length
+		}
+		if s.stride > 0 {
+			if from < 0 {
+				from = 0
+			}
+			if from > length {
+				from = length
+			}
+			if to < 0 {
+				to = 0
+			}
+			if to > length {
+				to = length
+			}
+			for i := from; i < to; i += s.stride {
+				positions = append(positions, i)
+			}
+		} else {
+			if from > length-1 {
+				from = length - 1
+			}
+			if to < -1 {
+				to = -1
+			}
+			for i := from; i > to && i >= 0; i += s.stride {
+				positions = append(positions, i)
+			}
+		}
+	} else {
+		for _, value := range s.indexes {
+			if position, ok := normalize(value); ok {
+				positions = append(positions, position)
+			}
 		}
 	}
-	if index, err := strconv.Atoi(trimmed); err == nil {
-		return index, true
+	if !s.negate {
+		return positions
 	}
-	return 0, false
+	excluded := make(map[int]struct{}, len(positions))
+	for _, position := range positions {
+		excluded[position] = struct{}{}
+	}
+	kept := make([]int, 0, length-len(positions))
+	for i := 0; i < length; i++ {
+		if _, found := excluded[i]; !found {
+			kept = append(kept, i)
+		}
+	}
+	return kept
 }
 
 func nodeContent(node *html.Node, getter string) string {
@@ -712,6 +885,10 @@ func resolveURL(base, ref string) string {
 // templateExpression matches a {{...}} placeholder inside a URL or body.
 var templateExpression = regexp.MustCompile(`\{\{([^{}]*)\}\}`)
 
+// pageArithmetic matches {{page-1}} / {{page+2}} / {{java.page-1}}. Sources use
+// it to build zero-based paging URLs, e.g. "result/index.php?page={{page-1}}".
+var pageArithmetic = regexp.MustCompile(`(?i)^(?:java\.)?page\s*([+-])\s*(\d+)$`)
+
 // fillTemplate expands the placeholders Legado allows in URLs and request
 // bodies. Besides {{key}}/{{page}} sources routinely write the Java wrappers
 // ({{java.encodeURI(key)}}) and {{baseUrl}}; leaving those literal produced a
@@ -741,6 +918,15 @@ func fillTemplateWithBase(raw, query string, page int, baseURL string) string {
 		case strings.EqualFold(inner, "page+1"), strings.EqualFold(inner, "java.page+1"):
 			return strconv.Itoa(page + 1)
 		default:
+			if match := pageArithmetic.FindStringSubmatch(inner); match != nil {
+				offset, err := strconv.Atoi(match[2])
+				if err == nil {
+					if match[1] == "-" {
+						offset = -offset
+					}
+					return strconv.Itoa(page + offset)
+				}
+			}
 			// Unknown expression (usually a JS call we cannot run): keep it
 			// untouched so the caller still sees the original rule text.
 			return expression

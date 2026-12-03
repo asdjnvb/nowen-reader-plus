@@ -232,7 +232,17 @@ func (p *LegadoProvider) parseBooks(listCtx *evalContext, listRule string, rules
 		}
 		ref := first(rules.BookURL)
 		if ref == "" {
-			ref = first(rules.Name)
+			// Legado falls back to the link the result item itself carries when
+			// the source declares no bookUrl rule. Using the *name* rule here
+			// turned a title ("斗破苍穹") into a relative URL, and every detail
+			// request for that book then 404'd.
+			if href := queryRule("tag.a@href", child).first(); href != "" {
+				ref = href
+			} else if href := queryRule("a@href", child).first(); href != "" {
+				ref = href
+			} else {
+				ref = first(rules.Name)
+			}
 		}
 		bookType := "novel"
 		if p.source.BookSourceType == 1 {
