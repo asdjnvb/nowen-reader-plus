@@ -2,7 +2,10 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -65,8 +68,70 @@ func publicInstance(instance source.Instance) gin.H {
 		"baseUrl":      instance.BaseURL,
 		"enabled":      instance.Enabled,
 		"adult":        instance.Adult,
+		"group":        instance.Group,
 		"capabilities": capabilities,
 	}
+}
+
+// SourceGroups lists the distinct non-empty groups plus a count, so the client
+// can render a group filter without fetching every instance.
+func (h *SourceHandler) SourceGroups(c *gin.Context) {
+	instances, err := source.ListInstances()
+	if err != nil {
+		sourceError(c, err)
+		return
+	}
+	counts := map[string]int{}
+	ungrouped := 0
+	for _, instance := range instances {
+		if !instance.Enabled {
+			continue
+		}
+		group := strings.TrimSpace(instance.Group)
+		if group == "" {
+			ungrouped++
+			continue
+		}
+		counts[group]++
+	}
+	type groupInfo struct {
+		Name  string `json:"name"`
+		Count int    `json:"count"`
+	}
+	groups := make([]groupInfo, 0, len(counts))
+	for name, count := range counts {
+		groups = append(groups, groupInfo{Name: name, Count: count})
+	}
+	sort.Slice(groups, func(i, j int) bool { return groups[i].Name < groups[j].Name })
+	c.JSON(http.StatusOK, gin.H{"groups": groups, "ungrouped": ungrouped})
+}
+
+// SetInstanceGroup moves one source into a group (empty string clears it).
+func (h *SourceHandler) SetInstanceGroup(c *gin.Context) {
+	var payload struct {
+		Group string `json:"group"`
+	}
+	if err := c.ShouldBindJSON(&payload); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request body"})
+		return
+	}
+	instance, ok, err := source.GetInstance(c.Param("id"))
+	if err != nil {
+		sourceError(c, err)
+		return
+	}
+	if !ok {
+		c.JSON(http.StatusNotFound, gin.H{"error": "source instance not found"})
+		return
+	}
+	instance.Group = strings.TrimSpace(payload.Group)
+	saved, err := source.SaveInstance(instance)
+	if err != nil {
+		sourceError(c, err)
+		return
+	}
+	h.manager.ClearSearchCache()
+	c.JSON(http.StatusOK, gin.H{"instance": saved})
 }
 
 // GET /api/sources — providers plus instances visible to the current user.
@@ -204,29 +269,83 @@ func (h *SourceHandler) SearchAll(c *gin.Context) {
 	if err != nil || page < 1 {
 		page = 1
 	}
-	groups, failures := h.manager.SearchAll(c.Request.Context(), query, page)
+	opts := source.SearchOptions{Page: page, Group: strings.TrimSpace(c.Query("group"))}
+	groups, failures := h.manager.SearchAllInGroup(c.Request.Context(), query, opts)
+	h.markGroupLibrary(groups)
 
+	c.JSON(http.StatusOK, gin.H{
+		"query":    query,
+		"page":     page,
+		"groups":   groups,
+		"failures": failures,
+	})
+}
+
+// markGroupLibrary fills each hit's InLibrary flag from the shelf membership
+// table.
+func (h *SourceHandler) markGroupLibrary(groups []source.BookGroup) {
 	ids := make([]string, 0, len(groups)*2)
 	for _, group := range groups {
 		for _, hit := range group.Sources {
 			ids = append(ids, source.VirtualID(hit.InstanceID, hit.Book.ID))
 		}
 	}
-	status, statusErr := store.OnlineLibraryStatus(ids)
-	if statusErr != nil {
+	status, err := store.OnlineLibraryStatus(ids)
+	if err != nil {
 		status = map[string]bool{}
 	}
-	for groupIndex := range groups {
-		for hitIndex := range groups[groupIndex].Sources {
-			hit := &groups[groupIndex].Sources[hitIndex]
+	for gi := range groups {
+		for hi := range groups[gi].Sources {
+			hit := &groups[gi].Sources[hi]
 			hit.InLibrary = status[source.VirtualID(hit.InstanceID, hit.Book.ID)]
 		}
 	}
-	c.JSON(http.StatusOK, gin.H{
-		"query":    query,
-		"page":     page,
-		"groups":   groups,
-		"failures": failures,
+}
+
+// SearchStream streams aggregated search results as each source answers, so the
+// page fills in progressively instead of waiting for the slowest site.
+func (h *SourceHandler) SearchStream(c *gin.Context) {
+	query := strings.TrimSpace(c.Query("q"))
+	if query == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "q is required"})
+		return
+	}
+	page, err := strconv.Atoi(c.DefaultQuery("page", "1"))
+	if err != nil || page < 1 {
+		page = 1
+	}
+	opts := source.SearchOptions{Page: page, Group: strings.TrimSpace(c.Query("group"))}
+
+	c.Writer.Header().Set("Content-Type", "text/event-stream")
+	c.Writer.Header().Set("Cache-Control", "no-cache")
+	c.Writer.Header().Set("Connection", "keep-alive")
+	c.Writer.Header().Set("X-Accel-Buffering", "no")
+	c.Writer.Flush()
+
+	// Library membership is per-hit, so resolve it lazily for the groups that
+	// are actually streamed (cached replays included).
+	h.manager.StreamSearch(c.Request.Context(), query, opts, func(event source.SearchEvent) {
+		if event.Group != nil {
+			if _, err := c.Writer.WriteString("event: group\n"); err != nil {
+				return
+			}
+			group := *event.Group
+			group.Sources = append([]source.SourceHit(nil), event.Group.Sources...)
+			h.markGroupLibrary([]source.BookGroup{group})
+			payload, _ := json.Marshal(group)
+			fmt.Fprintf(c.Writer, "data: %s\n\n", payload)
+			c.Writer.Flush()
+			return
+		}
+		if event.Failure != nil {
+			payload, _ := json.Marshal(event.Failure)
+			fmt.Fprintf(c.Writer, "event: failure\ndata: %s\n\n", payload)
+			c.Writer.Flush()
+			return
+		}
+		payload, _ := json.Marshal(gin.H{"total": event.Total})
+		fmt.Fprintf(c.Writer, "event: done\ndata: %s\n\n", payload)
+		c.Writer.Flush()
 	})
 }
 
@@ -290,7 +409,11 @@ func (h *SourceHandler) OnlineBook(c *gin.Context) {
 			meta.InstanceID = instanceID
 			meta.InstanceName = instanceName
 			meta.Ref = bookRef
-			meta.Title = book.Title
+			// A refresh must not replace a good cached title with the URL some
+			// sources return when their title rule misses.
+			if source.PlausibleBookTitle(book.Title) {
+				meta.Title = book.Title
+			}
 			meta.Author = book.Author
 			meta.Description = book.Description
 			meta.CoverURL = book.CoverURL
@@ -574,8 +697,11 @@ func (h *SourceHandler) cacheOnlineBook(ctx context.Context, id, instanceID, boo
 		warning = err.Error()
 	} else if book != nil {
 		cached = true
-		if book.Title != "" {
-			meta.Title = book.Title
+		// Some sources answer the detail page without a title rule and fall
+		// back to the book URL. The search page already resolved the real
+		// title, so never let a URL or empty value clobber it.
+		if book.Title != "" && source.PlausibleBookTitle(book.Title) {
+			meta.Title = strings.TrimSpace(book.Title)
 		}
 		if book.Author != "" {
 			meta.Author = book.Author
@@ -791,7 +917,40 @@ func (h *SourceHandler) ClearCache(c *gin.Context) {
 // stage, so an admin can see whether the site is down or a rule broke.
 func (h *SourceHandler) VerifySource(c *gin.Context) {
 	result := h.manager.Verify(c.Request.Context(), c.Param("id"))
+	h.reclassifyAfterVerify([]source.VerifyResult{result})
 	c.JSON(http.StatusOK, result)
+}
+
+// reclassifyAfterVerify moves failed sources into the shared "校验失败" bucket
+// and pulls recovered ones back out, so the user can isolate broken sources
+// without doing it by hand.
+func (h *SourceHandler) reclassifyAfterVerify(results []source.VerifyResult) {
+	changed := false
+	for _, result := range results {
+		instance, ok, err := source.GetInstance(result.InstanceID)
+		if err != nil || !ok {
+			continue
+		}
+		if result.OK {
+			// Only auto-clear the bucket we own; a user-chosen group stays.
+			if instance.Group == source.FailedSourceGroup {
+				instance.Group = ""
+				if _, err := source.SaveInstance(instance); err == nil {
+					changed = true
+				}
+			}
+			continue
+		}
+		if instance.Group != source.FailedSourceGroup {
+			instance.Group = source.FailedSourceGroup
+			if _, err := source.SaveInstance(instance); err == nil {
+				changed = true
+			}
+		}
+	}
+	if changed {
+		h.manager.ClearSearchCache()
+	}
 }
 
 // VerifySources verifies all enabled instances, or the requested subset.
@@ -818,5 +977,6 @@ func (h *SourceHandler) VerifySources(c *gin.Context) {
 		return
 	}
 	results := h.manager.VerifyMany(c.Request.Context(), ids)
+	h.reclassifyAfterVerify(results)
 	c.JSON(http.StatusOK, gin.H{"results": results})
 }

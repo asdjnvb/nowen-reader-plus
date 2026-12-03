@@ -5,7 +5,12 @@ import Link from "next/link";
 import { ChevronRight, Compass, Globe2, Loader2, RefreshCw, ShieldAlert } from "lucide-react";
 import { PageContent, PageHeader } from "@/components/PageHeader";
 import { useToast } from "@/components/Toast";
-import { fetchSourceCatalog, type SourceInstance } from "@/api/sources";
+import {
+  fetchSourceCatalog,
+  fetchSourceGroups,
+  type SourceGroupInfo,
+  type SourceInstance,
+} from "@/api/sources";
 
 function hostOf(baseUrl?: string): string {
   if (!baseUrl) return "";
@@ -32,6 +37,8 @@ const CAPABILITY_LABELS: Record<string, string> = {
 export default function DiscoverPage() {
   const toast = useToast();
   const [instances, setInstances] = useState<SourceInstance[]>([]);
+  const [groups, setGroups] = useState<SourceGroupInfo[]>([]);
+  const [groupFilter, setGroupFilter] = useState("");
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -46,20 +53,32 @@ export default function DiscoverPage() {
       .finally(() => {
         if (!cancelled) setLoading(false);
       });
+    fetchSourceGroups()
+      .then((result) => {
+        if (!cancelled) setGroups(result.groups || []);
+      })
+      .catch(() => {
+        // 分组只是筛选便利，取不到时按“全部分组”展示即可。
+      });
     return () => {
       cancelled = true;
     };
   }, [toast]);
 
+  const visible = useMemo(
+    () => (groupFilter ? instances.filter((item) => (item.group || "") === groupFilter) : instances),
+    [instances, groupFilter],
+  );
+
   const { withExplore, withoutExplore } = useMemo(() => {
     const supported: SourceInstance[] = [];
     const unsupported: SourceInstance[] = [];
-    for (const instance of instances) {
+    for (const instance of visible) {
       if ((instance.capabilities || []).includes("explore")) supported.push(instance);
       else unsupported.push(instance);
     }
     return { withExplore: supported, withoutExplore: unsupported };
-  }, [instances]);
+  }, [visible]);
 
   return (
     <>
@@ -83,6 +102,31 @@ export default function DiscoverPage() {
           </div>
         ) : (
           <div className="space-y-6">
+            {groups.length > 0 && (
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs text-muted">分组</span>
+                <select
+                  value={groupFilter}
+                  onChange={(event) => setGroupFilter(event.target.value)}
+                  aria-label="按分组筛选网站"
+                  className="h-9 rounded-xl border border-border bg-background px-3 text-sm text-foreground outline-none focus:border-accent"
+                >
+                  <option value="">全部分组（{instances.length}）</option>
+                  {groups.map((group) => (
+                    <option key={group.name} value={group.name}>
+                      {group.name}（{group.count}）
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            {groupFilter && visible.length === 0 && (
+              <p className="rounded-xl border border-dashed border-border p-8 text-center text-sm text-muted">
+                分组「{groupFilter}」里还没有启用的书源。
+              </p>
+            )}
+
             {withExplore.length > 0 && (
               <section>
                 <h2 className="mb-3 text-sm font-semibold text-foreground">

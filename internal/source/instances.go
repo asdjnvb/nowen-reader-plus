@@ -23,8 +23,14 @@ type Instance struct {
 	BaseURL  string            `json:"baseUrl"`
 	Enabled  bool              `json:"enabled"`
 	Adult    bool              `json:"adult,omitempty"`
-	Options  map[string]string `json:"options,omitempty"`
+	// Group lets the user bucket sources (e.g. by genre or site family) so
+	// search and discover can target one bucket. Empty means "未分组".
+	Group   string            `json:"group,omitempty"`
+	Options map[string]string `json:"options,omitempty"`
 }
+
+// FailedSourceGroup is where sources land automatically after a failed verify.
+const FailedSourceGroup = "校验失败"
 
 // Factory builds a Provider bound to one configured instance.
 type Factory func(Instance) (Provider, error)

@@ -98,6 +98,52 @@ func TestLegadoProviderSearchAndExplore(t *testing.T) {
 	}
 }
 
+// TestLegadoDetailNeverReturnsURLAsTitle guards the "title becomes the site URL
+// after adding to the shelf" bug: when ruleBookInfo.name is missing the title
+// rule cannot match, and the old code fell back to the book URL. The detail
+// page must fall back to the source name instead of a raw URL.
+func TestLegadoDetailNeverReturnsURLAsTitle(t *testing.T) {
+	t.Setenv("NOWEN_ALLOW_PRIVATE_SOURCES", "1")
+	t.Setenv("DATA_DIR", t.TempDir())
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		// A detail page with no element matching a title rule.
+		fmt.Fprint(w, `<html><body><div class="author">某作者</div></body></html>`)
+	}))
+	defer server.Close()
+
+	raw := fmt.Sprintf(`{"bookSourceName":%q,"bookSourceUrl":%q,"searchUrl":"/search?q={{key}}",`+
+		`"ruleBookInfo":{"author":"@css:.author@text"},"ruleSearch":{"bookList":"@css:.item","name":"@css:a@text","bookUrl":"@css:a@href"}}`,
+		"无标题源", server.URL)
+	instance, err := SaveInstance(Instance{
+		Provider: "legado",
+		Name:     "无标题源",
+		BaseURL:  server.URL,
+		Enabled:  true,
+		Options:  map[string]string{"legadoJson": raw},
+	})
+	if err != nil {
+		t.Fatalf("save instance: %v", err)
+	}
+	defer DeleteInstance(instance.ID)
+
+	provider, err := NewProvider(instance)
+	if err != nil {
+		t.Fatalf("provider: %v", err)
+	}
+	detail, err := provider.Detail(context.Background(), server.URL+"/book/1")
+	if err != nil {
+		t.Fatalf("detail: %v", err)
+	}
+	if strings.Contains(detail.Title, "://") || strings.HasPrefix(detail.Title, "http") {
+		t.Fatalf("detail title must not be a URL, got %q", detail.Title)
+	}
+	if detail.Title != "无标题源" {
+		t.Fatalf("expected fallback to source name, got %q", detail.Title)
+	}
+}
+
 func TestLegadoSourceJSONRoundTrip(t *testing.T) {
 	raw := `{"bookSourceName":"完整源","bookSourceUrl":"https://x.example","bookSourceType":1,` +
 		`"enabled":true,"searchUrl":"https://x.example/s?q={{key}}",` +

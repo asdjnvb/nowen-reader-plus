@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nowen-reader/nowen-reader/internal/config"
@@ -20,6 +21,12 @@ type Manager struct {
 	manifests *Cache
 	contents  *Cache
 	images    *Cache
+
+	// searchCache keeps the last aggregated result per (query, page, group) so
+	// clicking back and forth does not re-hit every upstream site. It is a short
+	// TTL: results are a snapshot, not a durable index.
+	searchMu    sync.Mutex
+	searchCache map[string]cachedSearch
 }
 
 // DefaultManager is shared by the API handlers.
@@ -28,10 +35,11 @@ var DefaultManager = NewManager()
 func NewManager() *Manager {
 	root := filepath.Join(config.DataDir(), "source-cache")
 	return &Manager{
-		details:   NewCache(filepath.Join(root, "detail"), 30*time.Minute),
-		manifests: NewCache(filepath.Join(root, "manifest"), 30*time.Minute),
-		contents:  NewCache(filepath.Join(root, "content"), time.Hour),
-		images:    NewCache(filepath.Join(root, "image"), 12*time.Hour),
+		details:     NewCache(filepath.Join(root, "detail"), 30*time.Minute),
+		manifests:   NewCache(filepath.Join(root, "manifest"), 30*time.Minute),
+		contents:    NewCache(filepath.Join(root, "content"), time.Hour),
+		images:      NewCache(filepath.Join(root, "image"), 12*time.Hour),
+		searchCache: map[string]cachedSearch{},
 	}
 }
 

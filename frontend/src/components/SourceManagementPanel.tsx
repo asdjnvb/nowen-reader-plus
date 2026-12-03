@@ -50,6 +50,7 @@ interface FormState {
   baseUrl: string;
   enabled: boolean;
   adult: boolean;
+  group: string;
   sourceJson: string;
 }
 
@@ -58,6 +59,7 @@ const EMPTY_FORM: FormState = {
   baseUrl: "",
   enabled: true,
   adult: false,
+  group: "",
   sourceJson: "",
 };
 
@@ -228,6 +230,7 @@ export function SourceManagementPanel() {
       baseUrl: instance.baseUrl,
       enabled: instance.enabled,
       adult: Boolean(instance.adult),
+      group: instance.group || "",
       sourceJson: instance.options?.legadoJson || "",
     });
     setDeleteId(null);
@@ -268,6 +271,7 @@ export function SourceManagementPanel() {
       baseUrl: form.baseUrl.trim(),
       enabled: form.enabled,
       adult: form.adult,
+      group: form.group.trim(),
       options: { legadoJson: form.sourceJson.trim() },
     };
     setSaving(true);
@@ -580,6 +584,20 @@ export function SourceManagementPanel() {
             />
           </div>
 
+          <label className="mt-5 block text-sm text-foreground">
+            分组
+            <input
+              value={form.group}
+              onChange={(event) => updateForm("group", event.target.value)}
+              placeholder="例如：玄幻、都市；留空表示未分组"
+              list="source-group-options"
+              className="mt-2 h-10 w-full rounded-lg border border-border bg-background px-3 text-sm outline-none focus:border-accent"
+            />
+            <span className="mt-1 block text-xs text-muted">
+              搜索和发现页可按分组筛选书源；校验失败的书源会自动归入「校验失败」分组。
+            </span>
+          </label>
+
           <div className="mt-5 border-t border-border/50 pt-4">
             <h4 className="text-sm font-medium text-foreground">书源 JSON</h4>
             <p className="mt-1 text-xs leading-5 text-muted">
@@ -683,6 +701,14 @@ export function SourceManagementPanel() {
         </section>
       )}
 
+      <datalist id="source-group-options">
+        {Array.from(new Set(instances.map((item) => (item.group || "").trim()).filter(Boolean))).map(
+          (group) => (
+            <option key={group} value={group} />
+          ),
+        )}
+      </datalist>
+
       <section className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h3 className="text-sm font-semibold text-foreground">已配置书源（{instances.length}）</h3>
@@ -738,6 +764,9 @@ export function SourceManagementPanel() {
                           <ShieldAlert className="h-3 w-3" />
                           成人向
                         </span>
+                      )}
+                      {instance.group && (
+                        <span className="rounded bg-accent/10 px-2 py-0.5 text-xs text-accent">{instance.group}</span>
                       )}
                     </div>
                     <p className="mt-1 truncate text-xs text-muted">{instance.baseUrl}</p>

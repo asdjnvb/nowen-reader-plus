@@ -2,6 +2,7 @@ package source
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -10,21 +11,28 @@ import (
 	"unicode"
 )
 
+// errSearchSkipped marks a source that never got a worker slot before the
+// overall budget expired. It is not a real source failure: the result it would
+// have produced is simply unknown, so such a run must not be cached.
+var errSearchSkipped = errors.New("搜索超时，已跳过")
+
 // Aggregated search runs the same keyword across every enabled source. Results
 // that share a normalized title *and* author are merged into one work so the
 // user sees a single card with several interchangeable sources.
 
 const (
 	// searchAllConcurrency caps parallel upstream requests. Public book sites
-	// are slow and rate limited; a dozen in flight keeps latency reasonable
-	// without looking like a scraper.
-	searchAllConcurrency = 12
+	// are slow and rate limited; a dozen and a half in flight keeps latency
+	// reasonable without looking like a scraper.
+	searchAllConcurrency = 16
 	// searchAllTimeout bounds one source. A dead site must not stall the page.
 	searchAllTimeout = 12 * time.Second
-	// searchAllBudget bounds the whole aggregated query. Sources that have not
-	// answered by then are reported as failures so the page can render partial
-	// results instead of spinning.
-	searchAllBudget = 30 * time.Second
+	// searchAllBudget is only a last-resort circuit breaker. Because results
+	// stream in as sources answer, cutting the tail short buys nothing: it just
+	// discards the slow half of the list. The budget therefore has to cover
+	// every wave, not the first few seconds. 200 sources / 16 in flight is 13
+	// waves, so 13*12s = 156s; the cap sits just above that.
+	searchAllBudget = 160 * time.Second
 	// crossSourceTimeout is the budget for the "换源" lookup.
 	crossSourceTimeout = 15 * time.Second
 	// searchAllMaxGroups keeps one page of aggregated results renderable even
@@ -165,6 +173,14 @@ func authorsCompatible(left, right string) bool {
 // plausibleBookTitle rejects list entries whose name rule fell back to a URL or
 // an empty string. Those rows would otherwise show up as their own "works" and
 // pollute the merged result.
+// PlausibleBookTitle reports whether a title looks like a real book name rather
+// than a URL. Detail pages of some sources fall back to the book URL when their
+// title rule cannot match, so callers must not let such a value overwrite the
+// title that search already resolved correctly.
+func PlausibleBookTitle(title string) bool {
+	return plausibleBookTitle(title)
+}
+
 func plausibleBookTitle(title string) bool {
 	trimmed := strings.TrimSpace(title)
 	if trimmed == "" {
@@ -213,169 +229,154 @@ func queryMatches(query, title, author string) bool {
 	return relevanceRank(query, title, author) < 2
 }
 
-// SearchAll queries every enabled source in parallel and merges identical
-// works. Sources that fail are reported separately so the UI can explain the
-// partial result instead of hiding it.
-func (m *Manager) SearchAll(ctx context.Context, query string, page int) ([]BookGroup, []SourceFailure) {
-	query = strings.TrimSpace(query)
-	if query == "" {
-		return nil, []SourceFailure{{Message: "搜索关键词不能为空"}}
+// SearchOptions tunes one aggregated search. Group restricts the query to a
+// single source bucket; empty means every enabled source.
+type SearchOptions struct {
+	Page  int
+	Group string
+}
+
+// searchAccumulator merges source results incrementally so a streaming search
+// can emit groups the moment their first source answers, then keep enriching
+// them as more sources reply.
+type searchAccumulator struct {
+	query  string
+	groups []*BookGroup
+	// titleKey -> groups sharing that title, so a source without an author can
+	// still join the group that already knows the author.
+	index    map[string][]*BookGroup
+	byKey    map[string]*BookGroup
+	failures []SourceFailure
+}
+
+func newSearchAccumulator(query string) *searchAccumulator {
+	return &searchAccumulator{
+		query: query,
+		index: make(map[string][]*BookGroup, 32),
+		byKey: make(map[string]*BookGroup, 32),
 	}
-	if page < 1 {
-		page = 1
+}
+
+// addSource merges one source's results and returns the groups that changed, so
+// a streaming caller can re-emit just those cards.
+func (a *searchAccumulator) addSource(instance Instance, books []Book, err error) []*BookGroup {
+	if instance.ID == "" {
+		return nil
 	}
-	instances, err := ListInstances()
 	if err != nil {
-		return nil, []SourceFailure{{Message: err.Error()}}
+		a.failures = append(a.failures, SourceFailure{
+			InstanceID:   instance.ID,
+			InstanceName: sourceHitLabel(instance),
+			Message:      err.Error(),
+		})
+		return nil
 	}
-	budgetedCtx, cancelBudget := context.WithTimeout(ctx, searchAllBudget)
-	defer cancelBudget()
-
-	type outcome struct {
-		instance Instance
-		books    []Book
-		err      error
-	}
-	outcomes := make([]outcome, len(instances))
-	sem := make(chan struct{}, searchAllConcurrency)
-	var wg sync.WaitGroup
-	for i, instance := range instances {
-		if !instance.Enabled {
-			continue
+	// A source whose search rule answers every keyword with its front page
+	// (magazine indexes, "latest updates" lists) would otherwise fill the first
+	// page with unrelated works. Drop it and say so.
+	if len(books) >= queryIgnoreThreshold {
+		matched := 0
+		for _, book := range books {
+			if queryMatches(a.query, book.Title, book.Author) {
+				matched++
+			}
 		}
-		wg.Add(1)
-		go func(slot int, instance Instance) {
-			defer wg.Done()
-			select {
-			case sem <- struct{}{}:
-				defer func() { <-sem }()
-			case <-budgetedCtx.Done():
-				outcomes[slot] = outcome{instance: instance, err: fmt.Errorf("搜索超时，已跳过")}
-				return
-			}
-			_, provider, resolveErr := m.Resolve(instance.ID)
-			if resolveErr != nil {
-				outcomes[slot] = outcome{instance: instance, err: resolveErr}
-				return
-			}
-			if !Supports(provider, CapSearch) {
-				outcomes[slot] = outcome{instance: instance, err: fmt.Errorf("该书源未配置搜索规则")}
-				return
-			}
-			searchCtx, cancel := context.WithTimeout(budgetedCtx, searchAllTimeout)
-			defer cancel()
-			books, searchErr := provider.Search(searchCtx, query, page)
-			outcomes[slot] = outcome{instance: instance, books: books, err: searchErr}
-		}(i, instance)
-	}
-	wg.Wait()
-
-	groups := make([]*BookGroup, 0, 32)
-	// titleKey -> the groups sharing that title, so a source without an author
-	// can still join the group that already knows the author.
-	index := make(map[string][]*BookGroup, 32)
-	failures := make([]SourceFailure, 0)
-	for _, out := range outcomes {
-		if out.instance.ID == "" {
-			continue
-		}
-		if out.err != nil {
-			failures = append(failures, SourceFailure{
-				InstanceID:   out.instance.ID,
-				InstanceName: sourceHitLabel(out.instance),
-				Message:      out.err.Error(),
+		if matched == 0 {
+			a.failures = append(a.failures, SourceFailure{
+				InstanceID:   instance.ID,
+				InstanceName: sourceHitLabel(instance),
+				Message:      fmt.Sprintf("返回 %d 条结果但都与「%s」无关，已忽略", len(books), a.query),
 			})
-			continue
-		}
-		// A source whose search rule answers every keyword with its front page
-		// (magazine indexes, "latest updates" lists) would otherwise fill the
-		// first page with unrelated works. Drop it and say so.
-		if len(out.books) >= queryIgnoreThreshold {
-			matched := 0
-			for _, book := range out.books {
-				if queryMatches(query, book.Title, book.Author) {
-					matched++
-				}
-			}
-			if matched == 0 {
-				failures = append(failures, SourceFailure{
-					InstanceID:   out.instance.ID,
-					InstanceName: sourceHitLabel(out.instance),
-					Message:      fmt.Sprintf("返回 %d 条结果但都与「%s」无关，已忽略", len(out.books), query),
-				})
-				continue
-			}
-		}
-		for _, book := range out.books {
-			// The online library is novel-only. Book.Type is always set by the
-			// provider; skip comic results so they never form a search group.
-			if book.Type == "comic" {
-				continue
-			}
-			title := strings.TrimSpace(book.Title)
-			if !plausibleBookTitle(title) {
-				continue
-			}
-			titleKey := normalizeForKey(title)
-			if titleKey == "" {
-				continue
-			}
-			var group *BookGroup
-			for _, candidate := range index[titleKey] {
-				if authorsCompatible(candidate.Author, book.Author) {
-					group = candidate
-					break
-				}
-			}
-			if group == nil {
-				group = &BookGroup{
-					Key:    NormalizeBookKey(title, book.Author),
-					Title:  title,
-					Author: strings.TrimSpace(book.Author),
-					Type:   book.Type,
-					rank:   relevanceRank(query, title, book.Author),
-				}
-				index[titleKey] = append(index[titleKey], group)
-				groups = append(groups, group)
-			} else if group.Author == "" && strings.TrimSpace(book.Author) != "" {
-				// The first source did not know the author; adopt the one that does.
-				group.Author = strings.TrimSpace(book.Author)
-				group.Key = NormalizeBookKey(group.Title, group.Author)
-				group.rank = relevanceRank(query, group.Title, group.Author)
-			}
-			// One source contributes at most one copy per work: two entries with
-			// the same title and author on the same site are the same reading
-			// target, and counting them twice would fake a "N 源" badge.
-			duplicate := false
-			for _, hit := range group.Sources {
-				if hit.InstanceID == out.instance.ID {
-					duplicate = true
-					break
-				}
-			}
-			if duplicate {
-				continue
-			}
-			if group.Description == "" && strings.TrimSpace(book.Description) != "" {
-				group.Description = book.Description
-			}
-			if group.CoverURL == "" && strings.TrimSpace(book.CoverURL) != "" {
-				group.CoverURL = book.CoverURL
-			}
-			if book.Type == "novel" {
-				group.Type = "novel"
-			}
-			if group.Type == "" {
-				group.Type = "comic"
-			}
-			group.Sources = append(group.Sources, SourceHit{
-				InstanceID:   out.instance.ID,
-				InstanceName: sourceHitLabel(out.instance),
-				Book:         book,
-			})
+			return nil
 		}
 	}
+	changed := make([]*BookGroup, 0)
+	seen := make(map[*BookGroup]bool)
+	markChanged := func(group *BookGroup) {
+		if group != nil && !seen[group] {
+			seen[group] = true
+			changed = append(changed, group)
+		}
+	}
+	for _, book := range books {
+		// The online library is novel-only. Book.Type is always set by the
+		// provider; skip comic results so they never form a search group.
+		if book.Type == "comic" {
+			continue
+		}
+		title := strings.TrimSpace(book.Title)
+		if !plausibleBookTitle(title) {
+			continue
+		}
+		titleKey := normalizeForKey(title)
+		if titleKey == "" {
+			continue
+		}
+		var group *BookGroup
+		for _, candidate := range a.index[titleKey] {
+			if authorsCompatible(candidate.Author, book.Author) {
+				group = candidate
+				break
+			}
+		}
+		if group == nil {
+			group = &BookGroup{
+				Key:    NormalizeBookKey(title, book.Author),
+				Title:  title,
+				Author: strings.TrimSpace(book.Author),
+				Type:   book.Type,
+				rank:   relevanceRank(a.query, title, book.Author),
+			}
+			a.index[titleKey] = append(a.index[titleKey], group)
+			a.groups = append(a.groups, group)
+			a.byKey[group.Key] = group
+		} else if group.Author == "" && strings.TrimSpace(book.Author) != "" {
+			// The first source did not know the author; adopt the one that does.
+			delete(a.byKey, group.Key)
+			group.Author = strings.TrimSpace(book.Author)
+			group.Key = NormalizeBookKey(group.Title, group.Author)
+			group.rank = relevanceRank(a.query, group.Title, group.Author)
+			a.byKey[group.Key] = group
+		}
+		// One source contributes at most one copy per work: two entries with the
+		// same title and author on the same site are the same reading target, and
+		// counting them twice would fake a "N 源" badge.
+		duplicate := false
+		for _, hit := range group.Sources {
+			if hit.InstanceID == instance.ID {
+				duplicate = true
+				break
+			}
+		}
+		if duplicate {
+			continue
+		}
+		if group.Description == "" && strings.TrimSpace(book.Description) != "" {
+			group.Description = book.Description
+		}
+		if group.CoverURL == "" && strings.TrimSpace(book.CoverURL) != "" {
+			group.CoverURL = book.CoverURL
+		}
+		if book.Type == "novel" {
+			group.Type = "novel"
+		}
+		if group.Type == "" {
+			group.Type = "comic"
+		}
+		group.Sources = append(group.Sources, SourceHit{
+			InstanceID:   instance.ID,
+			InstanceName: sourceHitLabel(instance),
+			Book:         book,
+		})
+		markChanged(group)
+	}
+	return changed
+}
 
+// sorted returns groups ordered by relevance, then source count, then title.
+func (a *searchAccumulator) sorted() []BookGroup {
+	groups := make([]*BookGroup, len(a.groups))
+	copy(groups, a.groups)
 	sort.SliceStable(groups, func(i, j int) bool {
 		if groups[i].rank != groups[j].rank {
 			return groups[i].rank < groups[j].rank
@@ -392,7 +393,205 @@ func (m *Manager) SearchAll(ctx context.Context, query string, page int) ([]Book
 		}
 		merged = append(merged, *group)
 	}
-	return merged, failures
+	return merged
+}
+
+func (a *searchAccumulator) sortedFailures() []SourceFailure {
+	if a.failures == nil {
+		return []SourceFailure{}
+	}
+	return a.failures
+}
+
+// eligibleInstances returns the enabled instances, optionally narrowed to one
+// group. An empty group means "all groups".
+func eligibleInstances(group string) ([]Instance, error) {
+	instances, err := ListInstances()
+	if err != nil {
+		return nil, err
+	}
+	intersect := make([]Instance, 0, len(instances))
+	group = strings.TrimSpace(group)
+	for _, instance := range instances {
+		if !instance.Enabled {
+			continue
+		}
+		if group != "" && strings.TrimSpace(instance.Group) != group {
+			continue
+		}
+		intersect = append(intersect, instance)
+	}
+	return intersect, nil
+}
+
+// SearchAll queries every enabled source in parallel and merges identical
+// works. Sources that fail are reported separately so the UI can explain the
+// partial result instead of hiding it.
+func (m *Manager) SearchAll(ctx context.Context, query string, page int) ([]BookGroup, []SourceFailure) {
+	return m.SearchAllInGroup(ctx, query, SearchOptions{Page: page})
+}
+
+// SearchAllInGroup is SearchAll restricted to one source group.
+func (m *Manager) SearchAllInGroup(ctx context.Context, query string, opts SearchOptions) ([]BookGroup, []SourceFailure) {
+	query = strings.TrimSpace(query)
+	if query == "" {
+		return nil, []SourceFailure{{Message: "搜索关键词不能为空"}}
+	}
+	if opts.Page < 1 {
+		opts.Page = 1
+	}
+	instances, err := eligibleInstances(opts.Group)
+	if err != nil {
+		return nil, []SourceFailure{{Message: err.Error()}}
+	}
+	budgetedCtx, cancelBudget := context.WithTimeout(ctx, searchAllBudget)
+	defer cancelBudget()
+
+	outcomes := make([]searchOutcome, len(instances))
+	sem := make(chan struct{}, searchAllConcurrency)
+	var wg sync.WaitGroup
+	for i, instance := range instances {
+		wg.Add(1)
+		go func(slot int, instance Instance) {
+			defer wg.Done()
+			outcomes[slot] = m.searchOne(budgetedCtx, sem, instance, query, opts.Page)
+		}(i, instance)
+	}
+	wg.Wait()
+
+	acc := newSearchAccumulator(query)
+	for _, out := range outcomes {
+		acc.addSource(out.instance, out.books, out.err)
+	}
+	return acc.sorted(), acc.sortedFailures()
+}
+
+// searchOutcome is one source's reply to an aggregated search.
+type searchOutcome struct {
+	instance Instance
+	books    []Book
+	err      error
+}
+
+// searchOne performs a single-source search under the shared concurrency and
+// budget limits.
+func (m *Manager) searchOne(ctx context.Context, sem chan struct{}, instance Instance, query string, page int) searchOutcome {
+	type outcome = searchOutcome
+	select {
+	case sem <- struct{}{}:
+		defer func() { <-sem }()
+	case <-ctx.Done():
+		return outcome{instance: instance, err: errSearchSkipped}
+	}
+	_, provider, resolveErr := m.Resolve(instance.ID)
+	if resolveErr != nil {
+		return outcome{instance: instance, err: resolveErr}
+	}
+	if !Supports(provider, CapSearch) {
+		return outcome{instance: instance, err: fmt.Errorf("该书源未配置搜索规则")}
+	}
+	searchCtx, cancel := context.WithTimeout(ctx, searchAllTimeout)
+	defer cancel()
+	books, searchErr := provider.Search(searchCtx, query, page)
+	return outcome{instance: instance, books: books, err: searchErr}
+}
+
+// SearchEvent is one streaming update: a group that appeared or grew, a source
+// failure, or the final "done" marker.
+type SearchEvent struct {
+	Kind    string         `json:"kind"` // "group" | "failure" | "done"
+	Group   *BookGroup     `json:"group,omitempty"`
+	Failure *SourceFailure `json:"failure,omitempty"`
+	Total   int            `json:"total,omitempty"`
+}
+
+// StreamSearch runs the aggregated search and calls emit the moment each source
+// answers, so the UI can render progressively instead of waiting for the
+// slowest site. Cached results replay instantly.
+func (m *Manager) StreamSearch(ctx context.Context, query string, opts SearchOptions, emit func(SearchEvent)) []BookGroup {
+	query = strings.TrimSpace(query)
+	if query == "" {
+		emit(SearchEvent{Kind: "done"})
+		return nil
+	}
+	if opts.Page < 1 {
+		opts.Page = 1
+	}
+	cacheKey := searchCacheKey(query, opts)
+
+	// Cache hit: replay the whole result immediately.
+	if groups, failures, ok := m.loadSearchCache(cacheKey); ok {
+		for _, failure := range failures {
+			f := failure
+			emit(SearchEvent{Kind: "failure", Failure: &f})
+		}
+		for i := range groups {
+			group := groups[i]
+			emit(SearchEvent{Kind: "group", Group: &group})
+		}
+		emit(SearchEvent{Kind: "done", Total: len(groups)})
+		return groups
+	}
+
+	instances, err := eligibleInstances(opts.Group)
+	if err != nil {
+		emit(SearchEvent{Kind: "failure", Failure: &SourceFailure{Message: err.Error()}})
+		emit(SearchEvent{Kind: "done"})
+		return nil
+	}
+	budgetedCtx, cancelBudget := context.WithTimeout(ctx, searchAllBudget)
+	defer cancelBudget()
+
+	acc := newSearchAccumulator(query)
+	sem := make(chan struct{}, searchAllConcurrency)
+	results := make(chan searchOutcome, len(instances))
+	for _, instance := range instances {
+		go func(instance Instance) {
+			results <- m.searchOne(budgetedCtx, sem, instance, query, opts.Page)
+		}(instance)
+	}
+
+	skipped := 0
+	for range instances {
+		out := <-results
+		if out.instance.ID == "" {
+			continue
+		}
+		if errors.Is(out.err, errSearchSkipped) {
+			skipped++
+		}
+		changed := acc.addSource(out.instance, out.books, out.err)
+		for _, group := range changed {
+			g := *group
+			emit(SearchEvent{Kind: "group", Group: &g})
+		}
+		if out.err != nil {
+			failure := SourceFailure{
+				InstanceID:   out.instance.ID,
+				InstanceName: sourceHitLabel(out.instance),
+				Message:      out.err.Error(),
+			}
+			emit(SearchEvent{Kind: "failure", Failure: &failure})
+		}
+	}
+
+	final := acc.sorted()
+	failures := acc.sortedFailures()
+	// Emit the failures the accumulator recorded (e.g. "all results irrelevant")
+	// that were not already reported as a plain error above.
+	for _, failure := range failures {
+		if failure.InstanceID == "" {
+			f := failure
+			emit(SearchEvent{Kind: "failure", Failure: &f})
+		}
+	}
+	// A run that cut sources off has an unknown result set: caching it would
+	// serve an incomplete list for the whole TTL, so retries stay live.
+	if skipped == 0 {
+		m.storeSearchCache(cacheKey, final, failures)
+	}
+	emit(SearchEvent{Kind: "done", Total: len(final)})
+	return final
 }
 
 // CrossSource looks for the same work on every other enabled source. It is used

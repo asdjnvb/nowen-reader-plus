@@ -246,8 +246,11 @@ func (p *LegadoProvider) Detail(ctx context.Context, ref string) (*Book, error) 
 		Type:        bookType,
 		SourceID:    p.instance.ID,
 	}
-	if book.Title == "" {
-		book.Title = target
+	// Do not fall back to the book URL here: callers already have the title the
+	// search page resolved, and a URL would leak into the shelf as a "title".
+	// The source name is a far better last resort than a raw URL.
+	if !PlausibleBookTitle(book.Title) {
+		book.Title = strings.TrimSpace(p.source.BookSourceName)
 	}
 	return book, nil
 }

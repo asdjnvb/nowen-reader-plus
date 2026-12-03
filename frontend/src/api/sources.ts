@@ -15,8 +15,15 @@ export interface SourceInstance {
   baseUrl: string;
   enabled: boolean;
   adult?: boolean;
+  /** 书源分组；空字符串表示未分组。 */
+  group?: string;
   capabilities?: string[];
   options?: Record<string, string>;
+}
+
+export interface SourceGroupInfo {
+  name: string;
+  count: number;
 }
 
 export interface ExploreCategory {
@@ -91,7 +98,7 @@ export async function fetchSourceInstances(): Promise<SourceInstance[]> {
 
 export type SourceInstancePayload = Pick<
   SourceInstance,
-  "provider" | "name" | "baseUrl" | "enabled" | "adult" | "options"
+  "provider" | "name" | "baseUrl" | "enabled" | "adult" | "group" | "options"
 >;
 
 export async function createSourceInstance(payload: SourceInstancePayload): Promise<SourceInstance> {
@@ -120,9 +127,107 @@ export async function searchSource(id: string, query: string, page = 1): Promise
 }
 
 /** 全部书源聚合搜索，服务端已把同名同作者的作品合并。 */
-export async function searchAllSources(query: string, page = 1): Promise<AggregatedSearchResult> {
+export async function searchAllSources(
+  query: string,
+  page = 1,
+  group = "",
+): Promise<AggregatedSearchResult> {
   const params = new URLSearchParams({ q: query, page: String(page) });
+  if (group) params.set("group", group);
   return apiClient.get<AggregatedSearchResult>(`/api/sources/search?${params.toString()}`);
+}
+
+/** 分组列表与每组成员数。 */
+export async function fetchSourceGroups(): Promise<{ groups: SourceGroupInfo[]; ungrouped: number }> {
+  return apiClient.get<{ groups: SourceGroupInfo[]; ungrouped: number }>("/api/sources/groups");
+}
+
+/** 把某个书源移动到指定分组（空字符串表示取消分组）。 */
+export async function setSourceGroup(id: string, group: string): Promise<SourceInstance> {
+  const response = await apiClient.put<{ instance: SourceInstance }>(
+    `/api/sources/instances/${encodeURIComponent(id)}/group`,
+    { group },
+  );
+  return response.instance;
+}
+
+export interface SearchStreamHandlers {
+  onGroup: (group: SourceBookGroup) => void;
+  onFailure: (failure: SourceSearchFailure) => void;
+  onDone: (total: number) => void;
+  onError?: (error: Error) => void;
+}
+
+/**
+ * 流式聚合搜索：服务端每有一个书源返回就推送一次，页面可边搜边显示。
+ * 返回一个取消函数，组件卸载或换词时可提前断开。
+ */
+export function streamSearchSources(
+  query: string,
+  page: number,
+  group: string,
+  handlers: SearchStreamHandlers,
+): () => void {
+  const params = new URLSearchParams({ q: query, page: String(page) });
+  if (group) params.set("group", group);
+  const controller = new AbortController();
+
+  void (async () => {
+    try {
+      const response = await fetch(`/api/sources/search/stream?${params.toString()}`, {
+        credentials: "include",
+        signal: controller.signal,
+        headers: { Accept: "text/event-stream" },
+      });
+      if (!response.ok || !response.body) {
+        throw new Error(`搜索失败（HTTP ${response.status}）`);
+      }
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+
+      const dispatch = (rawEvent: string) => {
+        // One SSE block: lines like "event: x" and "data: {...}".
+        let eventName = "message";
+        const dataLines: string[] = [];
+        for (const line of rawEvent.split("\n")) {
+          if (line.startsWith("event:")) eventName = line.slice(6).trim();
+          else if (line.startsWith("data:")) dataLines.push(line.slice(5).trim());
+        }
+        if (dataLines.length === 0) return;
+        let payload: unknown;
+        try {
+          payload = JSON.parse(dataLines.join("\n"));
+        } catch {
+          return;
+        }
+        if (eventName === "group") handlers.onGroup(payload as SourceBookGroup);
+        else if (eventName === "failure") handlers.onFailure(payload as SourceSearchFailure);
+        else if (eventName === "done") {
+          const total = (payload as { total?: number }).total ?? 0;
+          handlers.onDone(total);
+        }
+      };
+
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        let separator = buffer.indexOf("\n\n");
+        while (separator !== -1) {
+          const rawEvent = buffer.slice(0, separator);
+          buffer = buffer.slice(separator + 2);
+          dispatch(rawEvent);
+          separator = buffer.indexOf("\n\n");
+        }
+      }
+    } catch (error) {
+      if ((error as Error).name === "AbortError") return;
+      handlers.onError?.(error instanceof Error ? error : new Error("搜索失败"));
+    }
+  })();
+
+  return () => controller.abort();
 }
 
 export interface OnlineBookMeta {

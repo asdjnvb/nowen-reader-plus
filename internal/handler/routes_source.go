@@ -15,7 +15,9 @@ func registerSourceRoutes(api *gin.RouterGroup) {
 	{
 		read.GET("", handler.List)
 		read.GET("/providers", handler.ListProviders)
+		read.GET("/groups", handler.SourceGroups)
 		read.GET("/search", handler.SearchAll)
+		read.GET("/search/stream", handler.SearchStream)
 		read.GET("/books/:id", handler.OnlineBook)
 		read.GET("/alternatives/:id", handler.Alternatives)
 		read.GET("/chapters/cache/:id", handler.ChapterCacheStatus)
@@ -40,6 +42,7 @@ func registerSourceRoutes(api *gin.RouterGroup) {
 		admin.GET("/instances", handler.ListInstances)
 		admin.POST("/instances", handler.CreateInstance)
 		admin.PUT("/instances/:id", handler.UpdateInstance)
+		admin.PUT("/instances/:id/group", handler.SetInstanceGroup)
 		admin.DELETE("/instances/:id", handler.DeleteInstance)
 		admin.POST("/import", handler.ImportSources)
 		admin.POST("/import/file", handler.UploadSources)

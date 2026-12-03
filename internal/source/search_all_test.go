@@ -427,3 +427,113 @@ func TestCrossSourceFindsTheSameWorkOnAnotherSource(t *testing.T) {
 		t.Fatalf("unexpected source: %+v", hits[0])
 	}
 }
+
+// TestSearchAllInGroupFiltersSources proves the group filter only queries the
+// sources in the requested bucket.
+func TestSearchAllInGroupFiltersSources(t *testing.T) {
+	t.Setenv("NOWEN_ALLOW_PRIVATE_SOURCES", "1")
+	t.Setenv("DATA_DIR", t.TempDir())
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		fmt.Fprint(w, `<html><body>
+			<div class="item"><a class="title" href="/book/1">剑来</a><span class="author">烽火戏诸侯</span></div>
+		</body></html>`)
+	}))
+	defer server.Close()
+
+	raw := fmt.Sprintf(`{"bookSourceName":%q,"bookSourceUrl":%q,"searchUrl":"/search?q={{key}}",`+
+		`"ruleSearch":{"bookList":"@css:.item","name":"@css:.title@text","author":"@css:.author@text","bookUrl":"@css:.title@href"}}`,
+		"分组源", server.URL)
+	inGroup, err := SaveInstance(Instance{
+		Provider: "legado",
+		Name:     "分组源",
+		BaseURL:  server.URL,
+		Enabled:  true,
+		Group:    "玄幻",
+		Options:  map[string]string{"legadoJson": raw},
+	})
+	if err != nil {
+		t.Fatalf("save in-group: %v", err)
+	}
+	defer DeleteInstance(inGroup.ID)
+	other, err := SaveInstance(Instance{
+		Provider: "legado",
+		Name:     "其它源",
+		BaseURL:  server.URL,
+		Enabled:  true,
+		Group:    "都市",
+		Options:  map[string]string{"legadoJson": raw},
+	})
+	if err != nil {
+		t.Fatalf("save other: %v", err)
+	}
+	defer DeleteInstance(other.ID)
+
+	manager := NewManager()
+	got, _ := manager.SearchAllInGroup(context.Background(), "剑来", SearchOptions{Page: 1, Group: "玄幻"})
+	if len(got) != 1 || len(got[0].Sources) != 1 {
+		t.Fatalf("expected one group with one source, got %+v", got)
+	}
+	if got[0].Sources[0].InstanceID != inGroup.ID {
+		t.Fatalf("group filter picked the wrong source: %+v", got[0].Sources)
+	}
+}
+
+// TestStreamSearchEmitsGroupsAndDone proves the streaming search emits at least
+// one group event and exactly one done event, and caches the result.
+func TestStreamSearchEmitsGroupsAndDone(t *testing.T) {
+	t.Setenv("NOWEN_ALLOW_PRIVATE_SOURCES", "1")
+	t.Setenv("DATA_DIR", t.TempDir())
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		fmt.Fprint(w, `<html><body>
+			<div class="item"><a class="title" href="/book/1">剑来</a><span class="author">烽火戏诸侯</span></div>
+		</body></html>`)
+	}))
+	defer server.Close()
+
+	raw := fmt.Sprintf(`{"bookSourceName":%q,"bookSourceUrl":%q,"searchUrl":"/search?q={{key}}",`+
+		`"ruleSearch":{"bookList":"@css:.item","name":"@css:.title@text","author":"@css:.author@text","bookUrl":"@css:.title@href"}}`,
+		"流式源", server.URL)
+	instance, err := SaveInstance(Instance{
+		Provider: "legado",
+		Name:     "流式源",
+		BaseURL:  server.URL,
+		Enabled:  true,
+		Options:  map[string]string{"legadoJson": raw},
+	})
+	if err != nil {
+		t.Fatalf("save instance: %v", err)
+	}
+	defer DeleteInstance(instance.ID)
+
+	manager := NewManager()
+	var groupEvents, doneEvents int
+	manager.StreamSearch(context.Background(), "剑来", SearchOptions{Page: 1}, func(event SearchEvent) {
+		switch event.Kind {
+		case "group":
+			groupEvents++
+		case "done":
+			doneEvents++
+		}
+	})
+	if groupEvents == 0 {
+		t.Fatal("expected at least one group event")
+	}
+	if doneEvents != 1 {
+		t.Fatalf("expected exactly one done event, got %d", doneEvents)
+	}
+
+	// A second identical search must replay from cache (groups emitted again).
+	var replayed int
+	manager.StreamSearch(context.Background(), "剑来", SearchOptions{Page: 1}, func(event SearchEvent) {
+		if event.Kind == "group" {
+			replayed++
+		}
+	})
+	if replayed == 0 {
+		t.Fatal("cached search should replay groups")
+	}
+}

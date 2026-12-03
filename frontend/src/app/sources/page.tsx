@@ -24,14 +24,41 @@ import { ONLINE_SHELF_ID, ONLINE_SHELF_NAME } from "@/lib/online-shelf";
 import {
   fetchOnlineLibraryCount,
   fetchSourceCatalog,
-  searchAllSources,
+  fetchSourceGroups,
+  streamSearchSources,
   setOnlineLibrary,
-  type AggregatedSearchResult,
   type SourceBookGroup,
+  type SourceGroupInfo,
   type SourceInstance,
+  type SourceSearchFailure,
 } from "@/api/sources";
 
 type Tab = "search" | "discover";
+
+const SEARCH_HISTORY_KEY = "nowen.online.searchHistory";
+const SEARCH_HISTORY_LIMIT = 12;
+
+function loadSearchHistory(): string[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const raw = window.localStorage.getItem(SEARCH_HISTORY_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((item): item is string => typeof item === "string").slice(0, SEARCH_HISTORY_LIMIT);
+  } catch {
+    return [];
+  }
+}
+
+function saveSearchHistory(history: string[]): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(SEARCH_HISTORY_KEY, JSON.stringify(history.slice(0, SEARCH_HISTORY_LIMIT)));
+  } catch {
+    // History is a convenience; a full quota must not break search.
+  }
+}
 
 /** 组的封面/详情以第一个有封面或第一个来源为准。 */
 function coverOf(group: SourceBookGroup): { url: string; instanceId: string } | null {
@@ -65,11 +92,17 @@ export default function OnlineSourcesPage() {
   const [query, setQuery] = useState("");
   const [submittedQuery, setSubmittedQuery] = useState("");
   const [page, setPage] = useState(1);
-  const [result, setResult] = useState<AggregatedSearchResult | null>(null);
+  const [groups, setGroups] = useState<SourceBookGroup[]>([]);
+  const [failures, setFailures] = useState<SourceSearchFailure[]>([]);
+  const [hasSearched, setHasSearched] = useState(false);
   const [loading, setLoading] = useState(false);
   const [libraryIds, setLibraryIds] = useState<Set<string>>(() => new Set());
   const [pendingKeys, setPendingKeys] = useState<Set<string>>(() => new Set());
   const [shelfCount, setShelfCount] = useState(0);
+  const [history, setHistory] = useState<string[]>([]);
+  const [groupFilter, setGroupFilter] = useState("");
+  const [sourceGroups, setSourceGroups] = useState<SourceGroupInfo[]>([]);
+  const streamAbortRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -88,6 +121,27 @@ export default function OnlineSourcesPage() {
     };
   }, [toast]);
 
+  useEffect(() => {
+    setHistory(loadSearchHistory());
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetchSourceGroups()
+      .then((response) => {
+        if (!cancelled) setSourceGroups(response.groups);
+      })
+      .catch(() => {
+        // A missing group list only hides the filter; search still works.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Abort an in-flight stream when the page unmounts.
+  useEffect(() => () => streamAbortRef.current?.(), []);
+
   const refreshShelfCount = useCallback(() => {
     fetchOnlineLibraryCount()
       .then(setShelfCount)
@@ -99,32 +153,76 @@ export default function OnlineSourcesPage() {
   }, [refreshShelfCount]);
 
   const runSearch = useCallback(
-    async (keyword: string, targetPage: number) => {
+    (keyword: string, targetPage: number, group = groupFilter) => {
       const trimmed = keyword.trim();
       if (!trimmed) return;
+
+      // Cancel a previous stream so two searches never write into the same list.
+      streamAbortRef.current?.();
+
+      // Group results by key so late-arriving sources can enrich an existing
+      // card instead of replacing the whole list. Sorting by title keeps the
+      // grid stable as new groups stream in.
+      const byKey = new Map<string, SourceBookGroup>();
+      const flush = () => {
+        const next = Array.from(byKey.values()).sort((a, b) => a.title.localeCompare(b.title, "zh"));
+        setGroups(next);
+      };
+      const inLibrary = new Set<string>();
+
+      setGroups([]);
+      setFailures([]);
+      setHasSearched(true);
       setLoading(true);
-      try {
-        const response = await searchAllSources(trimmed, targetPage);
-        setResult(response);
-        setSubmittedQuery(trimmed);
-        setPage(targetPage);
-        const inLibrary = new Set<string>();
-        for (const group of response.groups) {
-          for (const hit of group.sources) {
+      setSubmittedQuery(trimmed);
+      setPage(targetPage);
+
+      const nextHistory = [
+        trimmed,
+        ...loadSearchHistory().filter((item) => item !== trimmed),
+      ].slice(0, SEARCH_HISTORY_LIMIT);
+      saveSearchHistory(nextHistory);
+      setHistory(nextHistory);
+
+      const params = new URLSearchParams({ q: trimmed });
+      if (targetPage > 1) params.set("page", String(targetPage));
+      if (group) params.set("group", group);
+      replaceUrl(`/sources?${params.toString()}`);
+
+      streamAbortRef.current = streamSearchSources(trimmed, targetPage, group, {
+        onGroup: (groupUpdate) => {
+          const existing = byKey.get(groupUpdate.key);
+          if (existing) {
+            // Merge source copies without duplicating the same source twice.
+            const merged = new Map(existing.sources.map((hit) => [hit.instanceId, hit]));
+            for (const hit of groupUpdate.sources) merged.set(hit.instanceId, hit);
+            byKey.set(groupUpdate.key, {
+              ...groupUpdate,
+              sources: Array.from(merged.values()),
+            });
+          } else {
+            byKey.set(groupUpdate.key, groupUpdate);
+          }
+          for (const hit of groupUpdate.sources) {
             if (hit.inLibrary) inLibrary.add(onlineComicId(hit.instanceId, hit.book.id));
           }
-        }
-        setLibraryIds(inLibrary);
-        const params = new URLSearchParams({ q: trimmed });
-        if (targetPage > 1) params.set("page", String(targetPage));
-        replaceUrl(`/sources?${params.toString()}`);
-      } catch (error) {
-        toast.error(error instanceof Error ? error.message : "搜索失败");
-      } finally {
-        setLoading(false);
-      }
+          setLibraryIds(new Set(inLibrary));
+          flush();
+        },
+        onFailure: (failure) => {
+          setFailures((prev) => [...prev, failure]);
+        },
+        onDone: () => {
+          flush();
+          setLoading(false);
+        },
+        onError: (error) => {
+          toast.error(error.message || "搜索失败");
+          setLoading(false);
+        },
+      });
     },
-    [toast, replaceUrl],
+    [toast, replaceUrl, groupFilter],
   );
 
   const handleSearch = useCallback(
@@ -208,11 +306,14 @@ export default function OnlineSourcesPage() {
     [groupMembership, pendingKeys, toast],
   );
 
-  const groups = result?.groups || [];
-  const failures = result?.failures || [];
   const discoverable = useMemo(
-    () => instances.filter((instance) => (instance.capabilities || []).includes("explore")),
-    [instances],
+    () =>
+      instances.filter(
+        (instance) =>
+          (instance.capabilities || []).includes("explore") &&
+          (!groupFilter || (instance.group || "") === groupFilter),
+      ),
+    [instances, groupFilter],
   );
 
   return (
@@ -273,7 +374,7 @@ export default function OnlineSourcesPage() {
 
             {tab === "search" ? (
               <>
-                <form onSubmit={handleSearch} className="mb-5 flex flex-wrap gap-3">
+                <form onSubmit={handleSearch} className="mb-3 flex flex-wrap gap-3">
                   <div className="flex min-w-[220px] flex-1 items-center gap-2 rounded-xl border border-border bg-background px-3">
                     <Search className="h-4 w-4 shrink-0 text-muted" />
                     <input
@@ -283,19 +384,79 @@ export default function OnlineSourcesPage() {
                       className="h-10 w-full bg-transparent text-sm text-foreground outline-none"
                     />
                   </div>
+                  {sourceGroups.length > 0 && (
+                    <select
+                      value={groupFilter}
+                      onChange={(event) => setGroupFilter(event.target.value)}
+                      className="h-10 rounded-xl border border-border bg-background px-3 text-sm text-foreground outline-none"
+                      aria-label="按分组搜索"
+                    >
+                      <option value="">全部分组</option>
+                      {sourceGroups.map((group) => (
+                        <option key={group.name} value={group.name}>
+                          {group.name}（{group.count}）
+                        </option>
+                      ))}
+                    </select>
+                  )}
                   <button
                     type="submit"
                     disabled={loading || !query.trim()}
                     className="inline-flex items-center gap-2 rounded-xl bg-accent px-4 py-2 text-sm text-accent-foreground disabled:opacity-50"
                   >
                     {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Search className="h-4 w-4" />}
-                    {loading ? "搜索中…" : "搜索全部书源"}
+                    {loading ? "搜索中…" : "搜索书源"}
                   </button>
                 </form>
 
+                {history.length > 0 && (
+                  <div className="mb-5 flex flex-wrap items-center gap-2">
+                    <span className="text-xs text-muted">搜索记录</span>
+                    {history.map((keyword) => (
+                      <span
+                        key={keyword}
+                        className="inline-flex items-center overflow-hidden rounded-full border border-border text-xs"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setQuery(keyword);
+                            runSearch(keyword, 1);
+                          }}
+                          className="px-2.5 py-1 text-muted transition hover:text-accent"
+                        >
+                          {keyword}
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`删除记录 ${keyword}`}
+                          onClick={() => {
+                            const next = history.filter((item) => item !== keyword);
+                            saveSearchHistory(next);
+                            setHistory(next);
+                          }}
+                          className="border-l border-border px-1.5 py-1 text-muted transition hover:text-rose-500"
+                        >
+                          ×
+                        </button>
+                      </span>
+                    ))}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        saveSearchHistory([]);
+                        setHistory([]);
+                      }}
+                      className="text-xs text-muted underline-offset-2 hover:text-rose-500 hover:underline"
+                    >
+                      清空
+                    </button>
+                  </div>
+                )}
+
                 {loading && (
                   <p className="mb-4 rounded-xl border border-border bg-card/60 px-4 py-3 text-xs text-muted">
-                    正在并行请求 {instances.length} 个书源，较慢的站点可能需要十几秒…
+                    正在并行请求 {instances.length} 个书源，结果会边返回边显示…
                   </p>
                 )}
 
@@ -314,13 +475,13 @@ export default function OnlineSourcesPage() {
                   </details>
                 )}
 
-                {!result && !loading && (
+                {!hasSearched && !loading && (
                   <p className="py-12 text-center text-sm text-muted">
                     输入关键词，立即在所有书源中查找同一部作品
                   </p>
                 )}
 
-                {result && groups.length === 0 && !loading && (
+                {hasSearched && groups.length === 0 && !loading && (
                   <p className="py-12 text-center text-sm text-muted">没有找到「{submittedQuery}」相关的作品</p>
                 )}
 
