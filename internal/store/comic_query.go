@@ -178,7 +178,9 @@ func comicListFilter(opts ComicListOptions) (joinClause, whereClause string, joi
 	// explicitly asks for contentType=online and the book was added there.
 	var conditions []string
 	if opts.ContentType == "online" {
-		conditions = append(conditions, `c."contentType" = 'online' AND c."inLibrary" = 1`)
+		// The online shelf is novel-only; comic shadows are never listed even
+		// if one was added before this filter existed.
+		conditions = append(conditions, `c."contentType" = 'online' AND c."inLibrary" = 1 AND c."comicType" != 'comic'`)
 	} else {
 		conditions = append(conditions, `COALESCE(c."contentType", '') != 'online'`)
 	}

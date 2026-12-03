@@ -100,9 +100,12 @@ type sourceBookResponse struct {
 // enrichBooks adds each book's online-shelf membership so the source page can
 // render "加入书库" vs "已在书库" without a second round trip.
 func (h *SourceHandler) enrichBooks(instanceID string, books []source.Book) []sourceBookResponse {
+	// The online library is novel-only: drop comic-type results from search and
+	// discover before they ever reach the client. Book.Type is always set by the
+	// provider ("novel"|"comic"), so an empty value is kept as a novel.
 	ids := make([]string, 0, len(books))
 	for _, book := range books {
-		if book.ID == "" {
+		if book.Type == "comic" || book.ID == "" {
 			continue
 		}
 		ids = append(ids, source.VirtualID(instanceID, book.ID))
@@ -113,6 +116,9 @@ func (h *SourceHandler) enrichBooks(instanceID string, books []source.Book) []so
 	}
 	result := make([]sourceBookResponse, 0, len(books))
 	for _, book := range books {
+		if book.Type == "comic" {
+			continue
+		}
 		result = append(result, sourceBookResponse{
 			Book:      book,
 			InLibrary: status[source.VirtualID(instanceID, book.ID)],

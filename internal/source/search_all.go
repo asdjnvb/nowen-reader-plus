@@ -307,6 +307,11 @@ func (m *Manager) SearchAll(ctx context.Context, query string, page int) ([]Book
 			}
 		}
 		for _, book := range out.books {
+			// The online library is novel-only. Book.Type is always set by the
+			// provider; skip comic results so they never form a search group.
+			if book.Type == "comic" {
+				continue
+			}
 			title := strings.TrimSpace(book.Title)
 			if !plausibleBookTitle(title) {
 				continue
@@ -453,6 +458,10 @@ func (m *Manager) CrossSource(ctx context.Context, title, author, excludeInstanc
 			continue
 		}
 		for _, book := range out.books {
+			// Novel-only: never offer a comic source as a switch target.
+			if book.Type == "comic" {
+				continue
+			}
 			if !plausibleBookTitle(book.Title) {
 				continue
 			}

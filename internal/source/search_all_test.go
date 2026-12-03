@@ -41,6 +41,43 @@ func TestNormalizeBookKeyKeepsDifferentWorksApart(t *testing.T) {
 	}
 }
 
+// TestSearchAllExcludesComicSources proves the novel-only online library: a
+// source flagged as a comic (bookSourceType=1) never contributes a group.
+func TestSearchAllExcludesComicSources(t *testing.T) {
+	t.Setenv("NOWEN_ALLOW_PRIVATE_SOURCES", "1")
+	t.Setenv("DATA_DIR", t.TempDir())
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		fmt.Fprint(w, `<html><body>
+			<div class="item"><a class="title" href="/book/1">剑来</a><span class="author">烽火戏诸侯</span></div>
+		</body></html>`)
+	}))
+	defer server.Close()
+
+	// bookSourceType:1 marks the source as a comic source.
+	raw := fmt.Sprintf(`{"bookSourceName":%q,"bookSourceUrl":%q,"bookSourceType":1,"searchUrl":"/search?q={{key}}",`+
+		`"ruleSearch":{"bookList":"@css:.item","name":"@css:.title@text","author":"@css:.author@text","bookUrl":"@css:.title@href"}}`,
+		"漫画源", server.URL)
+	instance, err := SaveInstance(Instance{
+		Provider: "legado",
+		Name:     "漫画源",
+		BaseURL:  server.URL,
+		Enabled:  true,
+		Options:  map[string]string{"legadoJson": raw},
+	})
+	if err != nil {
+		t.Fatalf("save instance: %v", err)
+	}
+	defer DeleteInstance(instance.ID)
+
+	manager := NewManager()
+	groups, _ := manager.SearchAll(context.Background(), "剑来", 1)
+	if len(groups) != 0 {
+		t.Fatalf("comic results must be filtered out, got %d groups: %+v", len(groups), groups)
+	}
+}
+
 func TestVerifyNoResultErrors(t *testing.T) {
 	if !isNoResultError(errTest("no books found")) {
 		t.Fatal("search empty result should be recognised")

@@ -136,7 +136,7 @@ func OnlineLibraryStatus(ids []string) (map[string]bool, error) {
 // CountOnlineLibraryComics returns the number of online books on the shelf.
 func CountOnlineLibraryComics() (int, error) {
 	var count int
-	err := db.QueryRow(`SELECT COUNT(*) FROM "Comic" WHERE "contentType" = 'online' AND "inLibrary" = 1`).Scan(&count)
+	err := db.QueryRow(`SELECT COUNT(*) FROM "Comic" WHERE "contentType" = 'online' AND "inLibrary" = 1 AND "comicType" != 'comic'`).Scan(&count)
 	return count, err
 }
 
