@@ -26,6 +26,17 @@ func TestParseLegadoSources(t *testing.T) {
 	}
 }
 
+func TestParseLegadoSourcesWithStringNumbers(t *testing.T) {
+	raw := `[{"bookSourceName":"旧源","bookSourceUrl":"https://a.example","bookSourceType":"0","customOrder":"3","lastUpdateTime":"1795453222196","weight":"1"}]`
+	books, err := parseLegadoSources([]byte(raw))
+	if err != nil || len(books) != 1 {
+		t.Fatalf("string numbers: %v %+v", err, books)
+	}
+	if books[0].BookSourceType != 0 || books[0].CustomOrder != 3 || books[0].LastUpdateTime != 1795453222196 || books[0].Weight != 1 {
+		t.Fatalf("unexpected flex values: %+v", books[0])
+	}
+}
+
 func TestParseExploreURL(t *testing.T) {
 	jsonArray := `[{"title":"榜单","url":"https://a.example/rank"},{"title":"分类","url":"https://a.example/cat"}]`
 	categories, err := ParseExploreURL(jsonArray)
@@ -37,6 +48,16 @@ func TestParseExploreURL(t *testing.T) {
 	categories, err = ParseExploreURL(lines)
 	if err != nil || len(categories) != 2 || categories[1].URL != "https://a.example/cat" {
 		t.Fatalf("line exploreUrl: %v %+v", err, categories)
+	}
+}
+
+func TestParseLegadoHeaders(t *testing.T) {
+	headers := parseLegadoHeaders(`{"User-Agent":"Legado/3.0","Cookie":"k=v"}`)
+	if headers["User-Agent"] != "Legado/3.0" || headers["Cookie"] != "k=v" {
+		t.Fatalf("unexpected headers: %+v", headers)
+	}
+	if got := parseLegadoHeaders("not-json"); got != nil {
+		t.Fatalf("malformed header should be ignored: %+v", got)
 	}
 }
 

@@ -71,6 +71,12 @@ func assertPublicHost(rawURL string) error {
 // Fetch performs a bounded, SSRF-guarded GET. The caller decides the size
 // limit; both page and image payloads use the same guard.
 func Fetch(ctx context.Context, rawURL, referer string, maxBytes int64) ([]byte, string, error) {
+	return FetchWithHeaders(ctx, rawURL, referer, maxBytes, nil)
+}
+
+// FetchWithHeaders is Fetch with per-source headers (Legado's "header" field).
+// Custom headers are applied last so a source can override the default UA.
+func FetchWithHeaders(ctx context.Context, rawURL, referer string, maxBytes int64, headers map[string]string) ([]byte, string, error) {
 	if err := assertPublicHost(rawURL); err != nil {
 		return nil, "", err
 	}
@@ -90,6 +96,12 @@ func Fetch(ctx context.Context, rawURL, referer string, maxBytes int64) ([]byte,
 	req.Header.Set("User-Agent", "NowenReader/1.0 (+source adapter)")
 	if referer != "" {
 		req.Header.Set("Referer", referer)
+	}
+	for name, value := range headers {
+		if strings.TrimSpace(name) == "" {
+			continue
+		}
+		req.Header.Set(name, value)
 	}
 	resp, err := client.Do(req)
 	if err != nil {

@@ -15,6 +15,34 @@ type LegadoProvider struct {
 	instance Instance
 	source   LegadoSource
 	base     *url.URL
+	headers  map[string]string
+}
+
+// parseLegadoHeaders decodes Legado's header field, which is a JSON object
+// stored as a string. Malformed headers are ignored rather than blocking the
+// whole source.
+func parseLegadoHeaders(raw string) map[string]string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil
+	}
+	var values map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(raw), &values); err != nil {
+		return nil
+	}
+	headers := make(map[string]string, len(values))
+	for name, encoded := range values {
+		if strings.TrimSpace(name) == "" {
+			continue
+		}
+		var text string
+		if err := json.Unmarshal(encoded, &text); err == nil {
+			headers[name] = text
+			continue
+		}
+		headers[name] = strings.Trim(string(encoded), `"`)
+	}
+	return headers
 }
 
 func newLegadoProvider(instance Instance) (Provider, error) {
@@ -33,7 +61,7 @@ func newLegadoProvider(instance Instance) (Provider, error) {
 	if err != nil {
 		return nil, fmt.Errorf("invalid bookSourceUrl: %w", err)
 	}
-	p := &LegadoProvider{instance: instance, source: book, base: base}
+	p := &LegadoProvider{instance: instance, source: book, base: base, headers: parseLegadoHeaders(book.Header)}
 	return p, nil
 }
 
@@ -90,7 +118,7 @@ func guessContentType(parent *evalContext, raw string) string {
 // URL with a JSON request options suffix; only the leading URL is used.
 func (p *LegadoProvider) fetchAndContext(ctx context.Context, rawURL, referer string) (*evalContext, error) {
 	target := p.resolve(stripRequestOptions(rawURL))
-	data, contentType, err := Fetch(ctx, target, referer, DefaultMaxPageBytes)
+	data, contentType, err := FetchWithHeaders(ctx, target, referer, DefaultMaxPageBytes, p.headers)
 	if err != nil {
 		return nil, err
 	}
@@ -327,7 +355,7 @@ func (p *LegadoProvider) Image(ctx context.Context, rawURL, referer string) ([]b
 	if referer == "" {
 		referer = p.source.BookSourceURL
 	}
-	return Fetch(ctx, p.resolve(rawURL), referer, DefaultMaxImageBytes)
+	return FetchWithHeaders(ctx, p.resolve(rawURL), referer, DefaultMaxImageBytes, p.headers)
 }
 
 func init() {

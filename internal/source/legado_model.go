@@ -3,8 +3,63 @@ package source
 import (
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
+	"time"
 )
+
+// FlexInt64 accepts both JSON numbers and numeric/date strings. Legado exports
+// in the wild store lastUpdateTime (and occasionally other counters) as a
+// string, so strict int64 decoding would reject otherwise valid sources.
+type FlexInt64 int64
+
+func (n *FlexInt64) UnmarshalJSON(data []byte) error {
+	trimmed := strings.TrimSpace(string(data))
+	if trimmed == "" || trimmed == "null" {
+		*n = 0
+		return nil
+	}
+
+	var i int64
+	if err := json.Unmarshal(data, &i); err == nil {
+		*n = FlexInt64(i)
+		return nil
+	}
+	var f float64
+	if err := json.Unmarshal(data, &f); err == nil {
+		*n = FlexInt64(int64(f))
+		return nil
+	}
+
+	var s string
+	if err := json.Unmarshal(data, &s); err != nil {
+		return fmt.Errorf("invalid flex int64: %s", trimmed)
+	}
+	s = strings.TrimSpace(s)
+	if s == "" {
+		*n = 0
+		return nil
+	}
+	if v, err := strconv.ParseInt(s, 10, 64); err == nil {
+		*n = FlexInt64(v)
+		return nil
+	}
+	if v, err := strconv.ParseFloat(s, 64); err == nil {
+		*n = FlexInt64(int64(v))
+		return nil
+	}
+	for _, layout := range []string{time.RFC3339, "2006-01-02 15:04:05", "2006-01-02"} {
+		if t, err := time.ParseInLocation(layout, s, time.Local); err == nil {
+			*n = FlexInt64(t.UnixMilli())
+			return nil
+		}
+	}
+	return fmt.Errorf("invalid flex int64: %s", trimmed)
+}
+
+func (n FlexInt64) MarshalJSON() ([]byte, error) {
+	return []byte(strconv.FormatInt(int64(n), 10)), nil
+}
 
 // LegadoSource mirrors the book-source JSON format used by 开源阅读 3.0
 // (Legado). Unknown fields are preserved so a source can be round-tripped
@@ -13,15 +68,15 @@ type LegadoSource struct {
 	BookSourceName    string                 `json:"bookSourceName"`
 	BookSourceURL     string                 `json:"bookSourceUrl"`
 	BookSourceGroup   string                 `json:"bookSourceGroup,omitempty"`
-	BookSourceType    int                    `json:"bookSourceType"` // 0=novel, 1=comic
+	BookSourceType    FlexInt64              `json:"bookSourceType"` // 0=novel, 1=comic
 	BookSourceComment string                 `json:"bookSourceComment,omitempty"`
 	BookURLPattern    string                 `json:"bookUrlPattern,omitempty"`
-	CustomOrder       int                    `json:"customOrder,omitempty"`
+	CustomOrder       FlexInt64              `json:"customOrder,omitempty"`
 	Enabled           bool                   `json:"enabled"`
 	EnabledExplore    bool                   `json:"enabledExplore,omitempty"`
-	LastUpdateTime    int64                  `json:"lastUpdateTime,omitempty"`
+	LastUpdateTime    FlexInt64              `json:"lastUpdateTime,omitempty"`
 	LoginURL          string                 `json:"loginUrl,omitempty"`
-	Weight            int                    `json:"weight,omitempty"`
+	Weight            FlexInt64              `json:"weight,omitempty"`
 	SearchURL         string                 `json:"searchUrl,omitempty"`
 	ExploreURL        string                 `json:"exploreUrl,omitempty"`
 	Header            string                 `json:"header,omitempty"`

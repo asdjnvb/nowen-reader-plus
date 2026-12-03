@@ -34,6 +34,27 @@ func TestFetchWorksWithLocalOptIn(t *testing.T) {
 	}
 }
 
+func TestFetchWithHeadersOverridesDefaults(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("User-Agent") != "LegadoAgent/1.0" {
+			t.Errorf("User-Agent = %q", r.Header.Get("User-Agent"))
+		}
+		if r.Header.Get("X-Custom") != "yes" {
+			t.Errorf("X-Custom = %q", r.Header.Get("X-Custom"))
+		}
+		fmt.Fprint(w, "ok")
+	}))
+	defer server.Close()
+	t.Setenv("NOWEN_ALLOW_PRIVATE_SOURCES", "1")
+	data, _, err := FetchWithHeaders(context.Background(), server.URL, "", DefaultMaxPageBytes, map[string]string{
+		"User-Agent": "LegadoAgent/1.0",
+		"X-Custom":   "yes",
+	})
+	if err != nil || string(data) != "ok" {
+		t.Fatalf("fetch failed: %v %q", err, data)
+	}
+}
+
 func TestCachePutGetExpireAndClear(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "source-cache")
 	cache := NewCache(dir, 40*time.Millisecond)
