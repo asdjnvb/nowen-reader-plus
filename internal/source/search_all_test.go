@@ -537,3 +537,73 @@ func TestStreamSearchEmitsGroupsAndDone(t *testing.T) {
 		t.Fatal("cached search should replay groups")
 	}
 }
+
+// TestFindInCachedSearchReusesAggregatedResult covers the "切换书源" path: once
+// the user has searched a title, opening the switch-source panel must reuse
+// that snapshot instead of scanning every site a second time.
+func TestFindInCachedSearchReusesAggregatedResult(t *testing.T) {
+	t.Setenv("NOWEN_ALLOW_PRIVATE_SOURCES", "1")
+	t.Setenv("DATA_DIR", t.TempDir())
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		fmt.Fprint(w, `<html><body>
+			<div class="item"><a class="title" href="/book/1">剑来</a><span class="author">烽火戏诸侯</span></div>
+		</body></html>`)
+	}))
+	defer server.Close()
+
+	saved := make([]string, 0, 2)
+	for index := 0; index < 2; index++ {
+		raw := fmt.Sprintf(`{"bookSourceName":%q,"bookSourceUrl":%q,"searchUrl":"/search?q={{key}}",`+
+			`"ruleSearch":{"bookList":"@css:.item","name":"@css:.title@text","author":"@css:.author@text","bookUrl":"@css:.title@href"}}`,
+			fmt.Sprintf("缓存源%d", index+1), server.URL)
+		instance, err := SaveInstance(Instance{
+			Provider: "legado",
+			Name:     fmt.Sprintf("缓存源%d", index+1),
+			BaseURL:  server.URL,
+			Enabled:  true,
+			Options:  map[string]string{"legadoJson": raw},
+		})
+		if err != nil {
+			t.Fatalf("save instance: %v", err)
+		}
+		saved = append(saved, instance.ID)
+	}
+	defer func() {
+		for _, id := range saved {
+			_ = DeleteInstance(id)
+		}
+	}()
+
+	manager := NewManager()
+
+	// Nothing searched yet: the panel would have to fall back to CrossSource.
+	if _, _, found := manager.FindInCachedSearch("剑来", "", 8); found {
+		t.Fatal("empty cache must not answer a switch-source lookup")
+	}
+
+	manager.StreamSearch(context.Background(), "剑来", SearchOptions{Page: 1}, func(SearchEvent) {})
+
+	hits, at, found := manager.FindInCachedSearch("剑来", "", 8)
+	if !found {
+		t.Fatal("expected the aggregated search snapshot to answer the lookup")
+	}
+	if len(hits) != 2 {
+		t.Fatalf("expected both sources from the snapshot, got %+v", hits)
+	}
+	if at.IsZero() {
+		t.Fatal("snapshot timestamp must be reported")
+	}
+	if hits[0].Book.Title != "剑来" {
+		t.Fatalf("unexpected book: %+v", hits[0].Book)
+	}
+
+	// A different work, or a different author, must not borrow this result.
+	if _, _, found := manager.FindInCachedSearch("雪中悍刀行", "", 8); found {
+		t.Fatal("a different title must not match the snapshot")
+	}
+	if _, _, found := manager.FindInCachedSearch("剑来", "别人的笔名", 8); found {
+		t.Fatal("a conflicting author must not match the snapshot")
+	}
+}

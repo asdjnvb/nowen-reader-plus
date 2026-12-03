@@ -19,13 +19,20 @@ import (
 
 // SourceHandler exposes online book sources. All content calls go through the
 // source.Manager so caching, adult gating and image host policy stay enforced.
-// alternativesTTL keeps a "换源" lookup from re-scanning every enabled source
-// on every panel open. The search is only started when the user asks for it.
-const alternativesTTL = 10 * time.Minute
+// alternativesTTL keeps a "换源" lookup warm across panel opens. The list is
+// derived from the aggregated search the user already ran, so a cache hit costs
+// nothing at all; the TTL only bounds how stale that snapshot may be.
+const alternativesTTL = 30 * time.Minute
+
+// maxAlternativesEntries bounds the in-memory "换源" cache.
+const maxAlternativesEntries = 64
 
 type alternativesCacheEntry struct {
 	hits []source.SourceHit
 	at   time.Time
+	// origin records where the list came from: "search" when an aggregated
+	// search snapshot already knew the work, "cross" when it had to scan.
+	origin string
 }
 
 type SourceHandler struct {
@@ -389,6 +396,14 @@ func (h *SourceHandler) OnlineBook(c *gin.Context) {
 	refresh := c.Query("refresh") == "1"
 
 	book := bookFromOnlineMeta(instanceID, bookRef, meta)
+	// Remember which work the "换源" cache is keyed by before a refresh can
+	// rewrite the title.
+	previousAltKey := ""
+	if book != nil {
+		previousAltKey = source.NormalizeBookKey(book.Title, book.Author)
+	} else if meta != nil {
+		previousAltKey = source.NormalizeBookKey(meta.Title, meta.Author)
+	}
 	response := gin.H{
 		"id":           id,
 		"instanceId":   instanceID,
@@ -459,21 +474,114 @@ func (h *SourceHandler) OnlineBook(c *gin.Context) {
 			response["meta"] = meta
 		}
 	}
-	if refresh {
-		h.clearAlternatives(id)
+	if refresh && book != nil {
+		// The refreshed title/author may resolve a different work, so drop both
+		// the key computed from the old snapshot and the new one.
+		h.clearAlternatives(previousAltKey)
+		h.clearAlternatives(source.NormalizeBookKey(book.Title, book.Author))
 	}
 	response["book"] = book
 	c.JSON(http.StatusOK, response)
 }
 
-func (h *SourceHandler) clearAlternatives(id string) {
+func (h *SourceHandler) clearAlternatives(key string) {
+	if key == "" {
+		return
+	}
 	h.altMu.Lock()
-	delete(h.altCache, id)
+	delete(h.altCache, key)
 	h.altMu.Unlock()
 }
 
-// Alternatives searches other sources for the same work. It is deliberately a
-// separate endpoint so opening a book never pays the 15s cross-source scan.
+// loadAlternatives returns a still-fresh list for one work.
+func (h *SourceHandler) loadAlternatives(key string) (alternativesCacheEntry, bool) {
+	if key == "" {
+		return alternativesCacheEntry{}, false
+	}
+	h.altMu.Lock()
+	defer h.altMu.Unlock()
+	entry, found := h.altCache[key]
+	if !found {
+		return alternativesCacheEntry{}, false
+	}
+	if time.Since(entry.at) > alternativesTTL {
+		delete(h.altCache, key)
+		return alternativesCacheEntry{}, false
+	}
+	return entry, true
+}
+
+// storeAlternatives remembers a list, evicting expired and oldest entries.
+func (h *SourceHandler) storeAlternatives(key string, hits []source.SourceHit, origin string) time.Time {
+	if key == "" {
+		return time.Time{}
+	}
+	now := time.Now()
+	h.altMu.Lock()
+	defer h.altMu.Unlock()
+	if h.altCache == nil {
+		h.altCache = make(map[string]alternativesCacheEntry)
+	}
+	for k, entry := range h.altCache {
+		if time.Since(entry.at) > alternativesTTL {
+			delete(h.altCache, k)
+		}
+	}
+	if len(h.altCache) >= maxAlternativesEntries {
+		var oldestKey string
+		var oldestAt time.Time
+		for k, entry := range h.altCache {
+			if oldestKey == "" || entry.at.Before(oldestAt) {
+				oldestKey, oldestAt = k, entry.at
+			}
+		}
+		delete(h.altCache, oldestKey)
+	}
+	h.altCache[key] = alternativesCacheEntry{hits: hits, at: now, origin: origin}
+	return now
+}
+
+// workFor returns what is known about the book: the cached snapshot when there
+// is one, otherwise the upstream detail page.
+func (h *SourceHandler) workFor(ctx context.Context, id, instanceID, bookRef string) (*source.Book, error) {
+	meta, _ := store.LoadOnlineMeta(id)
+	if book := bookFromOnlineMeta(instanceID, bookRef, meta); book != nil {
+		return book, nil
+	}
+	return h.manager.Detail(ctx, instanceID, bookRef)
+}
+
+// alternativesFor returns the cached list of other sources, skipping the one
+// currently being read and re-checking shelf membership (which changes often,
+// so it is never part of the cached value).
+func (h *SourceHandler) alternativesFor(hits []source.SourceHit, currentInstanceID string, limit int) []source.SourceHit {
+	out := make([]source.SourceHit, 0, limit)
+	ids := make([]string, 0, limit)
+	for _, hit := range hits {
+		if hit.InstanceID == currentInstanceID {
+			continue
+		}
+		out = append(out, hit)
+		ids = append(ids, source.VirtualID(hit.InstanceID, hit.Book.ID))
+		if len(out) >= limit {
+			break
+		}
+	}
+	if len(out) == 0 {
+		return out
+	}
+	status, _ := store.OnlineLibraryStatus(ids)
+	for i := range out {
+		out[i].InLibrary = status[ids[i]]
+	}
+	return out
+}
+
+// Alternatives lists the other sources that carry the same work. Results are
+// taken from the aggregated search snapshot the user already ran whenever one
+// is warm, so opening the panel does not trigger a second, "precise" scan; a
+// cold work (opened from the shelf, never searched) still falls back to a
+// cross-source scan, and ?refresh=1 always re-scans.
 func (h *SourceHandler) Alternatives(c *gin.Context) {
 	id := c.Param("id")
 	instanceID, bookRef, ok := source.ParseVirtualID(id)
@@ -491,47 +599,158 @@ func (h *SourceHandler) Alternatives(c *gin.Context) {
 		limit = 8
 	}
 	refresh := c.Query("refresh") == "1"
+
+	book, err := h.workFor(c.Request.Context(), id, instanceID, bookRef)
+	if err != nil {
+		sourceError(c, err)
+		return
+	}
+	if book == nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "book not found"})
+		return
+	}
+	key := source.NormalizeBookKey(book.Title, book.Author)
+
 	if !refresh {
-		h.altMu.Lock()
-		entry, found := h.altCache[id]
-		h.altMu.Unlock()
-		if found && time.Since(entry.at) < alternativesTTL {
+		if entry, found := h.loadAlternatives(key); found {
 			c.JSON(http.StatusOK, gin.H{
-				"alternatives": entry.hits,
+				"alternatives": h.alternativesFor(entry.hits, instanceID, limit),
 				"instanceName": instance.Name,
 				"cachedAt":     entry.at.Format(time.RFC3339),
+				"origin":       entry.origin,
+				"cached":       true,
 			})
 			return
 		}
 	}
 
-	meta, _ := store.LoadOnlineMeta(id)
-	book := bookFromOnlineMeta(instanceID, bookRef, meta)
-	if book == nil {
-		book, err = h.manager.Detail(c.Request.Context(), instanceID, bookRef)
-		if err != nil {
-			sourceError(c, err)
-			return
+	hits := make([]source.SourceHit, 0, limit+2)
+	origin := "cross"
+	at := time.Now()
+	if !refresh {
+		if cachedHits, cachedAt, found := h.manager.FindInCachedSearch(book.Title, book.Author, limit+2); found {
+			hits = cachedHits
+			at = cachedAt
+			origin = "search"
 		}
 	}
-	alternatives := h.manager.CrossSource(c.Request.Context(), book.Title, book.Author, instanceID, limit)
-	altIDs := make([]string, 0, len(alternatives))
-	for _, hit := range alternatives {
-		altIDs = append(altIDs, source.VirtualID(hit.InstanceID, hit.Book.ID))
+	if len(hits) == 0 {
+		hits = h.manager.CrossSource(c.Request.Context(), book.Title, book.Author, "", limit+2)
+		at = time.Now()
+		origin = "cross"
 	}
-	altStatus, _ := store.OnlineLibraryStatus(altIDs)
-	for i := range alternatives {
-		alternatives[i].InLibrary = altStatus[source.VirtualID(alternatives[i].InstanceID, alternatives[i].Book.ID)]
+	now := h.storeAlternatives(key, hits, origin)
+	if now.IsZero() {
+		now = at
 	}
-	now := time.Now()
-	h.altMu.Lock()
-	h.altCache[id] = alternativesCacheEntry{hits: alternatives, at: now}
-	h.altMu.Unlock()
+	if origin == "search" && !at.IsZero() {
+		now = at
+	}
 	c.JSON(http.StatusOK, gin.H{
-		"alternatives": alternatives,
+		"alternatives": h.alternativesFor(hits, instanceID, limit),
 		"instanceName": instance.Name,
 		"cachedAt":     now.Format(time.RFC3339),
+		"origin":       origin,
+		"cached":       false,
 	})
+}
+
+// AlternativeChapters fills in the latest chapter name for every candidate in
+// the switch-source list. It is a separate call on purpose: the list itself
+// renders from cache instantly, and reading a table of contents is the only
+// slow part. Manifests are cached on disk, so a second open is free.
+func (h *SourceHandler) AlternativeChapters(c *gin.Context) {
+	id := c.Param("id")
+	instanceID, bookRef, ok := source.ParseVirtualID(id)
+	if !ok {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid online book id"})
+		return
+	}
+	book, err := h.workFor(c.Request.Context(), id, instanceID, bookRef)
+	if err != nil || book == nil {
+		c.JSON(http.StatusOK, gin.H{"items": []any{}})
+		return
+	}
+	key := source.NormalizeBookKey(book.Title, book.Author)
+	entry, found := h.loadAlternatives(key)
+	if !found {
+		c.JSON(http.StatusOK, gin.H{"items": []any{}})
+		return
+	}
+	targets := h.alternativesFor(entry.hits, instanceID, 10)
+
+	type chapterInfo struct {
+		ID            string `json:"id"`
+		InstanceID    string `json:"instanceId"`
+		LatestChapter string `json:"latestChapter,omitempty"`
+		ChapterCount  int    `json:"chapterCount,omitempty"`
+	}
+	items := make([]chapterInfo, len(targets))
+
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 12*time.Second)
+	defer cancel()
+	sem := make(chan struct{}, 6)
+	var wg sync.WaitGroup
+	for i := range targets {
+		hit := targets[i]
+		virtualID := source.VirtualID(hit.InstanceID, hit.Book.ID)
+		items[i] = chapterInfo{ID: virtualID, InstanceID: hit.InstanceID}
+		if hit.Book.Type == "comic" {
+			continue
+		}
+		if hit.LatestChapter != "" {
+			items[i].LatestChapter = hit.LatestChapter
+			items[i].ChapterCount = hit.ChapterCount
+			continue
+		}
+		// A book the user has opened already knows its latest chapter.
+		if meta, metaErr := store.LoadOnlineMeta(virtualID); metaErr == nil && meta != nil && meta.LatestChapter != "" {
+			items[i].LatestChapter = meta.LatestChapter
+			items[i].ChapterCount = meta.ChapterCount
+			continue
+		}
+		wg.Add(1)
+		go func(slot int, hit source.SourceHit, virtualID string) {
+			defer wg.Done()
+			select {
+			case sem <- struct{}{}:
+				defer func() { <-sem }()
+			case <-ctx.Done():
+				return
+			}
+			manifest, manifestErr := h.manager.Manifest(ctx, hit.InstanceID, hit.Book.ID)
+			if manifestErr != nil || manifest == nil || len(manifest.Items) == 0 {
+				return
+			}
+			items[slot].LatestChapter = strings.TrimSpace(manifest.Items[len(manifest.Items)-1].Title)
+			items[slot].ChapterCount = len(manifest.Items)
+		}(i, hit, virtualID)
+	}
+	wg.Wait()
+
+	// Remember what we learned so the next panel open needs no manifest fetch.
+	learned := make(map[string]chapterInfo, len(items))
+	for _, item := range items {
+		if item.LatestChapter != "" {
+			learned[item.ID] = item
+		}
+	}
+	if len(learned) > 0 {
+		merged := make([]source.SourceHit, len(entry.hits))
+		copy(merged, entry.hits)
+		for i := range merged {
+			virtualID := source.VirtualID(merged[i].InstanceID, merged[i].Book.ID)
+			if extra, ok := learned[virtualID]; ok {
+				merged[i].LatestChapter = extra.LatestChapter
+				merged[i].ChapterCount = extra.ChapterCount
+			}
+		}
+		h.altMu.Lock()
+		h.altCache[key] = alternativesCacheEntry{hits: merged, at: entry.at, origin: entry.origin}
+		h.altMu.Unlock()
+	}
+
+	c.JSON(http.StatusOK, gin.H{"items": items})
 }
 
 func decodeRef(c *gin.Context, key string) (string, bool) {

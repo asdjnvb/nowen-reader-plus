@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import {
@@ -17,11 +17,20 @@ import {
   RefreshCw,
 } from "lucide-react";
 import { PageContent, PageHeader } from "@/components/PageHeader";
+import SourceAlternativesList from "@/components/SourceAlternativesList";
 import { useToast } from "@/components/Toast";
 import { apiPath } from "@/lib/base-path";
 import { onlineComicId } from "@/lib/online-id";
 import {
+  clearAlternativesCache,
+  loadAlternativesCache,
+  needsChapterInfo,
+  saveAlternativesCache,
+  shouldEnrichChapters,
+} from "@/lib/source-alternatives-cache";
+import {
   cancelChapterCache,
+  fetchAlternativeChapters,
   fetchChapterCacheStatus,
   fetchOnlineAlternatives,
   fetchOnlineBook,
@@ -46,8 +55,16 @@ export default function OnlineBookDetailPage() {
   const [alternatives, setAlternatives] = useState<SourceHit[]>([]);
   const [sourcesLoading, setSourcesLoading] = useState(false);
   const [sourcesSearched, setSourcesSearched] = useState(false);
+  const [sourcesAt, setSourcesAt] = useState<number | null>(null);
+  const [sourcesOrigin, setSourcesOrigin] = useState("");
+  const [chaptersLoading, setChaptersLoading] = useState(false);
+  const alternativesRef = useRef<SourceHit[]>([]);
   const [cacheStatus, setCacheStatus] = useState<ChapterCacheStatus | null>(null);
   const [cacheBusy, setCacheBusy] = useState(false);
+
+  useEffect(() => {
+    alternativesRef.current = alternatives;
+  }, [alternatives]);
 
   const load = useCallback(async (refresh = false) => {
     if (!bookId) return;
@@ -66,19 +83,105 @@ export default function OnlineBookDetailPage() {
     }
   }, [bookId]);
 
-  const findSources = useCallback(async () => {
-    if (!bookId || sourcesLoading) return;
-    setSourcesLoading(true);
+  /** 只为候选补「最新章节」，列表本身已经先渲染出来了。 */
+  const enrichChapters = useCallback(async () => {
+    if (!bookId) return;
+    setChaptersLoading(true);
     try {
-      const response = await fetchOnlineAlternatives(bookId);
-      setAlternatives(response.alternatives || []);
-      setSourcesSearched(true);
-    } catch (sourceError) {
-      toast.error(sourceError instanceof Error ? sourceError.message : "查找其它书源失败");
+      const items = await fetchAlternativeChapters(bookId);
+      if (items.length === 0) return;
+      const byId = new Map(items.map((item) => [item.id, item]));
+      const current = alternativesRef.current;
+      if (current.length === 0) return;
+      const next = current.map((hit) => {
+        const extra = byId.get(onlineComicId(hit.instanceId, hit.book.id));
+        if (!extra) return hit;
+        return {
+          ...hit,
+          latestChapter: extra.latestChapter || hit.latestChapter,
+          chapterCount: extra.chapterCount ?? hit.chapterCount,
+        };
+      });
+      setAlternatives(next);
+      saveAlternativesCache({
+        bookId,
+        title: detail?.book?.title,
+        author: detail?.book?.author,
+        hits: next,
+        origin: sourcesOrigin,
+        instanceName: detail?.instanceName,
+        chaptersAt: Date.now(),
+      });
+    } catch {
+      // 最新章节只是补充信息，拿不到就保持「—」，不影响换源。
     } finally {
-      setSourcesLoading(false);
+      setChaptersLoading(false);
     }
-  }, [bookId, sourcesLoading, toast]);
+  }, [bookId, detail?.book?.title, detail?.book?.author, sourcesOrigin]);
+
+  const findSources = useCallback(
+    async (force = false) => {
+      if (!bookId || sourcesLoading) return;
+      const title = detail?.book?.title || "";
+      const author = detail?.book?.author || "";
+
+      // 先用浏览器缓存秒开：同一个作品在详情页/阅读页/其它书源之间共用。
+      if (!force) {
+        const cached = loadAlternativesCache({ bookId, title, author });
+        if (cached) {
+          setAlternatives(cached.hits);
+          setSourcesAt(cached.at);
+          setSourcesOrigin(cached.origin || "");
+          setSourcesSearched(true);
+          if (shouldEnrichChapters(cached)) void enrichChapters();
+          return;
+        }
+      } else {
+        clearAlternativesCache({ bookId, title, author });
+      }
+
+      setSourcesLoading(true);
+      try {
+        const response = await fetchOnlineAlternatives(bookId, 8, force);
+        const hits = response.alternatives || [];
+        setAlternatives(hits);
+        const at = response.cachedAt ? Date.parse(response.cachedAt) || Date.now() : Date.now();
+        setSourcesAt(at);
+        setSourcesOrigin(response.origin || "");
+        setSourcesSearched(true);
+        saveAlternativesCache({
+          bookId,
+          title,
+          author,
+          hits,
+          origin: response.origin,
+          instanceName: response.instanceName,
+        });
+        if (needsChapterInfo(hits)) void enrichChapters();
+      } catch (sourceError) {
+        toast.error(sourceError instanceof Error ? sourceError.message : "查找其它书源失败");
+      } finally {
+        setSourcesLoading(false);
+      }
+    },
+    [bookId, sourcesLoading, detail?.book?.title, detail?.book?.author, enrichChapters, toast],
+  );
+
+  // 回到详情页时若有缓存，直接显示上次的换源结果，不再等一次网络往返。
+  useEffect(() => {
+    if (!detail?.book?.title) return;
+    const cached = loadAlternativesCache({
+      bookId,
+      title: detail.book.title,
+      author: detail.book.author,
+    });
+    if (!cached) return;
+    setAlternatives(cached.hits);
+    setSourcesAt(cached.at);
+    setSourcesOrigin(cached.origin || "");
+    setSourcesSearched(true);
+    if (shouldEnrichChapters(cached)) void enrichChapters();
+  }, [detail, bookId, enrichChapters]);
 
   useEffect(() => {
     void load();
@@ -190,12 +293,18 @@ export default function OnlineBookDetailPage() {
       />
       <PageContent>
         <div className="mb-4 flex flex-wrap items-center gap-2">
-          <Link
-            href="/sources"
+          <button
+            type="button"
+            onClick={() => {
+              // 用浏览器历史返回，才能带着 /sources?q=... 回到上一次的搜索结果；
+              // 直接跳 /sources 会把刚搜过的列表丢掉。
+              if ((window.history.state?.idx ?? 0) > 0) router.back();
+              else router.push("/sources");
+            }}
             className="inline-flex items-center gap-1.5 rounded-lg border border-border px-3 py-1.5 text-xs text-muted transition hover:border-accent hover:text-accent"
           >
             <ArrowLeft className="h-3.5 w-3.5" /> 返回在线书源
-          </Link>
+          </button>
           <button
             type="button"
             onClick={() => void load(true)}
@@ -393,7 +502,7 @@ export default function OnlineBookDetailPage() {
                 )}
                 <button
                   type="button"
-                  onClick={() => void findSources()}
+                  onClick={() => void findSources(true)}
                   disabled={sourcesLoading}
                   className="ml-auto inline-flex items-center gap-1.5 rounded-lg border border-border px-3 py-1.5 text-xs text-muted transition hover:border-accent hover:text-accent disabled:opacity-40"
                 >
@@ -401,48 +510,38 @@ export default function OnlineBookDetailPage() {
                   {sourcesSearched ? "重新查找" : "查找其它书源"}
                 </button>
               </div>
+
               {sourcesLoading && (
-                <p className="mt-3 text-xs text-muted">正在搜索其它书源，最多等待 15 秒…</p>
+                <p className="mt-3 text-xs text-muted">正在整理其它书源，结果会直接复用刚才的聚合搜索…</p>
               )}
               {!sourcesSearched && !sourcesLoading && (
                 <p className="mt-3 text-xs leading-5 text-muted">
-                  为避免打开书籍时等待，换源搜索只会在你点击上方按钮时执行。
+                  优先复用聚合搜索的结果，不会为同一部作品再精准搜一遍；搜索结果过期时才回退到换源查询。
                 </p>
               )}
               {sourcesSearched && !sourcesLoading && alternatives.length === 0 && (
                 <p className="mt-3 text-xs leading-5 text-muted">没有找到其它书源的同名同作者版本。</p>
               )}
               {sourcesSearched && alternatives.length > 0 && (
-                <ul className="mt-3 divide-y divide-border/60 overflow-hidden rounded-xl border border-border">
-                  {alternatives.map((hit) => {
-                    const virtualId = onlineComicId(hit.instanceId, hit.book.id);
-                    const altReader = (hit.book.type || "novel") === "comic" ? `/reader/${virtualId}` : `/novel/${virtualId}`;
-                    return (
-                      <li key={virtualId} className="flex flex-wrap items-center gap-3 bg-background px-3 py-2.5">
-                        <div className="min-w-0 flex-1">
-                          <p className="truncate text-sm text-foreground">{hit.instanceName}</p>
-                          <p className="mt-0.5 truncate text-xs text-muted">
-                            {hit.book.author || "未知作者"}
-                            {hit.inLibrary ? " · 已在书库" : ""}
-                          </p>
-                        </div>
-                        <Link
-                          href={altReader}
-                          className="rounded-lg bg-accent px-3 py-1.5 text-xs text-accent-foreground"
-                        >
-                          用该书源阅读
-                        </Link>
-                        <button
-                          type="button"
-                          onClick={() => router.push(`/online/${virtualId}`)}
-                          className="rounded-lg border border-border px-3 py-1.5 text-xs text-muted transition hover:border-accent hover:text-accent"
-                        >
-                          查看详情
-                        </button>
-                      </li>
-                    );
-                  })}
-                </ul>
+                <div className="mt-3">
+                  <SourceAlternativesList
+                    hits={alternatives}
+                    currentInstanceId={detail.instanceId}
+                    chaptersLoading={chaptersLoading}
+                    onRead={(hit) => {
+                      const virtualId = onlineComicId(hit.instanceId, hit.book.id);
+                      router.push((hit.book.type || "novel") === "comic" ? `/reader/${virtualId}` : `/novel/${virtualId}`);
+                    }}
+                    onDetail={(hit) => router.push(`/online/${onlineComicId(hit.instanceId, hit.book.id)}`)}
+                  />
+                </div>
+              )}
+              {sourcesAt && sourcesSearched && (
+                <p className="mt-2 text-[11px] leading-5 text-muted/70">
+                  {new Date(sourcesAt).toLocaleString()} 的结果
+                  {sourcesOrigin === "search" ? "（复用聚合搜索）" : "（换源查询）"}
+                  ，30 分钟内打开都直接读取；点「重新查找」刷新。
+                </p>
               )}
             </section>
           </div>

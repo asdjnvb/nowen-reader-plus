@@ -13,6 +13,7 @@ import {
   Layers,
   Loader2,
   Plus,
+  RefreshCw,
   Search,
   ShieldAlert,
 } from "lucide-react";
@@ -21,6 +22,11 @@ import { useToast } from "@/components/Toast";
 import { apiPath } from "@/lib/base-path";
 import { onlineComicId } from "@/lib/online-id";
 import { ONLINE_SHELF_ID, ONLINE_SHELF_NAME } from "@/lib/online-shelf";
+import {
+  loadSearchSnapshot,
+  saveSearchSnapshot,
+  type SearchSnapshot,
+} from "@/lib/source-search-cache";
 import {
   fetchOnlineLibraryCount,
   fetchSourceCatalog,
@@ -102,6 +108,8 @@ export default function OnlineSourcesPage() {
   const [history, setHistory] = useState<string[]>([]);
   const [groupFilter, setGroupFilter] = useState("");
   const [sourceGroups, setSourceGroups] = useState<SourceGroupInfo[]>([]);
+  /** 当前结果集是什么时候拿到的；有值说明列表来自缓存或上一次搜索。 */
+  const [resultsAt, setResultsAt] = useState<number | null>(null);
   const streamAbortRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
@@ -152,19 +160,53 @@ export default function OnlineSourcesPage() {
     refreshShelfCount();
   }, [refreshShelfCount]);
 
+  /** 把缓存的结果直接铺到页面上，不发任何请求。 */
+  const restoreSnapshot = useCallback((snapshot: SearchSnapshot) => {
+    const inLibrary = new Set<string>();
+    snapshot.groups.forEach((group) => {
+      group.sources.forEach((hit) => {
+        if (hit.inLibrary) inLibrary.add(onlineComicId(hit.instanceId, hit.book.id));
+      });
+    });
+    setGroups(snapshot.groups);
+    setFailures(snapshot.failures || []);
+    setLibraryIds(inLibrary);
+    setHasSearched(true);
+    setLoading(false);
+    setSubmittedQuery(snapshot.query);
+    setPage(snapshot.page);
+    setResultsAt(snapshot.at);
+  }, []);
+
   const runSearch = useCallback(
-    (keyword: string, targetPage: number, group = groupFilter) => {
+    (keyword: string, targetPage: number, group = groupFilter, options: { skipCache?: boolean } = {}) => {
       const trimmed = keyword.trim();
       if (!trimmed) return;
 
       // Cancel a previous stream so two searches never write into the same list.
       streamAbortRef.current?.();
 
+      // Refresh / back navigation: replay the last result set instead of
+      // clearing the grid and re-querying every site. The snapshot expires
+      // after 30 minutes, and 刷新结果 explicitly bypasses it.
+      if (!options.skipCache) {
+        const snapshot = loadSearchSnapshot(trimmed, targetPage, group);
+        if (snapshot) {
+          restoreSnapshot(snapshot);
+          const params = new URLSearchParams({ q: trimmed });
+          if (targetPage > 1) params.set("page", String(targetPage));
+          if (group) params.set("group", group);
+          replaceUrl(`/sources?${params.toString()}`);
+          return;
+        }
+      }
+
       // Group results by key so late-arriving sources can enrich an existing
       // card instead of replacing the whole list. Ordering is by how many
       // sources carry the work (most first), so a card climbs the grid as more
       // sites confirm it; ties fall back to title for a predictable layout.
       const byKey = new Map<string, SourceBookGroup>();
+      const failures: SourceSearchFailure[] = [];
       const flush = () => {
         const next = Array.from(byKey.values()).sort((a, b) => {
           const bySources = b.sources.length - a.sources.length;
@@ -179,6 +221,7 @@ export default function OnlineSourcesPage() {
       setFailures([]);
       setHasSearched(true);
       setLoading(true);
+      setResultsAt(null);
       setSubmittedQuery(trimmed);
       setPage(targetPage);
 
@@ -215,11 +258,27 @@ export default function OnlineSourcesPage() {
           flush();
         },
         onFailure: (failure) => {
+          failures.push(failure);
           setFailures((prev) => [...prev, failure]);
         },
         onDone: () => {
           flush();
           setLoading(false);
+          const at = Date.now();
+          setResultsAt(at);
+          // A cancelled stream (new search or navigation) must not overwrite
+          // the newer snapshot with a partial list.
+          saveSearchSnapshot({
+            query: trimmed,
+            page: targetPage,
+            group,
+            groups: Array.from(byKey.values()).sort((a, b) => {
+              const bySources = b.sources.length - a.sources.length;
+              if (bySources !== 0) return bySources;
+              return a.title.localeCompare(b.title, "zh");
+            }),
+            failures: [...failures],
+          });
         },
         onError: (error) => {
           toast.error(error.message || "搜索失败");
@@ -227,19 +286,21 @@ export default function OnlineSourcesPage() {
         },
       });
     },
-    [toast, replaceUrl, groupFilter],
+    [toast, replaceUrl, groupFilter, restoreSnapshot],
   );
 
   const handleSearch = useCallback(
     (event?: React.FormEvent) => {
       event?.preventDefault();
-      void runSearch(query, 1);
+      // 明确点「搜索」是一次刷新意图，直接走网络（服务端结果快照仍会秒回）。
+      void runSearch(query, 1, groupFilter, { skipCache: true });
     },
-    [query, runSearch],
+    [query, runSearch, groupFilter],
   );
 
-  // Deep link: /sources?q=剑来&page=1 re-runs the aggregated search on load, so
-  // a result page can be refreshed or shared without retyping the keyword.
+  // Deep link: /sources?q=剑来&page=1 re-shows the aggregated search on load.
+  // A fresh browser snapshot is replayed as-is, so refreshing the page or
+  // coming back from a book detail keeps the grid instead of re-searching.
   const bootstrappedRef = useRef(false);
   useEffect(() => {
     if (bootstrappedRef.current) return;
@@ -247,9 +308,11 @@ export default function OnlineSourcesPage() {
     const params = new URLSearchParams(window.location.search);
     const keyword = (params.get("q") || "").trim();
     if (!keyword) return;
+    const group = (params.get("group") || "").trim();
     setQuery(keyword);
+    if (group) setGroupFilter(group);
     const parsed = Number.parseInt(params.get("page") || "1", 10);
-    void runSearch(keyword, Number.isFinite(parsed) && parsed > 0 ? parsed : 1);
+    void runSearch(keyword, Number.isFinite(parsed) && parsed > 0 ? parsed : 1, group);
   }, [runSearch]);
 
   const groupMembership = useCallback(
@@ -492,11 +555,25 @@ export default function OnlineSourcesPage() {
 
                 {groups.length > 0 && (
                   <>
-                    <p className="mb-3 text-xs text-muted">
-                      「{submittedQuery}」共 {groups.length} 部作品，合并自{" "}
-                      {groups.reduce((sum, group) => sum + group.sources.length, 0)} 条搜索结果
-                      <span className="ml-2 text-muted/70">按命中书源数排序</span>
-                    </p>
+                    <div className="mb-3 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted">
+                      <span>
+                        「{submittedQuery}」共 {groups.length} 部作品，合并自{" "}
+                        {groups.reduce((sum, group) => sum + group.sources.length, 0)} 条搜索结果
+                      </span>
+                      <span className="text-muted/70">按命中书源数排序</span>
+                      {resultsAt && (
+                        <span className="text-muted/60">· 结果缓存于 {new Date(resultsAt).toLocaleTimeString()}</span>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => void runSearch(submittedQuery, page, groupFilter, { skipCache: true })}
+                        disabled={loading}
+                        className="ml-auto inline-flex items-center gap-1 rounded-lg border border-border px-2.5 py-1 text-[11px] text-muted transition hover:border-accent hover:text-accent disabled:opacity-40"
+                      >
+                        {loading ? <Loader2 className="h-3 w-3 animate-spin" /> : <RefreshCw className="h-3 w-3" />}
+                        刷新结果
+                      </button>
+                    </div>
                     <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
                       {groups.map((group) => {
                         const primary = primaryHit(group);

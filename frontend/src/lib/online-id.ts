@@ -16,3 +16,11 @@ export function onlineComicId(instanceId: string, bookRef: string): string {
 export function isOnlineComicId(id: string): boolean {
   return id.startsWith("online:");
 }
+
+/** 从虚拟 ID 里取出书源实例 ID（换源列表要把当前书源排除掉）。 */
+export function onlineInstanceId(id: string): string {
+  if (!id.startsWith("online:")) return "";
+  const rest = id.slice("online:".length);
+  const separator = rest.indexOf(":");
+  return separator > 0 ? rest.slice(0, separator) : "";
+}

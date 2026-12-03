@@ -51,6 +51,12 @@ type SourceHit struct {
 	InstanceName string `json:"instanceName"`
 	Book         Book   `json:"book"`
 	InLibrary    bool   `json:"inLibrary"`
+
+	// LatestChapter and ChapterCount are filled by the switch-source panel,
+	// which reads the table of contents. Search results leave them empty
+	// because the list page never knows the latest chapter.
+	LatestChapter string `json:"latestChapter,omitempty"`
+	ChapterCount  int    `json:"chapterCount,omitempty"`
 }
 
 // BookGroup merges the same work across sources.

@@ -56,6 +56,10 @@ export interface SourceHit {
   instanceName: string;
   book: SourceBook;
   inLibrary: boolean;
+  /** 该站点的最新章节名（换源列表按需回填，搜索结果没有）。 */
+  latestChapter?: string;
+  /** 该站点的章节总数，和 latestChapter 一起回填。 */
+  chapterCount?: number;
 }
 
 /** 跨书源合并后的作品。 */
@@ -271,9 +275,12 @@ export interface OnlineAlternativesResult {
   alternatives: SourceHit[];
   instanceName?: string;
   cachedAt?: string;
+  /** "search" = 复用已缓存的聚合搜索结果；"cross" = 现查了一遍所有书源。 */
+  origin?: "search" | "cross" | string;
+  cached?: boolean;
 }
 
-/** 只在用户点击「换源」时调用，服务端不会在打开书籍时执行全源搜索。 */
+/** 只在用户点击「换源」时调用，服务端优先复用聚合搜索结果，不会重复精准搜索。 */
 export async function fetchOnlineAlternatives(
   virtualId: string,
   limit = 8,
@@ -284,6 +291,24 @@ export async function fetchOnlineAlternatives(
   return apiClient.get<OnlineAlternativesResult>(
     `/api/sources/alternatives/${encodeURIComponent(virtualId)}?${params.toString()}`,
   );
+}
+
+export interface AlternativeChapterInfo {
+  id: string;
+  instanceId: string;
+  latestChapter?: string;
+  chapterCount?: number;
+}
+
+/**
+ * 回填换源候选的最新章节名。列表本身秒开，这一请求只负责补齐「最新章节」，
+ * 服务端会读目录并缓存，所以第二次打开是免费的。
+ */
+export async function fetchAlternativeChapters(virtualId: string): Promise<AlternativeChapterInfo[]> {
+  const response = await apiClient.get<{ items: AlternativeChapterInfo[] }>(
+    `/api/sources/alternatives/${encodeURIComponent(virtualId)}/chapters`,
+  );
+  return response.items || [];
 }
 
 export async function fetchExploreCategories(id: string): Promise<ExploreCategory[]> {

@@ -22,8 +22,16 @@ import type { ReaderTheme } from "@/components/reader/ReaderToolbar";
 import AIChatPanel from "@/components/reader/AIChatPanel";
 import { useAIStatus } from "@/hooks/useAIStatus";
 import { useReadingActivity } from "@/hooks/useReadingActivity";
-import { fetchOnlineAlternatives, type SourceHit } from "@/api/sources";
-import { isOnlineComicId, onlineComicId } from "@/lib/online-id";
+import { fetchAlternativeChapters, fetchOnlineAlternatives, type SourceHit } from "@/api/sources";
+import SourceAlternativesList from "@/components/SourceAlternativesList";
+import {
+  clearAlternativesCache,
+  loadAlternativesCache,
+  needsChapterInfo,
+  saveAlternativesCache,
+  shouldEnrichChapters,
+} from "@/lib/source-alternatives-cache";
+import { isOnlineComicId, onlineComicId, onlineInstanceId } from "@/lib/online-id";
 
 export default function NovelReaderPage() {
   const params = useParams();
@@ -88,6 +96,10 @@ export default function NovelReaderPage() {
   const [sourcesLoaded, setSourcesLoaded] = useState(false);
   const [sourcesError, setSourcesError] = useState("");
   const [currentSourceName, setCurrentSourceName] = useState("");
+  const [sourcesAt, setSourcesAt] = useState<number | null>(null);
+  const [sourcesOrigin, setSourcesOrigin] = useState("");
+  const [chaptersLoading, setChaptersLoading] = useState(false);
+  const alternativesRef = useRef<SourceHit[]>([]);
   // TTS 和 自动翻页状态（仅用于工具栏按钮状态同步）
   const [isTTSPlaying, setIsTTSPlaying] = useState(false);
   const [isAutoScrolling, setIsAutoScrolling] = useState(false);
@@ -175,19 +187,87 @@ export default function NovelReaderPage() {
     setSourcesLoaded(false);
     setSourcesError("");
     setCurrentSourceName("");
+    setSourcesAt(null);
   }, [comicId]);
+
+  useEffect(() => {
+    alternativesRef.current = alternatives;
+  }, [alternatives]);
+
+  /** 只补「最新章节」：列表先秒开，目录慢慢读。 */
+  const enrichChapters = useCallback(
+    async (origin = "") => {
+      if (!isOnlineComicId(comicId)) return;
+      setChaptersLoading(true);
+      try {
+        const items = await fetchAlternativeChapters(comicId);
+        if (items.length === 0) return;
+        const byId = new Map(items.map((item) => [item.id, item]));
+        const current = alternativesRef.current;
+        if (current.length === 0) return;
+        const next = current.map((hit) => {
+          const extra = byId.get(onlineComicId(hit.instanceId, hit.book.id));
+          if (!extra) return hit;
+          return {
+            ...hit,
+            latestChapter: extra.latestChapter || hit.latestChapter,
+            chapterCount: extra.chapterCount ?? hit.chapterCount,
+          };
+        });
+        setAlternatives(next);
+        saveAlternativesCache({
+          bookId: comicId,
+          title: comicDetail?.title,
+          author: comicDetail?.author,
+          hits: next,
+          origin,
+          instanceName: currentSourceName,
+          chaptersAt: Date.now(),
+        });
+      } catch {
+        // 最新章节拿不到不影响换源本身。
+      } finally {
+        setChaptersLoading(false);
+      }
+    },
+    [comicId, comicDetail?.title, comicDetail?.author],
+  );
 
   const loadAlternatives = useCallback(
     async (force = false) => {
       if (!isOnlineComicId(comicId) || sourcesLoading) return;
       if (sourcesLoaded && !force) return;
+      const cacheInput = { bookId: comicId, title: comicDetail?.title, author: comicDetail?.author };
+
+      // 详情页/其它书源已经查过的同一部作品直接复用，不再发请求。
+      if (!force) {
+        const cached = loadAlternativesCache(cacheInput);
+        if (cached) {
+          setAlternatives(cached.hits);
+          setCurrentSourceName(cached.instanceName || "");
+          setSourcesLoaded(true);
+          setSourcesAt(cached.at);
+          setSourcesOrigin(cached.origin || "");
+          setSourcesError("");
+          if (shouldEnrichChapters(cached)) void enrichChapters(cached.origin || "");
+          return;
+        }
+      } else {
+        clearAlternativesCache(cacheInput);
+      }
+
       setSourcesLoading(true);
       setSourcesError("");
       try {
         const result = await fetchOnlineAlternatives(comicId, 8, force);
-        setAlternatives(result.alternatives || []);
+        const hits = result.alternatives || [];
+        setAlternatives(hits);
         setCurrentSourceName(result.instanceName || "");
         setSourcesLoaded(true);
+        setSourcesAt(result.cachedAt ? Date.parse(result.cachedAt) || Date.now() : Date.now());
+        setSourcesOrigin(result.origin || "");
+        saveAlternativesCache({ ...cacheInput, hits, origin: result.origin, instanceName: result.instanceName });
+        if (needsChapterInfo(hits)) void enrichChapters(result.origin || "");
       } catch (error) {
         setAlternatives([]);
         setSourcesError(error instanceof Error ? error.message : "查找其它书源失败");
@@ -195,7 +275,7 @@ export default function NovelReaderPage() {
         setSourcesLoading(false);
       }
     },
-    [comicId, sourcesLoaded, sourcesLoading],
+    [comicId, sourcesLoaded, sourcesLoading, comicDetail?.title, comicDetail?.author, enrichChapters],
   );
 
   const openSourcesPanel = useCallback(() => {
@@ -552,7 +632,7 @@ export default function NovelReaderPage() {
             </p>
             {sourcesLoading ? (
               <div className="flex items-center justify-center gap-2 py-8 text-xs text-white/50">
-                <Loader2 className="h-4 w-4 animate-spin" /> 正在查找其它书源，最多等待 15 秒…
+                <Loader2 className="h-4 w-4 animate-spin" /> 正在整理其它书源…
               </div>
             ) : sourcesError ? (
               <div className="rounded-lg border border-rose-500/30 px-4 py-6 text-center text-xs text-rose-300">
@@ -566,7 +646,7 @@ export default function NovelReaderPage() {
               </div>
             ) : !sourcesLoaded ? (
               <p className="rounded-lg border border-dashed border-white/15 px-4 py-6 text-center text-xs text-white/40">
-                换源搜索只会在打开此面板时执行，不会影响打开书籍的速度。
+                优先复用聚合搜索的结果；没有缓存时才查询其它书源。
               </p>
             ) : alternatives.length === 0 ? (
               <div className="rounded-lg border border-dashed border-white/15 px-4 py-6 text-center text-xs text-white/40">
@@ -579,28 +659,34 @@ export default function NovelReaderPage() {
                 </button>
               </div>
             ) : (
-              <ul className="space-y-2">
-                {alternatives.map((hit) => (
-                  <li
-                    key={onlineComicId(hit.instanceId, hit.book.id)}
-                    className="flex items-center gap-3 rounded-xl bg-white/5 px-3 py-2.5"
+              <>
+                <SourceAlternativesList
+                  hits={alternatives}
+                  currentInstanceId={onlineInstanceId(comicId)}
+                  variant="dark"
+                  initialVisible={4}
+                  readLabel="换到该书源"
+                  chaptersLoading={chaptersLoading}
+                  onRead={handleSwitchSource}
+                  onDetail={(hit) => {
+                    setShowSourcesPanel(false);
+                    router.push(`/online/${onlineComicId(hit.instanceId, hit.book.id)}`);
+                  }}
+                />
+                <div className="mt-3 flex items-center justify-between text-[11px] text-white/35">
+                  <span>
+                    {sourcesAt ? `${new Date(sourcesAt).toLocaleTimeString()} 的结果` : ""}
+                    {sourcesOrigin === "search" ? " · 复用聚合搜索" : sourcesAt ? " · 换源查询" : ""}
+                  </span>
+                  <button
+                    onClick={() => void loadAlternatives(true)}
+                    disabled={sourcesLoading}
+                    className="rounded-lg border border-white/15 px-2.5 py-1 text-white/60 transition-colors hover:border-accent hover:text-accent disabled:opacity-40"
                   >
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate text-sm text-white/90">{hit.instanceName}</p>
-                      <p className="mt-0.5 truncate text-xs text-white/40">
-                        {hit.book.author || "未知作者"}
-                        {hit.book.description ? ` · ${hit.book.description.slice(0, 24)}…` : ""}
-                      </p>
-                    </div>
-                    <button
-                      onClick={() => handleSwitchSource(hit)}
-                      className="shrink-0 rounded-lg bg-accent px-3 py-1.5 text-xs font-medium text-white"
-                    >
-                      换到该书源
-                    </button>
-                  </li>
-                ))}
-              </ul>
+                    重新查找
+                  </button>
+                </div>
+              </>
             )}
           </div>
         </>
@@ -793,9 +879,16 @@ export default function NovelReaderPage() {
                     <button
                       key={onlineComicId(hit.instanceId, hit.book.id)}
                       onClick={() => handleSwitchSource(hit)}
-                      className="flex w-full items-center justify-between rounded-lg bg-white/5 px-2 py-1.5 text-left transition-colors hover:bg-white/10"
+                      className="flex w-full items-start justify-between gap-2 rounded-lg bg-white/5 px-2 py-1.5 text-left transition-colors hover:bg-white/10"
                     >
-                      <span className="truncate">{hit.instanceName}</span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate">{hit.instanceName}</span>
+                        {hit.latestChapter && (
+                          <span className="mt-0.5 block truncate text-[10px] text-white/30">
+                            最新：{hit.latestChapter}
+                          </span>
+                        )}
+                      </span>
                       <span className="shrink-0 text-white/40">换源</span>
                     </button>
                   ))}

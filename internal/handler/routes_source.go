@@ -20,6 +20,7 @@ func registerSourceRoutes(api *gin.RouterGroup) {
 		read.GET("/search/stream", handler.SearchStream)
 		read.GET("/books/:id", handler.OnlineBook)
 		read.GET("/alternatives/:id", handler.Alternatives)
+		read.GET("/alternatives/:id/chapters", handler.AlternativeChapters)
 		read.GET("/chapters/cache/:id", handler.ChapterCacheStatus)
 		read.POST("/chapters/cache/:id", handler.StartChapterCache)
 		read.DELETE("/chapters/cache/:id", handler.CancelChapterCache)

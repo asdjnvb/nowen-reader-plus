@@ -2,6 +2,7 @@ package source
 
 import (
 	"fmt"
+	"sort"
 	"time"
 )
 
@@ -67,6 +68,63 @@ func (m *Manager) storeSearchCache(key string, groups []BookGroup, failures []So
 		}
 	}
 	m.searchCache[key] = cachedSearch{groups: groups, failures: failures, at: time.Now()}
+}
+
+// FindInCachedSearch returns every source copy of one work that a recent
+// aggregated search already found. The switch-source panel uses it so a result
+// the user has just paid for is reused instead of querying every site again.
+// Snapshots are searched newest first; at reports how fresh the hit is.
+func (m *Manager) FindInCachedSearch(title, author string, limit int) ([]SourceHit, time.Time, bool) {
+	titleKey := normalizeForKey(title)
+	if titleKey == "" {
+		return nil, time.Time{}, false
+	}
+	if limit <= 0 {
+		limit = 8
+	}
+
+	m.searchMu.Lock()
+	snapshots := make([]cachedSearch, 0, len(m.searchCache))
+	for _, entry := range m.searchCache {
+		if time.Since(entry.at) <= searchResultTTL {
+			snapshots = append(snapshots, entry)
+		}
+	}
+	m.searchMu.Unlock()
+	if len(snapshots) == 0 {
+		return nil, time.Time{}, false
+	}
+	sort.SliceStable(snapshots, func(i, j int) bool { return snapshots[i].at.After(snapshots[j].at) })
+
+	seen := make(map[string]bool, limit)
+	hits := make([]SourceHit, 0, limit)
+	var at time.Time
+	for _, snapshot := range snapshots {
+		for _, group := range snapshot.groups {
+			if normalizeForKey(group.Title) != titleKey {
+				continue
+			}
+			if !authorsCompatible(author, group.Author) {
+				continue
+			}
+			if at.IsZero() {
+				at = snapshot.at
+			}
+			for _, hit := range group.Sources {
+				// Same rule as CrossSource: never offer a comic as the target
+				// of a novel's "switch source".
+				if hit.Book.Type == "comic" || seen[hit.InstanceID] {
+					continue
+				}
+				seen[hit.InstanceID] = true
+				hits = append(hits, hit)
+				if len(hits) >= limit {
+					return hits, at, true
+				}
+			}
+		}
+	}
+	return hits, at, len(hits) > 0
 }
 
 // ClearSearchCache drops every snapshot. Called when sources change so stale
