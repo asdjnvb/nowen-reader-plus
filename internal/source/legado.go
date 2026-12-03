@@ -251,7 +251,7 @@ func (p *LegadoProvider) parseBooks(listCtx *evalContext, listRule string, rules
 		book := Book{
 			Title:       title,
 			Author:      stripAuthor(strings.TrimSpace(first(rules.Author))),
-			Description: strings.TrimSpace(first(rules.Intro)),
+			Description: cleanBookSummary(first(rules.Intro)),
 			CoverURL:    p.resolve(first(rules.CoverURL)),
 			Type:        bookType,
 			SourceID:    p.instance.ID,
@@ -329,7 +329,7 @@ func (p *LegadoProvider) Detail(ctx context.Context, ref string) (*Book, error) 
 		ID:          target,
 		Title:       title,
 		Author:      stripAuthor(strings.TrimSpace(first(rules.Author))),
-		Description: strings.TrimSpace(first(rules.Intro)),
+		Description: cleanBookSummary(first(rules.Intro)),
 		CoverURL:    p.resolve(first(rules.CoverURL)),
 		Type:        bookType,
 		SourceID:    p.instance.ID,

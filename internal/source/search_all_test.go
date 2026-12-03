@@ -607,3 +607,19 @@ func TestFindInCachedSearchReusesAggregatedResult(t *testing.T) {
 		t.Fatal("a conflicting author must not match the snapshot")
 	}
 }
+
+func TestCleanBookSummaryStripsMarkup(t *testing.T) {
+	cases := map[string]string{
+		`<p class="book-desc">  剑来&nbsp;烽火戏诸侯  </p>`:  "剑来 烽火戏诸侯",
+		"<div><span>修仙</span>\n<span>升级</span></div>": "修仙 升级",
+		"  纯文本简介  ":             "纯文本简介",
+		"Tom &amp; Jerry":       "Tom & Jerry",
+		"&lt;p&gt;转义&lt;/p&gt;": "转义",
+		"":                      "",
+	}
+	for raw, want := range cases {
+		if got := cleanBookSummary(raw); got != want {
+			t.Errorf("cleanBookSummary(%q) = %q, want %q", raw, got, want)
+		}
+	}
+}

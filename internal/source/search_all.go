@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -108,6 +109,44 @@ func stripAuthor(raw string) string {
 		if strings.HasSuffix(value, suffix) {
 			value = strings.TrimSpace(strings.TrimSuffix(value, suffix))
 		}
+	}
+	return value
+}
+
+// htmlTagPattern matches a whole tag including attributes. Summaries regularly
+// arrive as a fragment ("<p class=\"book-desc\">…</p>") rather than plain text,
+// because the intro rule points at a container element instead of a text node.
+var htmlTagPattern = regexp.MustCompile(`(?s)<[^>]*>`)
+
+// htmlEntityReplacer covers the entities book sites actually emit in intros.
+var htmlEntityReplacer = strings.NewReplacer(
+	"&nbsp;", " ", "&amp;", "&",
+	"&lt;", "<", "&gt;", ">", "&quot;", `"`, "&apos;", "'", "&#39;", "'",
+	"&ldquo;", "“", "&rdquo;", "”", "&hellip;", "…", "&mdash;", "—",
+	"&middot;", "·",
+)
+
+// cleanBookSummary turns an intro rule result into single-line plain text so the
+// UI never shows markup or run-together whitespace.
+func cleanBookSummary(raw string) string {
+	value := strings.TrimSpace(raw)
+	if value == "" {
+		return ""
+	}
+	if strings.Contains(value, "<") {
+		value = htmlTagPattern.ReplaceAllString(value, " ")
+	}
+	if strings.Contains(value, "&") {
+		value = htmlEntityReplacer.Replace(value)
+		// Entities can hide the markup themselves (&lt;p&gt;…&lt;/p&gt;), so strip
+		// whatever the unescaping just exposed.
+		if strings.Contains(value, "<") {
+			value = htmlTagPattern.ReplaceAllString(value, " ")
+		}
+	}
+	value = strings.Join(strings.Fields(value), " ")
+	if runes := []rune(value); len(runes) > 500 {
+		value = strings.TrimSpace(string(runes[:500])) + "…"
 	}
 	return value
 }
