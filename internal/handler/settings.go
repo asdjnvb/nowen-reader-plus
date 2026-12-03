@@ -34,6 +34,7 @@ type SiteConfigResponse struct {
 	Theme               string   `json:"theme"`
 	RegistrationMode    string   `json:"registrationMode"`
 	ScraperEnabled      bool     `json:"scraperEnabled"`
+	AdultSourcesEnabled bool     `json:"adultSourcesEnabled"`
 	EbookTypeAutoDetect string   `json:"ebookTypeAutoDetect"` // off | comics | all
 	PdfRendererPath     string   `json:"pdfRendererPath"`     // PDF 渲染外部工具路径
 }
@@ -88,6 +89,7 @@ func (h *SettingsHandler) GetSettings(c *gin.Context) {
 		Theme:               cfg.Theme,
 		RegistrationMode:    config.GetRegistrationMode(),
 		ScraperEnabled:      config.IsScraperEnabled(),
+		AdultSourcesEnabled: config.IsAdultSourcesEnabled(),
 		EbookTypeAutoDetect: cfg.ScannerConfig.EbookAutoDetectMode(),
 		PdfRendererPath:     cfg.PdfRendererPath,
 	}
@@ -117,6 +119,7 @@ func (h *SettingsHandler) UpdateSettings(c *gin.Context) {
 		Theme               *string  `json:"theme"`
 		RegistrationMode    *string  `json:"registrationMode"`
 		ScraperEnabled      *bool    `json:"scraperEnabled"`
+		AdultSourcesEnabled *bool    `json:"adultSourcesEnabled"`
 		EbookTypeAutoDetect *string  `json:"ebookTypeAutoDetect"`
 		PdfRendererPath     *string  `json:"pdfRendererPath"`
 	}
@@ -166,6 +169,9 @@ func (h *SettingsHandler) UpdateSettings(c *gin.Context) {
 	}
 	if body.ScraperEnabled != nil {
 		current.ScraperEnabled = body.ScraperEnabled
+	}
+	if body.AdultSourcesEnabled != nil {
+		current.AdultSourcesEnabled = body.AdultSourcesEnabled
 	}
 	if body.EbookTypeAutoDetect != nil {
 		mode := *body.EbookTypeAutoDetect

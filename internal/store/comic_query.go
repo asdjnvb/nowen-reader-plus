@@ -61,6 +61,7 @@ func buildComicSearchCondition(search string) (string, []interface{}) {
 type ComicListOptions struct {
 	comicIDs              []string // internal page hydration; never supplied by a client
 	Search                string
+	Author                string // 作者过滤（支持逗号分隔的多个作者）
 	Tags                  []string
 	FavoritesOnly         bool
 	SortBy                string // "title" | "addedAt" | "lastReadAt" | "rating" | "custom"
@@ -85,38 +86,38 @@ type ComicListOptions struct {
 
 // ComicListItem 是漫画在列表结果中的序列化表示。
 type ComicListItem struct {
-	ID                      string              `json:"id"`
-	Filename                string              `json:"filename"`
-	Title                   string              `json:"title"`
-	TitleSortKey            string              `json:"titleSortKey,omitempty"`
-	PageCount               int                 `json:"pageCount"`
-	FileSize                int64               `json:"fileSize"`
-	AddedAt                 string              `json:"addedAt"`
-	UpdatedAt               string              `json:"updatedAt"`
-	LastReadPage            int                 `json:"lastReadPage"`
-	LastReadPositionRatio   float64             `json:"lastReadPositionRatio"`
-	LastReadAt              *string             `json:"lastReadAt"`
-	IsFavorite              bool                `json:"isFavorite"`
-	Rating                  *int                `json:"rating"`
-	SortOrder               int                 `json:"sortOrder"`
-	TotalReadTime           int                 `json:"totalReadTime"`
-	CoverURL                string              `json:"coverUrl"`
-	CoverAspectRatio        float64             `json:"coverAspectRatio"`
-	Author                  string              `json:"author"`
-	Publisher               string              `json:"publisher"`
-	Year                    *int                `json:"year"`
-	Description             string              `json:"description"`
-	Language                string              `json:"language"`
-	Genre                   string              `json:"genre"`
-	MetadataSource          string              `json:"metadataSource"`
-	CoverImageURL           string              `json:"coverImageUrl,omitempty"`
-	ReadingStatus           string              `json:"readingStatus"`
-	ComicType               string              `json:"type"`
-	LibraryID               string              `json:"libraryId"`
-	ExternalRating          *float64            `json:"externalRating"`
-	ExternalRatingMax       float64             `json:"externalRatingMax"`
-	ExternalRatingSource    string              `json:"externalRatingSource"`
-	ExternalRatingUpdatedAt string              `json:"externalRatingUpdatedAt"`
+	ID                      string                   `json:"id"`
+	Filename                string                   `json:"filename"`
+	Title                   string                   `json:"title"`
+	TitleSortKey            string                   `json:"titleSortKey,omitempty"`
+	PageCount               int                      `json:"pageCount"`
+	FileSize                int64                    `json:"fileSize"`
+	AddedAt                 string                   `json:"addedAt"`
+	UpdatedAt               string                   `json:"updatedAt"`
+	LastReadPage            int                      `json:"lastReadPage"`
+	LastReadPositionRatio   float64                  `json:"lastReadPositionRatio"`
+	LastReadAt              *string                  `json:"lastReadAt"`
+	IsFavorite              bool                     `json:"isFavorite"`
+	Rating                  *int                     `json:"rating"`
+	SortOrder               int                      `json:"sortOrder"`
+	TotalReadTime           int                      `json:"totalReadTime"`
+	CoverURL                string                   `json:"coverUrl"`
+	CoverAspectRatio        float64                  `json:"coverAspectRatio"`
+	Author                  string                   `json:"author"`
+	Publisher               string                   `json:"publisher"`
+	Year                    *int                     `json:"year"`
+	Description             string                   `json:"description"`
+	Language                string                   `json:"language"`
+	Genre                   string                   `json:"genre"`
+	MetadataSource          string                   `json:"metadataSource"`
+	CoverImageURL           string                   `json:"coverImageUrl,omitempty"`
+	ReadingStatus           string                   `json:"readingStatus"`
+	ComicType               string                   `json:"type"`
+	LibraryID               string                   `json:"libraryId"`
+	ExternalRating          *float64                 `json:"externalRating"`
+	ExternalRatingMax       float64                  `json:"externalRatingMax"`
+	ExternalRatingSource    string                   `json:"externalRatingSource"`
+	ExternalRatingUpdatedAt string                   `json:"externalRatingUpdatedAt"`
 	Tags                    []ComicTagInfo           `json:"tags"`
 	Categories              []ComicCategoryInfo      `json:"categories"`
 	CanManage               bool                     `json:"canManage,omitempty"`
@@ -158,10 +159,25 @@ type ComicListResult struct {
 // 列表查询
 // ============================================================
 
+// splitAuthorNames splits a user-supplied author filter into individual names.
+// Both ASCII commas and the Chinese enumeration comma are accepted.
+func splitAuthorNames(value string) []string {
+	var result []string
+	for _, part := range strings.FieldsFunc(value, func(r rune) bool { return r == ',' || r == '，' }) {
+		if name := strings.TrimSpace(part); name != "" {
+			result = append(result, name)
+		}
+	}
+	return result
+}
+
 // comicListFilter builds the shared FROM suffix and positional arguments.
 func comicListFilter(opts ComicListOptions) (joinClause, whereClause string, joinArgs, args []interface{}) {
 	// Shared by physical and logical shelves so filters retain identical semantics.
+	// Online books only have a shadow row for progress/bookmark foreign keys;
+	// they are browsed from the online source page and never shown on the shelf.
 	var conditions []string
+	conditions = append(conditions, `COALESCE(c."contentType", '') != 'online'`)
 	args = []interface{}{}
 
 	if strings.TrimSpace(opts.Search) != "" {
@@ -178,6 +194,24 @@ func comicListFilter(opts ComicListOptions) (joinClause, whereClause string, joi
 		} else {
 			conditions = append(conditions, `c."isFavorite" = 1`)
 		}
+	}
+
+	// Author filtering: exact match on any comma-separated author token.
+	// Author fields may themselves contain multiple names separated by commas
+	// (or Chinese enumeration comma), so match each token as a whole value.
+	if names := splitAuthorNames(opts.Author); len(names) > 0 {
+		var authorParts []string
+		for _, name := range names {
+			authorParts = append(authorParts,
+				`LOWER(c."author") = ?`,
+				`LOWER(c."author") LIKE ?`,
+				`LOWER(c."author") LIKE ?`,
+				`LOWER(c."author") LIKE ?`,
+			)
+			lower := strings.ToLower(name)
+			args = append(args, lower, lower+",%", "%,"+lower+",%", "%,"+lower)
+		}
+		conditions = append(conditions, `(`+strings.Join(authorParts, " OR ")+`)`)
 	}
 
 	// Tag filtering: find comics that have ANY of the specified tags

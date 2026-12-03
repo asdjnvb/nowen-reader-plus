@@ -60,26 +60,12 @@ func doSearch(query string, sources []string, lang string) []ComicMetadata {
 	ch := make(chan result, len(sources))
 	for _, src := range sources {
 		go func(s string) {
-			switch s {
-			case "anilist":
-				ch <- result{SearchAniList(query, lang)}
-			case "anilist_novel":
-				ch <- result{SearchAniListNovel(query, lang)}
-			case "bangumi":
-				ch <- result{SearchBangumi(query, lang)}
-			case "bangumi_novel":
-				ch <- result{SearchBangumiNovel(query, lang)}
-			case "mangadex":
-				ch <- result{SearchMangaDex(query, lang)}
-			case "mangaupdates":
-				ch <- result{SearchMangaUpdates(query, lang)}
-			case "kitsu":
-				ch <- result{SearchKitsu(query, lang)}
-			case "googlebooks":
-				ch <- result{SearchGoogleBooks(query, lang)}
-			default:
+			provider, ok := lookupMetadataProvider(s)
+			if !ok || !provider.Enabled() {
 				ch <- result{}
+				return
 			}
+			ch <- result{provider.Search(query, lang)}
 		}(src)
 	}
 

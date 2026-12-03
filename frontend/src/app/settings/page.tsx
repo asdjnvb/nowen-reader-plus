@@ -23,6 +23,7 @@ import {
   Wand2,
   Shield,
   Search,
+  Link2,
   X,
   RefreshCw,
   Eye,
@@ -53,6 +54,11 @@ const LoadingSkeleton = () => (
 
 const SiteSettingsPanel = dynamic(
   () => import("@/components/SiteSettingsPanel").then((mod) => mod.SiteSettingsPanel),
+  { loading: LoadingSkeleton }
+);
+
+const SourceManagementPanel = dynamic(
+  () => import("@/components/SourceManagementPanel").then((mod) => mod.SourceManagementPanel),
   { loading: LoadingSkeleton }
 );
 
@@ -95,6 +101,7 @@ const NASDiagnosticsPanel = dynamic(
 type SettingsTab =
   | "account"
   | "site"
+  | "sources"
   | "ai"
   | "scan-rules"
   | "users"
@@ -139,7 +146,7 @@ export default function SettingsPage() {
     "account",
     "reader",
     ...(isAdmin
-      ? ["site" as const, "ai" as const, "scan-rules" as const, "users" as const, "libraries" as const, "user-groups" as const, "diagnostics" as const]
+      ? ["site" as const, "sources" as const, "ai" as const, "scan-rules" as const, "users" as const, "libraries" as const, "user-groups" as const, "diagnostics" as const]
       : []),
     "about",
   ];
@@ -180,6 +187,7 @@ export default function SettingsPage() {
         ...(isAdmin
           ? [
               { id: "site" as const, label: "站点配置", icon: <Globe className="h-[18px] w-[18px]" />, desc: "名称、识别、元数据", keywords: ["站点", "名称", "图标", "识别", "电子书", "缩略图", "刮削", "元数据", "默认语言", "site"] },
+              { id: "sources" as const, label: "在线书源", icon: <Link2 className="h-[18px] w-[18px]" />, desc: "OPDS、HTML 规则、缓存", keywords: ["书源", "在线", "OPDS", "source", "RSS", "缓存"] },
             ]
           : []),
       ],
@@ -268,6 +276,7 @@ export default function SettingsPage() {
     >
       {activeTab === "account" && <AccountPanel />}
       {activeTab === "site" && <SiteSettingsPanel />}
+      {activeTab === "sources" && <SourceManagementPanel />}
       {activeTab === "ai" && <AISettingsPanel />}
       {activeTab === "scan-rules" && <ScanRulesPanel />}
       {activeTab === "users" && <UserManagementPanel />}

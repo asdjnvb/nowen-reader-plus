@@ -86,6 +86,8 @@ docker compose -f docker-compose.prod.yml up -d
 | [安装指南](./docs/INSTALL.md) | 5 种部署方式：Docker Hub、NAS、源码构建、二进制、Docker Compose |
 | [飞牛应用包](./docs/FNOS-APP.md) | FPK 安装说明、应用中心简介、图标与打包方法 |
 | [配置说明](./docs/CONFIGURATION.md) | 环境变量、站点设置、AI 配置、扫描器参数、支持格式 |
+| [元数据来源](./docs/METADATA_SOURCES.md) | 刮削源注册表、Bika/禁漫成人向源开关与环境变量 |
+| [在线书源](./docs/ONLINE_SOURCES.md) | OPDS / 通用 HTML 适配器、实例配置、阅读 API 与缓存策略 |
 | [API 文档](./docs/API.md) | 完整的 RESTful API 参考 |
 | [开发指南](./docs/DEVELOPMENT.md) | 前置条件、项目结构、Makefile 命令、技术栈、CI/CD |
 | [发布指南](./docs/RELEASING.md) | GitHub 构建 Docker 与签名安卓 APK、Secrets 配置和版本发布 |

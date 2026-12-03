@@ -54,6 +54,7 @@ func SetupRoutes(r *gin.Engine) {
 	registerSeriesRoutes(api)
 	registerContentRoutes(api)
 	registerMetadataRoutes(api)
+	registerSourceRoutes(api)
 	registerLibraryRoutes(api)
 	registerUserGroupRoutes(api)
 }

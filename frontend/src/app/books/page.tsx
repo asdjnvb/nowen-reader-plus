@@ -51,7 +51,7 @@ import { calculateStoredReadingProgress } from "@/lib/progress";
 import { seriesIdFromShelfId } from "@/lib/series-id";
 import { useLibraryTags } from "@/hooks/useLibraryTags";
 import { emitTagsUpdated } from "@/lib/sync-event";
-import { readTagFilters } from "@/lib/tag-navigation";
+import { readMetadataFilters, readTagFilters } from "@/lib/tag-navigation";
 
 const DEFAULT_PAGE_SIZE = 24;
 
@@ -141,6 +141,7 @@ export default function BooksPage({ favoritesView = false }: { favoritesView?: b
   const toast = useToast();
   const { user } = useAuth();
   const isAdmin = user?.role === "admin";
+  const [initialMetadata] = useState(() => readMetadataFilters(window.location.search));
   const [initialTags] = useState(() => readTagFilters(window.location.search));
 
   // 会话筛选条件保持（sessionStorage）
@@ -291,7 +292,17 @@ export default function BooksPage({ favoritesView = false }: { favoritesView?: b
   });
   const [selectedCategory, setSelectedCategory] = useState<string | null>(() => {
     if (typeof window !== "undefined") {
+      const urlCategory = new URLSearchParams(window.location.search).get("category");
+      if (urlCategory) return urlCategory;
       return initialTags !== null ? null : sessionStorage.getItem("homeFilter:category") || null;
+    }
+    return null;
+  });
+  const [authorFilter, setAuthorFilter] = useState<string | null>(() => {
+    if (typeof window !== "undefined") {
+      const params = new URLSearchParams(window.location.search);
+      if (params.has("author")) return initialMetadata.author || "";
+      return initialTags !== null ? null : sessionStorage.getItem("homeFilter:author") || null;
     }
     return null;
   });
@@ -375,6 +386,9 @@ export default function BooksPage({ favoritesView = false }: { favoritesView?: b
   useEffect(() => {
     sessionStorage.setItem("homeFilter:category", selectedCategory || "");
   }, [selectedCategory]);
+  useEffect(() => {
+    sessionStorage.setItem("homeFilter:author", authorFilter || "");
+  }, [authorFilter]);
 
   useEffect(() => {
     sessionStorage.setItem("homeFilter:readingStatus", readingStatusFilter);
@@ -667,6 +681,7 @@ export default function BooksPage({ favoritesView = false }: { favoritesView?: b
     page: currentPage,
     pageSize,
     search: debouncedSearch || undefined,
+    author: authorFilter || undefined,
     tags: selectedTags.length > 0 ? selectedTags : undefined,
     favoritesOnly: favoritesOnly || undefined,
     sortBy: sortBy || undefined,
@@ -707,14 +722,14 @@ export default function BooksPage({ favoritesView = false }: { favoritesView?: b
 
   // Reset to page 1 when filters change（使用受保护的 setter，在挂载保护期内不会重置页码）
   const filterKeyRef = useRef(
-    JSON.stringify([debouncedSearch, selectedTags, favoritesOnly, selectedCategory, sortBy, sortOrder, readingStatusFilter, uncategorized, untagged, selectedLibraryIds, effectiveDirectoryPath])
+    JSON.stringify([debouncedSearch, authorFilter, selectedTags, favoritesOnly, selectedCategory, sortBy, sortOrder, readingStatusFilter, uncategorized, untagged, selectedLibraryIds, effectiveDirectoryPath])
   );
   useEffect(() => {
-    const newKey = JSON.stringify([debouncedSearch, selectedTags, favoritesOnly, selectedCategory, sortBy, sortOrder, readingStatusFilter, uncategorized, untagged, selectedLibraryIds, effectiveDirectoryPath]);
+    const newKey = JSON.stringify([debouncedSearch, authorFilter, selectedTags, favoritesOnly, selectedCategory, sortBy, sortOrder, readingStatusFilter, uncategorized, untagged, selectedLibraryIds, effectiveDirectoryPath]);
     if (filterKeyRef.current === newKey) return; // 值没变，不重置
     filterKeyRef.current = newKey;
     safeSetCurrentPage(1);
-  }, [debouncedSearch, selectedTags, favoritesOnly, selectedCategory, sortBy, sortOrder, readingStatusFilter, uncategorized, untagged, selectedLibraryIds, effectiveDirectoryPath, safeSetCurrentPage]);
+  }, [debouncedSearch, authorFilter, selectedTags, favoritesOnly, selectedCategory, sortBy, sortOrder, readingStatusFilter, uncategorized, untagged, selectedLibraryIds, effectiveDirectoryPath, safeSetCurrentPage]);
 
   // Use real comics if API has been initialized (even if current page is empty due to filters)
   const useRealData = apiTotal > 0 || apiComics.length > 0 || initializedRef.current;
@@ -1213,7 +1228,7 @@ export default function BooksPage({ favoritesView = false }: { favoritesView?: b
     () => sortedComics.some((comic) => seriesIdFromShelfId(comic.id) !== null),
     [sortedComics]
   );
-  const hasActiveFilters = !!searchQuery || !!readingStatusFilter
+  const hasActiveFilters = !!searchQuery || !!authorFilter || !!readingStatusFilter
     || uncategorized || untagged || !!selectedCategory || selectedTags.length > 0 || selectedLibraryIds.length > 0 || !!effectiveDirectoryPath;
   const libraryIsEmpty = apiTotal === 0 && !favoritesOnly && !hasActiveFilters;
 
@@ -1506,12 +1521,48 @@ export default function BooksPage({ favoritesView = false }: { favoritesView?: b
               />
             </div>
 
+              {/* Active metadata filter chips */}
+              {(authorFilter || selectedCategory || selectedTags.length > 0) && (
+                <div className="mt-2 flex flex-wrap items-center gap-2">
+                  <span className="text-xs text-muted">筛选:</span>
+                  {authorFilter && (
+                    <button
+                      onClick={() => setAuthorFilter(null)}
+                      className="motion-button inline-flex items-center gap-1 rounded-full border border-border/50 bg-card px-2.5 py-1 text-xs text-foreground"
+                      title={`${t.metadata?.author || "作者"}: ${authorFilter}`}
+                    >
+                      {t.metadata?.author || "作者"}: {authorFilter} <span aria-hidden="true">×</span>
+                    </button>
+                  )}
+                  {selectedCategory && (
+                    <button
+                      onClick={() => setSelectedCategory(null)}
+                      className="motion-button inline-flex items-center gap-1 rounded-full border border-border/50 bg-card px-2.5 py-1 text-xs text-foreground"
+                      title={`${t.categoryFilter?.label || "分类"}: ${effectiveCategories.find((c) => c.slug === selectedCategory)?.name || selectedCategory}`}
+                    >
+                      {t.categoryFilter?.label || "分类"}: {effectiveCategories.find((c) => c.slug === selectedCategory)?.name || selectedCategory} <span aria-hidden="true">×</span>
+                    </button>
+                  )}
+                  {selectedTags.map((tag) => (
+                    <button
+                      key={tag}
+                      onClick={() => handleTagToggle(tag)}
+                      className="motion-button inline-flex items-center gap-1 rounded-full border border-border/50 bg-card px-2.5 py-1 text-xs text-foreground"
+                      title={`${t.comicDetail?.tagsLabel || "标签"}: ${tag}`}
+                    >
+                      {t.comicDetail?.tagsLabel || "标签"}: {tag} <span aria-hidden="true">×</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+
               {/* Clear filters — visible when any filter is active */}
               {hasActiveFilters && (
                 <div className="flex items-center">
                   <button
                     onClick={() => {
                       setSearchQuery("");
+                      setAuthorFilter(null);
                       setCurrentPage(1);
                       sessionStorage.removeItem(favoritesView ? "favoritesPage" : "homePage");
                       setReadingStatusFilter("");

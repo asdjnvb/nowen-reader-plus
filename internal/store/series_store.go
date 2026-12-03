@@ -1056,9 +1056,22 @@ func ListSeriesSummaries(libraryIDs []string, userID, search string) ([]SeriesSu
 	return items, err
 }
 
+// SeriesListFilters carries optional metadata filters for series listings.
+type SeriesListFilters struct {
+	Author     string
+	Tags       []string
+	Categories []string
+}
+
 // ListSeriesSummariesPage paginates effective series before loading metadata.
 // A nonpositive pageSize preserves the unpaginated API.
 func ListSeriesSummariesPage(libraryIDs []string, userID, search string, page, pageSize int) ([]SeriesSummary, int, error) {
+	return ListSeriesSummariesPageFiltered(libraryIDs, userID, search, SeriesListFilters{}, page, pageSize)
+}
+
+// ListSeriesSummariesPageFiltered applies author/tag/category filters in SQL
+// before pagination, keeping permission scoping in the caller's libraryIDs.
+func ListSeriesSummariesPageFiltered(libraryIDs []string, userID, search string, filters SeriesListFilters, page, pageSize int) ([]SeriesSummary, int, error) {
 	conditions := []string{"1=1"}
 	args := []interface{}{}
 	if len(libraryIDs) > 0 {
@@ -1072,6 +1085,31 @@ func ListSeriesSummariesPage(libraryIDs []string, userID, search string, page, p
 	if strings.TrimSpace(search) != "" {
 		conditions = append(conditions, `LOWER("title") LIKE ?`)
 		args = append(args, "%"+strings.ToLower(strings.TrimSpace(search))+"%")
+	}
+	if names := splitAuthorNames(filters.Author); len(names) > 0 {
+		var parts []string
+		for _, name := range names {
+			parts = append(parts, `LOWER("author") = ?`, `LOWER("author") LIKE ?`, `LOWER("author") LIKE ?`, `LOWER("author") LIKE ?`)
+			lower := strings.ToLower(name)
+			args = append(args, lower, lower+",%", "%,"+lower+",%", "%,"+lower)
+		}
+		conditions = append(conditions, `(`+strings.Join(parts, " OR ")+`)`)
+	}
+	if len(filters.Tags) > 0 {
+		placeholders := make([]string, len(filters.Tags))
+		for i, name := range filters.Tags {
+			placeholders[i] = "?"
+			args = append(args, name)
+		}
+		conditions = append(conditions, `"id" IN (SELECT st."seriesId" FROM "ComicSeriesTag" st JOIN "Tag" t ON t."id" = st."tagId" WHERE t."name" IN (`+strings.Join(placeholders, ",")+`))`)
+	}
+	if len(filters.Categories) > 0 {
+		placeholders := make([]string, len(filters.Categories))
+		for i, slug := range filters.Categories {
+			placeholders[i] = "?"
+			args = append(args, slug)
+		}
+		conditions = append(conditions, `"id" IN (SELECT sc."seriesId" FROM "ComicSeriesCategory" sc JOIN "Category" cat ON cat."id" = sc."categoryId" WHERE cat."slug" IN (`+strings.Join(placeholders, ",")+`))`)
 	}
 	effective := `SELECT s."id", s."sortTitle", s."title" FROM "ComicSeries" s
         JOIN "Library" l ON l."id" = s."libraryId"

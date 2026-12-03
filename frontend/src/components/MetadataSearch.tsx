@@ -5,6 +5,8 @@ import React, { useState } from "react";
 import { useTranslation, useLocale } from "@/lib/i18n";
 import { Search, Download, Check, Loader2, BookOpen, FileSearch, Filter } from "lucide-react";
 import { emitScrapeApplied } from "@/lib/sync-event";
+import { ADULT_COMIC_SOURCES } from "@/lib/metadata-sources";
+import { useSiteSettings } from "@/hooks/useSiteSettings";
 
 interface MetadataResult {
   title?: string;
@@ -67,10 +69,11 @@ interface Props {
 export function MetadataSearch({ comicId, comicTitle, filename, comicType, onApplied }: Props) {
   const t = useTranslation();
   const { locale } = useLocale();
+  const { adultSourcesEnabled } = useSiteSettings();
 
   // 优先使用数据库 type 字段判断，fallback 到文件后缀
   const isNovel = comicType ? comicType === "novel" : isNovelFile(filename);
-  const availableSources = isNovel ? NOVEL_SOURCES : COMIC_SOURCES;
+  const availableSources = isNovel ? NOVEL_SOURCES : (adultSourcesEnabled ? [...COMIC_SOURCES, ...ADULT_COMIC_SOURCES] : COMIC_SOURCES);
   const defaultSources = isNovel ? DEFAULT_NOVEL_SOURCES : DEFAULT_COMIC_SOURCES;
 
   const getSourceName = (id: string) => {

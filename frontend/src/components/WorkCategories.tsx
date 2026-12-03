@@ -1,7 +1,9 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import { Check, FolderOpen, Loader2, Plus, X } from "lucide-react";
+import { categoryFilterHref } from "@/lib/tag-navigation";
 import { apiClient } from "@/lib/apiClient";
 import type { GroupCategory } from "@/api/groups";
 import { useToast } from "@/components/Toast";
@@ -49,7 +51,8 @@ export default function WorkCategories({ categories, canEdit, onSave }: {
     <h2 className="flex items-center gap-1.5 text-xs font-medium text-muted"><FolderOpen className="h-3.5 w-3.5" />分类</h2>
     <div className="flex flex-wrap gap-1.5">
       {categories.map((category) => <span key={category.id} className="inline-flex items-center gap-1 rounded-lg bg-blue-500/10 px-2.5 py-1 text-xs text-blue-400">
-        <span>{category.icon}</span>{category.name}
+        <span>{category.icon}</span>
+        <Link href={categoryFilterHref(category.slug)} className="rounded-sm transition-opacity hover:opacity-75 focus-visible:outline-2 focus-visible:outline-offset-2">{category.name}</Link>
         {canEdit && <button type="button" aria-label={`移除分类 ${category.name}`} disabled={saving} onClick={() => void toggle(category.slug)} className="rounded-full p-0.5 hover:bg-blue-500/15 disabled:opacity-40"><X className="h-3 w-3" /></button>}
       </span>)}
       {categories.length === 0 && <span className="text-xs text-muted/60">暂无分类</span>}

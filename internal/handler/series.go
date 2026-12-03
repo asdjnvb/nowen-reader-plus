@@ -105,7 +105,12 @@ func (h *SeriesHandler) List(c *gin.Context) {
 	if paginated {
 		limit = pageSize
 	}
-	series, total, err := store.ListSeriesSummariesPage(libraryIDs, getUserID(c), c.Query("search"), page, limit)
+	filters := store.SeriesListFilters{
+		Author:     c.Query("author"),
+		Tags:       splitQueryIDs(c.Query("tags")),
+		Categories: splitQueryIDs(c.Query("category")),
+	}
+	series, total, err := store.ListSeriesSummariesPageFiltered(libraryIDs, getUserID(c), c.Query("search"), filters, page, limit)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to list comic series"})
 		return

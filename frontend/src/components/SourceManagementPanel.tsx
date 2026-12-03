@@ -1,0 +1,690 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  AlertTriangle,
+  BookOpen,
+  CheckCircle2,
+  Database,
+  Globe2,
+  Layers3,
+  Link2,
+  Pencil,
+  Plus,
+  RefreshCw,
+  Search,
+  ShieldAlert,
+  Trash2,
+  X,
+} from "lucide-react";
+import {
+  clearSourceCache,
+  createSourceInstance,
+  deleteSourceInstance,
+  fetchSourceCacheStats,
+  fetchSourceCatalog,
+  fetchSourceInstances,
+  searchSource,
+  updateSourceInstance,
+  type SourceBook,
+  type SourceCacheStats,
+  type SourceDescriptor,
+  type SourceInstance,
+  type SourceInstancePayload,
+} from "@/api/sources";
+import { useToast } from "@/components/Toast";
+import { useSiteSettings } from "@/hooks/useSiteSettings";
+
+interface OptionRow {
+  key: string;
+  value: string;
+}
+
+interface FormState {
+  name: string;
+  provider: string;
+  baseUrl: string;
+  enabled: boolean;
+  adult: boolean;
+  options: OptionRow[];
+}
+
+const EMPTY_FORM: FormState = {
+  name: "",
+  provider: "opds",
+  baseUrl: "",
+  enabled: true,
+  adult: false,
+  options: [],
+};
+
+const OPTION_HINTS: Record<string, OptionRow[]> = {
+  opds: [
+    { key: "allowedHosts", value: "cdn.example.com, *.img.example.net" },
+  ],
+  generic: [
+    { key: "type", value: "novel 或 comic" },
+    { key: "searchUrl", value: "/search?q={query}&page={page}" },
+    { key: "searchItem", value: ".book-item" },
+    { key: "searchTitle", value: "a.title" },
+    { key: "searchLink", value: "a" },
+    { key: "searchCover", value: "img" },
+    { key: "detailTitle", value: "h1" },
+    { key: "detailAuthor", value: ".author" },
+    { key: "manifestItem", value: "li" },
+    { key: "contentText", value: "#content" },
+    { key: "imageAttr", value: "data-src" },
+  ],
+};
+
+const CAPABILITY_LABELS: Record<string, string> = {
+  search: "搜索",
+  detail: "详情",
+  manifest: "目录",
+  content: "正文",
+  image: "图片代理",
+};
+
+function Toggle({
+  checked,
+  onChange,
+  label,
+  description,
+}: {
+  checked: boolean;
+  onChange: (value: boolean) => void;
+  label: string;
+  description?: string;
+}) {
+  return (
+    <div className="flex items-center justify-between gap-4">
+      <div>
+        <div className="text-sm font-medium text-foreground">{label}</div>
+        {description && <p className="mt-0.5 text-xs leading-5 text-muted">{description}</p>}
+      </div>
+      <button
+        type="button"
+        role="switch"
+        aria-label={label}
+        aria-checked={checked}
+        onClick={() => onChange(!checked)}
+        className={`relative h-6 w-11 shrink-0 rounded-full transition-colors ${checked ? "bg-accent" : "bg-muted/40"}`}
+      >
+        <span
+          className={`absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-white transition-transform ${checked ? "translate-x-5" : "translate-x-0"}`}
+        />
+      </button>
+    </div>
+  );
+}
+
+function formatBytes(bytes: number): string {
+  if (!bytes) return "0 B";
+  const units = ["B", "KB", "MB", "GB"];
+  let value = bytes;
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit++;
+  }
+  return `${value.toFixed(unit === 0 ? 0 : 1)} ${units[unit]}`;
+}
+
+export function SourceManagementPanel() {
+  const toast = useToast();
+  const siteSettings = useSiteSettings();
+  const [loading, setLoading] = useState(true);
+  const [instances, setInstances] = useState<SourceInstance[]>([]);
+  const [providers, setProviders] = useState<SourceDescriptor[]>([]);
+  const [cacheStats, setCacheStats] = useState<SourceCacheStats | null>(null);
+  const [cacheBusy, setCacheBusy] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [form, setForm] = useState<FormState>(EMPTY_FORM);
+  const [saving, setSaving] = useState(false);
+  const [deleteId, setDeleteId] = useState<string | null>(null);
+  const [testId, setTestId] = useState<string | null>(null);
+  const [testQuery, setTestQuery] = useState("");
+  const [testResults, setTestResults] = useState<SourceBook[]>([]);
+  const [tested, setTested] = useState(false);
+  const [testBusy, setTestBusy] = useState(false);
+  const [testError, setTestError] = useState("");
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const [catalog, allInstances, stats] = await Promise.all([
+        fetchSourceCatalog(),
+        fetchSourceInstances(),
+        fetchSourceCacheStats(),
+      ]);
+      setProviders(catalog.providers || []);
+      setInstances(allInstances || []);
+      setCacheStats(stats);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "加载书源失败");
+    } finally {
+      setLoading(false);
+    }
+  }, [toast]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const providerMap = useMemo(() => {
+    const map = new Map<string, SourceDescriptor>();
+    providers.forEach((provider) => map.set(provider.id, provider));
+    return map;
+  }, [providers]);
+
+  const openNew = () => {
+    setEditingId("");
+    setForm({ ...EMPTY_FORM, provider: providers[0]?.id || "opds", options: [] });
+    setDeleteId(null);
+    setTestId(null);
+  };
+
+  const openEdit = (instance: SourceInstance) => {
+    setEditingId(instance.id);
+    setForm({
+      name: instance.name,
+      provider: instance.provider,
+      baseUrl: instance.baseUrl,
+      enabled: instance.enabled,
+      adult: Boolean(instance.adult),
+      options: Object.entries(instance.options || {}).map(([key, value]) => ({ key, value })),
+    });
+    setDeleteId(null);
+    setTestId(null);
+  };
+
+  const closeEditor = () => {
+    setEditingId(null);
+    setForm(EMPTY_FORM);
+  };
+
+  const updateForm = <K extends keyof FormState>(key: K, value: FormState[K]) => {
+    setForm((current) => ({ ...current, [key]: value }));
+  };
+
+  const updateOption = (index: number, field: keyof OptionRow, value: string) => {
+    setForm((current) => {
+      const options = current.options.map((row, i) => (i === index ? { ...row, [field]: value } : row));
+      return { ...current, options };
+    });
+  };
+
+  const handleSave = async () => {
+    if (!form.name.trim() || !form.baseUrl.trim()) {
+      toast.error("请填写书源名称和地址");
+      return;
+    }
+    if (!/^https?:\/\//i.test(form.baseUrl.trim())) {
+      toast.error("地址必须以 http:// 或 https:// 开头");
+      return;
+    }
+    const options: Record<string, string> = {};
+    form.options.forEach(({ key, value }) => {
+      const cleanKey = key.trim();
+      if (cleanKey) options[cleanKey] = value.trim();
+    });
+    const payload: SourceInstancePayload = {
+      provider: form.provider,
+      name: form.name.trim(),
+      baseUrl: form.baseUrl.trim(),
+      enabled: form.enabled,
+      adult: form.adult,
+      options,
+    };
+    setSaving(true);
+    try {
+      if (editingId) {
+        await updateSourceInstance(editingId, payload);
+        toast.success("书源已更新");
+      } else {
+        await createSourceInstance(payload);
+        toast.success("书源已添加");
+      }
+      closeEditor();
+      await load();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "保存书源失败");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDelete = async (id: string) => {
+    setSaving(true);
+    try {
+      await deleteSourceInstance(id);
+      toast.success("书源已删除");
+      setDeleteId(null);
+      if (testId === id) setTestId(null);
+      if (editingId === id) closeEditor();
+      await load();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "删除书源失败");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleClearCache = async () => {
+    setCacheBusy(true);
+    try {
+      await clearSourceCache();
+      setCacheStats(await fetchSourceCacheStats());
+      toast.success("在线书源缓存已清空");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "清空缓存失败");
+    } finally {
+      setCacheBusy(false);
+    }
+  };
+
+  const runTest = async () => {
+    if (!testId || !testQuery.trim()) {
+      toast.error("请输入搜索关键词");
+      return;
+    }
+    setTestBusy(true);
+    setTestError("");
+    try {
+      const books = await searchSource(testId, testQuery.trim(), 1);
+      setTestResults(books);
+      setTested(true);
+    } catch (err) {
+      setTestResults([]);
+      setTested(true);
+      setTestError(err instanceof Error ? err.message : "搜索失败");
+    } finally {
+      setTestBusy(false);
+    }
+  };
+
+  const openTest = (instance: SourceInstance) => {
+    setTestId(instance.id);
+    setTestQuery("");
+    setTestResults([]);
+    setTestError("");
+    setTested(false);
+    setEditingId(null);
+  };
+
+  const hints = OPTION_HINTS[form.provider] || [];
+  const hasAdultInstance = instances.some((instance) => instance.adult);
+
+  return (
+    <div className="space-y-5">
+      <section className="rounded-lg border border-border bg-card p-5">
+        <div className="flex items-start gap-3">
+          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-background text-accent">
+            <Globe2 className="h-5 w-5" />
+          </span>
+          <div className="min-w-0">
+            <h3 className="text-sm font-semibold text-foreground">在线书源</h3>
+            <p className="mt-1 text-xs leading-5 text-muted">
+              通过 OPDS 目录或静态 HTML 规则在线搜索与阅读作品，内容会按需缓存。适配器不执行 JavaScript，动态渲染站点不可用。所有远程请求均受私网地址拦截与大小限制保护。
+            </p>
+          </div>
+        </div>
+        {hasAdultInstance && !siteSettings.adultSourcesEnabled && (
+          <div className="mt-4 flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs leading-5 text-amber-700 dark:text-amber-300">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+            <span>已配置成人向书源，但站点设置中的「启用成人向刮削源」尚未开启，这些书源目前无法访问。</span>
+          </div>
+        )}
+      </section>
+
+      <section className="rounded-lg border border-border bg-card p-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <Database className="h-4 w-4 text-accent" />
+            <h3 className="text-sm font-semibold text-foreground">内容缓存</h3>
+          </div>
+          <button
+            type="button"
+            disabled={cacheBusy}
+            onClick={handleClearCache}
+            className="inline-flex min-h-9 items-center gap-2 rounded-lg border border-border px-3 text-xs text-foreground transition-colors hover:bg-card-hover disabled:opacity-40"
+          >
+            {cacheBusy ? <RefreshCw className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}
+            清空缓存
+          </button>
+        </div>
+        <div className="mt-4 grid gap-3 sm:grid-cols-3">
+          {([
+            ["章节目录", cacheStats?.manifests],
+            ["正文", cacheStats?.contents],
+            ["图片", cacheStats?.images],
+          ] as const).map(([label, stat]) => (
+            <div key={label} className="rounded-lg border border-border/60 bg-background p-3">
+              <div className="text-xs text-muted">{label}</div>
+              <div className="mt-1 text-sm font-medium text-foreground">
+                {stat ? `${stat.entries} 项 · ${formatBytes(stat.bytes)}` : "—"}
+              </div>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      {editingId !== null && (
+        <section className="rounded-lg border border-accent/50 bg-card p-5">
+          <div className="flex items-center justify-between gap-3">
+            <h3 className="text-sm font-semibold text-foreground">
+              {editingId ? "编辑书源" : "新增书源"}
+            </h3>
+            <button
+              type="button"
+              onClick={closeEditor}
+              aria-label="关闭编辑"
+              className="flex h-8 w-8 items-center justify-center rounded-lg text-muted transition-colors hover:bg-card-hover hover:text-foreground"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+
+          <div className="mt-4 grid gap-4 sm:grid-cols-2">
+            <label className="text-sm text-foreground">
+              名称
+              <input
+                value={form.name}
+                onChange={(event) => updateForm("name", event.target.value)}
+                placeholder="例如：我的 OPDS 书源"
+                className="mt-2 h-10 w-full rounded-lg border border-border bg-background px-3 text-sm outline-none focus:border-accent"
+              />
+            </label>
+            <label className="text-sm text-foreground">
+              适配器类型
+              <select
+                value={form.provider}
+                onChange={(event) => updateForm("provider", event.target.value)}
+                className="mt-2 h-10 w-full rounded-lg border border-border bg-background px-3 text-sm outline-none focus:border-accent"
+              >
+                {providers.map((provider) => (
+                  <option key={provider.id} value={provider.id}>
+                    {provider.name}（{provider.id}）
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="text-sm text-foreground sm:col-span-2">
+              根地址
+              <input
+                value={form.baseUrl}
+                onChange={(event) => updateForm("baseUrl", event.target.value)}
+                placeholder="https://example.com/opds"
+                className="mt-2 h-10 w-full rounded-lg border border-border bg-background px-3 text-sm outline-none focus:border-accent"
+              />
+            </label>
+          </div>
+
+          <div className="mt-5 grid gap-5 sm:grid-cols-2">
+            <Toggle
+              checked={form.enabled}
+              onChange={(value) => updateForm("enabled", value)}
+              label="启用"
+              description="停用后普通用户无法搜索或阅读该书源。"
+            />
+            <Toggle
+              checked={form.adult}
+              onChange={(value) => updateForm("adult", value)}
+              label="成人向书源"
+              description="需要同时开启站点设置中的成人向来源开关。"
+            />
+          </div>
+
+          <div className="mt-5 border-t border-border/50 pt-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h4 className="text-sm font-medium text-foreground">适配器选项</h4>
+                <p className="mt-1 text-xs leading-5 text-muted">
+                  OPDS 通常只需填写 allowedHosts；通用 HTML 适配器需要配置选择器规则。
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setForm((current) => ({
+                  ...current,
+                  options: [...current.options, { key: "", value: "" }],
+                }))}
+                className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-border px-3 text-xs text-foreground transition-colors hover:bg-card-hover"
+              >
+                <Plus className="h-4 w-4" />
+                添加选项
+              </button>
+            </div>
+            {form.options.length === 0 ? (
+              <p className="mt-3 rounded-lg border border-dashed border-border px-4 py-5 text-center text-xs text-muted">
+                暂无额外选项
+              </p>
+            ) : (
+              <div className="mt-3 space-y-2">
+                {form.options.map((option, index) => (
+                  <div key={index} className="flex gap-2">
+                    <input
+                      value={option.key}
+                      onChange={(event) => updateOption(index, "key", event.target.value)}
+                      placeholder={hints[index % Math.max(hints.length, 1)]?.key || "选项名"}
+                      aria-label="选项名"
+                      className="h-9 w-1/3 rounded-lg border border-border bg-background px-3 text-xs outline-none focus:border-accent"
+                    />
+                    <input
+                      value={option.value}
+                      onChange={(event) => updateOption(index, "value", event.target.value)}
+                      placeholder={hints[index % Math.max(hints.length, 1)]?.value || "值"}
+                      aria-label="选项值"
+                      className="h-9 min-w-0 flex-1 rounded-lg border border-border bg-background px-3 text-xs outline-none focus:border-accent"
+                    />
+                    <button
+                      type="button"
+                      aria-label="移除选项"
+                      onClick={() => setForm((current) => ({
+                        ...current,
+                        options: current.options.filter((_, i) => i !== index),
+                      }))}
+                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-muted transition-colors hover:bg-card-hover hover:text-foreground"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="mt-5 flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={closeEditor}
+              className="inline-flex min-h-10 items-center rounded-lg px-4 text-sm text-muted transition-colors hover:bg-card-hover hover:text-foreground"
+            >
+              取消
+            </button>
+            <button
+              type="button"
+              disabled={saving}
+              onClick={handleSave}
+              className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-accent px-4 text-sm font-medium text-white transition-colors hover:bg-accent/90 disabled:opacity-40"
+            >
+              {saving ? <RefreshCw className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />}
+              保存书源
+            </button>
+          </div>
+        </section>
+      )}
+
+      {testId && (
+        <section className="rounded-lg border border-border bg-card p-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <Search className="h-4 w-4 text-accent" />
+              <h3 className="text-sm font-semibold text-foreground">
+                测试搜索：{instances.find((instance) => instance.id === testId)?.name || ""}
+              </h3>
+            </div>
+            <button
+              type="button"
+              onClick={() => setTestId(null)}
+              aria-label="关闭测试"
+              className="flex h-8 w-8 items-center justify-center rounded-lg text-muted transition-colors hover:bg-card-hover hover:text-foreground"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+          <div className="mt-3 flex gap-2">
+            <input
+              value={testQuery}
+              onChange={(event) => setTestQuery(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") void runTest();
+              }}
+              placeholder="输入书名关键词"
+              className="h-10 min-w-0 flex-1 rounded-lg border border-border bg-background px-3 text-sm outline-none focus:border-accent"
+            />
+            <button
+              type="button"
+              disabled={testBusy}
+              onClick={runTest}
+              className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-accent px-4 text-sm font-medium text-white transition-colors hover:bg-accent/90 disabled:opacity-40"
+            >
+              {testBusy ? <RefreshCw className="h-4 w-4 animate-spin" /> : <Search className="h-4 w-4" />}
+              搜索
+            </button>
+          </div>
+          {testError && (
+            <p className="mt-3 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs leading-5 text-rose-600 dark:text-rose-300">
+              {testError}
+            </p>
+          )}
+          {tested && !testError && (
+            <div className="mt-3">
+              {testResults.length === 0 ? (
+                <p className="rounded-lg border border-dashed border-border px-4 py-6 text-center text-xs text-muted">
+                  没有找到匹配的作品
+                </p>
+              ) : (
+                <ul className="divide-y divide-border/60 overflow-hidden rounded-lg border border-border">
+                  {testResults.slice(0, 10).map((book, index) => (
+                    <li key={`${book.id}-${index}`} className="flex items-center gap-3 bg-background px-3 py-2.5">
+                      <BookOpen className="h-4 w-4 shrink-0 text-muted" />
+                      <span className="min-w-0 flex-1 truncate text-sm text-foreground">{book.title}</span>
+                      {book.author && <span className="shrink-0 text-xs text-muted">{book.author}</span>}
+                      <span className="shrink-0 rounded bg-card px-2 py-0.5 text-xs text-muted">
+                        {book.type === "comic" ? "漫画" : "小说"}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+        </section>
+      )}
+
+      <section className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h3 className="text-sm font-semibold text-foreground">已配置书源（{instances.length}）</h3>
+          <button
+            type="button"
+            onClick={openNew}
+            className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-accent px-4 text-sm font-medium text-white transition-colors hover:bg-accent/90"
+          >
+            <Plus className="h-4 w-4" />
+            新增书源
+          </button>
+        </div>
+
+        {loading ? (
+          <div className="rounded-lg border border-border bg-card p-6 text-center text-sm text-muted">加载中…</div>
+        ) : instances.length === 0 ? (
+          <div className="rounded-lg border border-dashed border-border px-6 py-12 text-center">
+            <Globe2 className="mx-auto h-8 w-8 text-muted" />
+            <p className="mt-3 text-sm text-foreground">还没有配置书源</p>
+            <p className="mt-1 text-xs text-muted">点击“新增书源”添加一个 OPDS 目录或通用 HTML 规则。</p>
+          </div>
+        ) : (
+          instances.map((instance) => {
+            const descriptor = providerMap.get(instance.provider);
+            return (
+              <div key={instance.id} className="rounded-lg border border-border bg-card p-4">
+                <div className="flex flex-wrap items-start gap-3">
+                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-background text-accent">
+                    {instance.provider === "opds" ? <Link2 className="h-5 w-5" /> : <Layers3 className="h-5 w-5" />}
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-sm font-medium text-foreground">{instance.name}</span>
+                      <span className="rounded bg-background px-2 py-0.5 text-xs text-muted">
+                        {descriptor?.name || instance.provider}
+                      </span>
+                      {!instance.enabled && (
+                        <span className="rounded bg-background px-2 py-0.5 text-xs text-muted">已停用</span>
+                      )}
+                      {instance.adult && (
+                        <span className="inline-flex items-center gap-1 rounded bg-rose-500/10 px-2 py-0.5 text-xs text-rose-600 dark:text-rose-300">
+                          <ShieldAlert className="h-3 w-3" />
+                          成人向
+                        </span>
+                      )}
+                    </div>
+                    <p className="mt-1 truncate text-xs text-muted">{instance.baseUrl}</p>
+                    {descriptor && descriptor.capabilities.length > 0 && (
+                      <div className="mt-2 flex flex-wrap gap-1.5">
+                        {descriptor.capabilities.map((capability) => (
+                          <span key={capability} className="rounded border border-border/60 px-1.5 py-0.5 text-[11px] text-muted">
+                            {CAPABILITY_LABELS[capability] || capability}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => openTest(instance)}
+                      title="测试搜索"
+                      className="flex h-9 w-9 items-center justify-center rounded-lg text-muted transition-colors hover:bg-card-hover hover:text-foreground"
+                    >
+                      <Search className="h-4 w-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openEdit(instance)}
+                      title="编辑"
+                      className="flex h-9 w-9 items-center justify-center rounded-lg text-muted transition-colors hover:bg-card-hover hover:text-foreground"
+                    >
+                      <Pencil className="h-4 w-4" />
+                    </button>
+                    {deleteId === instance.id ? (
+                      <button
+                        type="button"
+                        disabled={saving}
+                        onClick={() => void handleDelete(instance.id)}
+                        className="inline-flex h-9 items-center rounded-lg bg-rose-600 px-3 text-xs font-medium text-white transition-colors hover:bg-rose-600/90 disabled:opacity-40"
+                      >
+                        确认删除
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setDeleteId(instance.id)}
+                        title="删除"
+                        className="flex h-9 w-9 items-center justify-center rounded-lg text-muted transition-colors hover:bg-rose-500/10 hover:text-rose-600"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            );
+          })
+        )}
+      </section>
+    </div>
+  );
+}
+
+export default SourceManagementPanel;

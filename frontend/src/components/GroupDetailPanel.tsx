@@ -2,7 +2,9 @@
 
 import { useState, useRef, useEffect, useCallback } from "react";
 import Image from "next/image";
+import Link from "next/link";
 import { apiPath } from "@/lib/base-path";
+import { authorFilterHref, categoryFilterHref, tagFilterHref } from "@/lib/tag-navigation";
 import {
   X,
   User,
@@ -877,7 +879,9 @@ export default function GroupDetailPanel({
             {!editMode && group.author && (
               <p className="text-xs text-muted/60 flex items-center gap-1">
                 <User className="h-3 w-3" />
-                {group.author}
+                {group.author.split(/[,，]/).map((name) => name.trim()).filter(Boolean).map((name) => (
+                  <Link key={name} href={authorFilterHref(name)} className="rounded-sm transition-colors hover:text-accent">{name}</Link>
+                ))}
               </p>
             )}
 
@@ -1013,7 +1017,7 @@ export default function GroupDetailPanel({
                 style={getTagColorStyle(tag.color)}
                 className="group/tag inline-flex items-center gap-0.5 rounded-lg px-2 py-1 text-[10px] font-medium bg-accent/15 text-accent"
               >
-                {tag.name}
+                <Link href={tagFilterHref(tag.name)} className="rounded-sm transition-opacity hover:opacity-75 focus-visible:outline-2 focus-visible:outline-offset-2">{tag.name}</Link>
                 <button
                   onClick={() => handleRemoveTag(tag.name)}
                   disabled={tagSaving || tagLoading || tagLoadError}
@@ -1182,7 +1186,7 @@ export default function GroupDetailPanel({
                 className="group/cat inline-flex items-center gap-0.5 rounded-lg bg-blue-500/10 px-2 py-1 text-[10px] text-blue-400"
               >
                 <span className="text-xs">{cat.icon}</span>
-                {cat.name}
+                <Link href={categoryFilterHref(cat.slug)} className="rounded-sm transition-opacity hover:opacity-75 focus-visible:outline-2 focus-visible:outline-offset-2">{cat.name}</Link>
                 <button
                   aria-label={`移除分类 ${cat.name}`}
                   onClick={() => handleToggleCategory(cat.slug)}

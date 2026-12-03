@@ -15,6 +15,7 @@ func registerSeriesRoutes(api *gin.RouterGroup) {
 		series.POST("/rebuild", handler.Rebuild)
 		series.GET("/:id", handler.Get)
 		series.PUT("/:id", handler.Update)
+		series.PUT("/:id/metadata", handler.UpdateMetadata)
 		series.PUT("/:id/tags", handler.SetTags)
 		series.PUT("/:id/categories", handler.SetCategories)
 		series.PUT("/:id/structure", handler.UpdateStructure)

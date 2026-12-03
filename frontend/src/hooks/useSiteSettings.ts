@@ -7,6 +7,7 @@ interface SiteSettings {
   siteName: string;
   siteIcon: string;
   scraperEnabled: boolean;
+  adultSourcesEnabled: boolean;
   iconVersion: number;
 }
 
@@ -17,6 +18,7 @@ const defaultSettings: SiteSettings = {
   siteName: "NowenReader",
   siteIcon: "",
   scraperEnabled: false,
+  adultSourcesEnabled: false,
   iconVersion,
 };
 
@@ -35,6 +37,7 @@ async function fetchSiteSettings(): Promise<SiteSettings> {
       siteName: data.siteName || "NowenReader",
       siteIcon: data.siteIcon || "",
       scraperEnabled: data.scraperEnabled ?? false,
+      adultSourcesEnabled: data.adultSourcesEnabled ?? false,
       iconVersion: version,
     };
   } catch {

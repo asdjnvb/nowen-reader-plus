@@ -83,7 +83,7 @@ import {
 import { formatFileSize, isNovelFile, getReaderUrl, getDetailUrl, isNovelComic } from "@/lib/comic-utils";
 import { apiPath } from "@/lib/base-path";
 import { getTagColorStyle } from "@/lib/tag-color";
-import { tagFilterHref } from "@/lib/tag-navigation";
+import { tagFilterHref, authorFilterHref, categoryFilterHref } from "@/lib/tag-navigation";
 
 export default function ComicDetailPage() {
   const params = useParams();
@@ -1876,7 +1876,9 @@ export default function ComicDetailPage() {
                     className="motion-button flex items-center gap-1.5 rounded-lg bg-accent/15 px-3 py-1.5 text-xs font-medium text-accent"
                   >
                     <span>{cat.icon}</span>
-                    {cat.name}
+                    <Link href={categoryFilterHref(cat.slug)} className="rounded-sm transition-opacity hover:opacity-75 focus-visible:outline-2 focus-visible:outline-offset-2">
+                      {cat.name}
+                    </Link>
                     <button
                       onClick={() => handleRemoveCategory(cat.slug)}
                       className="ml-0.5 rounded-full p-0.5 transition-colors hover:bg-white/10"
@@ -2101,7 +2103,13 @@ export default function ComicDetailPage() {
                     <div className="flex items-center gap-2 text-sm">
                       <User className="h-4 w-4 text-muted" />
                       <span className="text-muted">{t.metadata?.author || "Author"}:</span>
-                      <span className="text-foreground">{comic.author}</span>
+                      <span className="flex flex-wrap items-center gap-1 text-foreground">
+                        {comic.author.split(/[,，]/).map((name) => name.trim()).filter(Boolean).map((name) => (
+                          <Link key={name} href={authorFilterHref(name)} className="rounded-sm transition-colors hover:text-accent focus-visible:outline-2 focus-visible:outline-offset-2">
+                            {name}
+                          </Link>
+                        ))}
+                      </span>
                     </div>
                   )}
                   {comic.publisher && (

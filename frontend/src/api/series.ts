@@ -21,6 +21,30 @@ export async function updateSeries(
   await apiClient.put(`/api/series/${encodeURIComponent(id)}`, body);
 }
 
+export interface SeriesMetadataUpdate {
+  title?: string;
+  coverUrl?: string;
+  author?: string;
+  description?: string;
+  year?: number | null;
+  publisher?: string;
+  language?: string;
+  genre?: string;
+  status?: string;
+  externalRating?: number | null;
+  externalRatingMax?: number | null;
+  externalRatingSource?: string;
+  metadataLocked?: boolean;
+  manualLocked?: boolean;
+}
+
+export async function updateSeriesMetadata(
+  id: string,
+  body: SeriesMetadataUpdate,
+): Promise<void> {
+  await apiClient.put(`/api/series/${encodeURIComponent(id)}/metadata`, body);
+}
+
 export async function updateSeriesStructure(
   id: string,
   items: Array<{ comicId: string; sectionId?: string; sortIndex: number }>,

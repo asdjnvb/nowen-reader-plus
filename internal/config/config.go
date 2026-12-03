@@ -28,6 +28,7 @@ type SiteConfig struct {
 	ScannerConfig    *ScannerConfig   `json:"scannerConfig,omitempty"`
 	RegistrationMode string           `json:"registrationMode,omitempty"` // "open" | "invite" | "closed"，默认 "open"
 	ScraperEnabled   *bool            `json:"scraperEnabled,omitempty"`   // 是否启用内容刮削功能，默认 false
+	AdultSourcesEnabled *bool         `json:"adultSourcesEnabled,omitempty"` // 是否启用成人向书源/刮削源，默认 false
 	ScanRules        *ScanRulesConfig `json:"scanRules,omitempty"`        // 扫描期统一规则（AI 识别 + 自动归类等）
 
 	// PdfRendererPath 指定 PDF 渲染外部工具所在目录或具体可执行文件路径。
@@ -488,6 +489,20 @@ func IsScraperEnabled() bool {
 	cfg := loadSiteConfig()
 	if cfg.ScraperEnabled != nil {
 		return *cfg.ScraperEnabled
+	}
+	return false
+}
+
+// IsAdultSourcesEnabled 返回是否允许成人向刮削源，默认为 false。
+// 管理员可通过站点设置开启，也可用环境变量在部署层面强制开启。
+func IsAdultSourcesEnabled() bool {
+	value := strings.TrimSpace(os.Getenv("NOWEN_ENABLE_ADULT_SOURCES"))
+	if strings.EqualFold(value, "1") || strings.EqualFold(value, "true") {
+		return true
+	}
+	cfg := loadSiteConfig()
+	if cfg.AdultSourcesEnabled != nil {
+		return *cfg.AdultSourcesEnabled
 	}
 	return false
 }

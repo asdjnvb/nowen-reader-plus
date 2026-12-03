@@ -1,0 +1,36 @@
+package handler
+
+import (
+	"github.com/gin-gonic/gin"
+	"github.com/nowen-reader/nowen-reader/internal/middleware"
+)
+
+func registerSourceRoutes(api *gin.RouterGroup) {
+	handler := NewSourceHandler()
+
+	// Online reading — every authenticated user can search and read from
+	// sources, but adult instances are still gated by site settings.
+	read := api.Group("/sources")
+	read.Use(middleware.AuthRequired())
+	{
+		read.GET("", handler.List)
+		read.GET("/providers", handler.ListProviders)
+		read.GET("/instances/:id/search", handler.Search)
+		read.GET("/instances/:id/books/:ref", handler.Detail)
+		read.GET("/instances/:id/books/:ref/manifest", handler.Manifest)
+		read.GET("/instances/:id/books/:ref/content/:item", handler.Content)
+		read.GET("/instances/:id/image", handler.Image)
+	}
+
+	// Source configuration is admin-only.
+	admin := api.Group("/sources")
+	admin.Use(middleware.AdminRequired())
+	{
+		admin.GET("/instances", handler.ListInstances)
+		admin.POST("/instances", handler.CreateInstance)
+		admin.PUT("/instances/:id", handler.UpdateInstance)
+		admin.DELETE("/instances/:id", handler.DeleteInstance)
+		admin.GET("/cache/stats", handler.CacheStats)
+		admin.DELETE("/cache", handler.ClearCache)
+	}
+}

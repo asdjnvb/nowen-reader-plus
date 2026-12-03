@@ -9,6 +9,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/nowen-reader/nowen-reader/internal/archive"
 	"github.com/nowen-reader/nowen-reader/internal/service"
+	"github.com/nowen-reader/nowen-reader/internal/source"
 	"github.com/nowen-reader/nowen-reader/internal/store"
 )
 
@@ -223,6 +224,10 @@ func (h *NovelChapterRuleHandler) SetComicRule(c *gin.Context) {
 // to the existing parser unchanged.
 func (h *ImageHandler) GetPagesConfigured(c *gin.Context) {
 	comicID := c.Param("id")
+	if source.IsVirtualID(comicID) {
+		serveOnlinePages(c, comicID)
+		return
+	}
 	comic, err := store.GetComicByID(comicID)
 	if err != nil || comic == nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "Comic not found"})
@@ -267,12 +272,12 @@ func (h *ImageHandler) GetPagesConfigured(c *gin.Context) {
 		_ = store.UpdateComicPageCount(comicID, len(result.Entries))
 	}
 	c.JSON(http.StatusOK, gin.H{
-		"comicId":    comicID,
-		"title":      comic.Title,
-		"totalPages": len(result.Entries),
-		"pages":      pages,
-		"isNovel":    true,
-		"isPdf":      false,
+		"comicId":     comicID,
+		"title":       comic.Title,
+		"totalPages":  len(result.Entries),
+		"pages":       pages,
+		"isNovel":     true,
+		"isPdf":       false,
 		"chapterRule": gin.H{"configured": true},
 	})
 }

@@ -28,6 +28,7 @@ interface SiteConfig {
   thumbnailHeight: number;
   language: string;
   scraperEnabled: boolean;
+  adultSourcesEnabled: boolean;
   ebookTypeAutoDetect: "off" | "comics" | "all";
 }
 
@@ -38,6 +39,7 @@ const DEFAULT_CONFIG: SiteConfig = {
   thumbnailHeight: 560,
   language: "auto",
   scraperEnabled: true,
+  adultSourcesEnabled: false,
   ebookTypeAutoDetect: "comics",
 };
 
@@ -116,6 +118,7 @@ export function SiteSettingsPanel() {
           thumbnailHeight: config.thumbnailHeight,
           language: config.language,
           scraperEnabled: config.scraperEnabled,
+          adultSourcesEnabled: config.adultSourcesEnabled,
           ebookTypeAutoDetect: config.ebookTypeAutoDetect,
         }),
       });
@@ -288,6 +291,10 @@ export function SiteSettingsPanel() {
         <div ref={scraperRef} className="flex items-center justify-between gap-4">
           <div><div className="text-sm font-medium text-foreground">启用内容刮削</div><p className="mt-1 text-xs leading-5 text-muted">允许系统从在线来源获取封面、简介和标签。</p></div>
           <button type="button" role="switch" aria-label="启用内容刮削" aria-checked={config.scraperEnabled} onClick={() => update("scraperEnabled", !config.scraperEnabled)} className={`relative h-6 w-11 shrink-0 rounded-full transition-colors ${config.scraperEnabled ? "bg-accent" : "bg-muted/40"}`}><span className={`absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-white transition-transform ${config.scraperEnabled ? "translate-x-5" : "translate-x-0"}`} /></button>
+        </div>
+        <div className="mt-4 flex items-center justify-between gap-4 border-t border-border/50 pt-4">
+          <div><div className="text-sm font-medium text-foreground">启用成人向刮削源</div><p className="mt-1 text-xs leading-5 text-muted">默认关闭。开启后才会使用 Bika / 禁漫等成人向元数据来源，结果会标记为成人内容。</p></div>
+          <button type="button" role="switch" aria-label="启用成人向刮削源" aria-checked={config.adultSourcesEnabled} onClick={() => update("adultSourcesEnabled", !config.adultSourcesEnabled)} className={`relative h-6 w-11 shrink-0 rounded-full transition-colors ${config.adultSourcesEnabled ? "bg-accent" : "bg-muted/40"}`}><span className={`absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-white transition-transform ${config.adultSourcesEnabled ? "translate-x-5" : "translate-x-0"}`} /></button>
         </div>
         <label className="mt-5 block text-sm text-foreground" htmlFor="metadata-language">
           <span className="flex items-center gap-2"><Languages className="h-4 w-4 text-muted" />元数据默认语言</span>

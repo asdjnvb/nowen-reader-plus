@@ -93,6 +93,7 @@ function notifyComicsLoadError(message: string) {
  */
 export function useComics(options?: {
   search?: string;
+  author?: string;
   tags?: string[];
   favoritesOnly?: boolean;
   sortBy?: string;
@@ -127,6 +128,7 @@ export function useComics(options?: {
 
     const params = new URLSearchParams();
     if (options?.search) params.set("search", options.search);
+    if (options?.author) params.set("author", options.author);
     if (options?.tags?.length) params.set("tags", options.tags.join(","));
     if (options?.favoritesOnly) params.set("favorites", "true");
     if (options?.sortBy) params.set("sortBy", options.sortBy);
@@ -212,7 +214,7 @@ export function useComics(options?: {
         setFetching(false);
       }
     }
-  }, [options?.search, JSON.stringify(options?.tags), options?.favoritesOnly, options?.sortBy, options?.sortOrder, options?.page, options?.pageSize, options?.category, options?.contentType, options?.excludeGrouped, options?.seriesView, options?.readingStatus, options?.uncategorized, options?.untagged, JSON.stringify(options?.libraryIds ?? []), options?.directoryPath]);
+  }, [options?.search, options?.author, JSON.stringify(options?.tags), options?.favoritesOnly, options?.sortBy, options?.sortOrder, options?.page, options?.pageSize, options?.category, options?.contentType, options?.excludeGrouped, options?.seriesView, options?.readingStatus, options?.uncategorized, options?.untagged, JSON.stringify(options?.libraryIds ?? []), options?.directoryPath]);
 
   useEffect(() => {
     fetchComics();

@@ -48,6 +48,8 @@ import { useAuth } from "@/lib/auth-context";
 import { apiPath } from "@/lib/base-path";
 import { useAIStatus } from "@/hooks/useAIStatus";
 import { useScraperStore } from "@/hooks/useScraperStore";
+import { useSiteSettings } from "@/hooks/useSiteSettings";
+import { ADULT_COMIC_SOURCES } from "@/lib/metadata-sources";
 import { GroupMetadataSearch } from "@/components/GroupMetadataSearch";
 import GroupDetailPanel from "@/components/GroupDetailPanel";
 import {
@@ -155,6 +157,7 @@ export default function ScraperPage() {
   const router = useRouter();
   const t = useTranslation();
   const { user } = useAuth();
+  const { adultSourcesEnabled } = useSiteSettings();
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const scraperT = (t as any).scraper || {};
 
@@ -1970,6 +1973,7 @@ export default function ScraperPage() {
                     { id: "mangadex", name: "MangaDex", icon: "📖" },
                     { id: "mangaupdates", name: "MangaUpdates", icon: "📋" },
                     { id: "kitsu", name: "Kitsu", icon: "🦊" },
+                    ...(adultSourcesEnabled ? ADULT_COMIC_SOURCES : []),
                   ].map((src) => (
                     <button
                       key={src.id}

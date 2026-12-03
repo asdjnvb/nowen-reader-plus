@@ -3,6 +3,8 @@
 import React, { useState, useCallback, useEffect } from "react";
 import { useTranslation, useLocale } from "@/lib/i18n";
 import { apiPath } from "@/lib/base-path";
+import { ADULT_COMIC_SOURCES } from "@/lib/metadata-sources";
+import { useSiteSettings } from "@/hooks/useSiteSettings";
 import {
   Search,
   Download,
@@ -94,13 +96,14 @@ export function GroupMetadataSearch({
 }: Props) {
   const t = useTranslation();
   const { locale } = useLocale();
+  const { adultSourcesEnabled } = useSiteSettings();
   const targetPath = seriesId
     ? `/api/series/${encodeURIComponent(seriesId)}`
     : `/api/groups/${groupId}`;
 
   // 根据内容类型选择数据源
   const isNovel = contentType === "novel";
-  const availableSources = isNovel ? NOVEL_SOURCES : COMIC_SOURCES;
+  const availableSources = isNovel ? NOVEL_SOURCES : (adultSourcesEnabled ? [...COMIC_SOURCES, ...ADULT_COMIC_SOURCES] : COMIC_SOURCES);
   const defaultSources = isNovel ? DEFAULT_NOVEL_SOURCES : DEFAULT_COMIC_SOURCES;
   const effectiveContentType = isNovel ? "novel" : "comic";
 

@@ -15,6 +15,7 @@ import (
 	"github.com/nowen-reader/nowen-reader/internal/middleware"
 	"github.com/nowen-reader/nowen-reader/internal/model"
 	"github.com/nowen-reader/nowen-reader/internal/service"
+	"github.com/nowen-reader/nowen-reader/internal/source"
 	"github.com/nowen-reader/nowen-reader/internal/store"
 )
 
@@ -69,6 +70,7 @@ func (h *ComicHandler) ListComics(c *gin.Context) {
 
 	result, err := store.GetAllComics(store.ComicListOptions{
 		Search:           search,
+		Author:           c.Query("author"),
 		Tags:             tags,
 		FavoritesOnly:    favoritesOnly,
 		SortBy:           sortBy,
@@ -85,7 +87,7 @@ func (h *ComicHandler) ListComics(c *gin.Context) {
 		DirectoryPath:    scope.DirectoryPath,
 		Uncategorized:    c.Query("uncategorized") == "true",
 		Untagged:         c.Query("untagged") == "true",
-		SeriesView:    seriesView,
+		SeriesView:       seriesView,
 	})
 	if err != nil {
 		log.Printf("[API] ListComics error: %v (sortBy=%s, contentType=%s, readingStatus=%s)",
@@ -104,6 +106,9 @@ func (h *ComicHandler) ListComics(c *gin.Context) {
 
 func (h *ComicHandler) GetComic(c *gin.Context) {
 	id := c.Param("id")
+	if source.IsVirtualID(id) && !ensureOnlineComic(c, id) {
+		return
+	}
 	// 书库权限校验
 	if err := checkComicAccess(c, id); err != nil {
 		return

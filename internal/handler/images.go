@@ -15,6 +15,7 @@ import (
 	"github.com/nowen-reader/nowen-reader/internal/archive"
 	"github.com/nowen-reader/nowen-reader/internal/config"
 	"github.com/nowen-reader/nowen-reader/internal/service"
+	"github.com/nowen-reader/nowen-reader/internal/source"
 	"github.com/nowen-reader/nowen-reader/internal/store"
 )
 
@@ -22,6 +23,14 @@ import (
 // checkComicAccess 验证当前用户是否有权访问指定漫画（canView）。
 // 返回 nil 表示有权访问；否则已写入 401/403 响应。
 func checkComicAccess(c *gin.Context, comicID string) error {
+	// Online books are gated by source availability/adult policy instead of
+	// library permissions; the source registry already enforces login state.
+	if source.IsVirtualID(comicID) {
+		if _, _, ok := onlineAccess(c, comicID); !ok {
+			return fmt.Errorf("online source access denied")
+		}
+		return nil
+	}
 	uid := getUserID(c)
 	if uid == "" {
 		return nil // 单用户模式兼容
@@ -206,6 +215,11 @@ func (h *ImageHandler) GetPageImage(c *gin.Context) {
 		return
 	}
 
+	if source.IsVirtualID(id) {
+		serveOnlinePageImage(c, id, pageIndex)
+		return
+	}
+
 	// Verify comic exists
 	comic, err := store.GetComicByID(id)
 	if err != nil || comic == nil {
@@ -270,6 +284,11 @@ func setThumbnailCacheHeaders(c *gin.Context, etag string) {
 
 func (h *ImageHandler) GetThumbnail(c *gin.Context) {
 	id := c.Param("id")
+
+	if source.IsVirtualID(id) {
+		serveOnlineThumbnail(c, id)
+		return
+	}
 
 	// 合集封面：ID 以 "group_" 前缀开头时，走合集封面缓存逻辑
 	if strings.HasPrefix(id, "group_") {
@@ -727,6 +746,11 @@ func (h *ImageHandler) GetChapterContent(c *gin.Context) {
 	chapterIndex, err := strconv.Atoi(chapterIndexStr)
 	if err != nil || chapterIndex < 0 {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid chapter index"})
+		return
+	}
+
+	if source.IsVirtualID(id) {
+		serveOnlineChapter(c, id, chapterIndex)
 		return
 	}
 

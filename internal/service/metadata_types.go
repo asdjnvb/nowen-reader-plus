@@ -17,6 +17,13 @@ type ComicMetadata struct {
 	CoverURL    string `json:"coverUrl,omitempty"`
 	Source      string `json:"source"`
 
+	// NSFW marks results from成人向 sources so callers can apply content gating.
+	NSFW bool `json:"nsfw,omitempty"`
+
+	// SourceURL is the original album/book page, used by adapters that enrich
+	// search hits with a second request.
+	SourceURL string `json:"sourceUrl,omitempty"`
+
 	// External rating from scraping sources
 	ExternalRating          *float64   `json:"externalRating,omitempty"`       // 外部评分原始分数
 	ExternalRatingMax       *float64   `json:"externalRatingMax,omitempty"`    // 满分值（如 10, 100）
