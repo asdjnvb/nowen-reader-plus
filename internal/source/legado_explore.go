@@ -29,20 +29,26 @@ func (p *LegadoProvider) Explore(ctx context.Context, categoryURL string, page i
 	// and several alternative URLs. Keeping the options inside the URL makes the
 	// request 404 on every site that uses that syntax.
 	var target string
+	var opts RequestOptions
 	for _, candidate := range strings.FieldsFunc(categoryURL, func(r rune) bool { return r == '\n' || r == '|' }) {
 		candidate = strings.TrimSpace(candidate)
 		if candidate == "" {
 			continue
 		}
-		target = p.resolve(stripRequestOptions(fillTemplate(candidate, "", page)))
+		parsed, requestOptions := splitURLAndOptions(fillTemplateWithBase(candidate, "", page, p.source.BookSourceURL))
+		target = p.resolve(parsed)
 		if target != "" {
+			opts = requestOptions
+			if opts.Method == "POST" {
+				opts.Body = fillRequestTemplate(opts.Body, "", page)
+			}
 			break
 		}
 	}
 	if target == "" {
 		return nil, fmt.Errorf("explore URL is required")
 	}
-	listCtx, err := p.fetchAndContext(ctx, target, p.source.BookSourceURL)
+	listCtx, err := p.fetchWithOptions(ctx, target, p.source.BookSourceURL, opts)
 	if err != nil {
 		return nil, err
 	}

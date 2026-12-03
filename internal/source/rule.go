@@ -261,7 +261,27 @@ func queryCSS(rule string, ctx *evalContext) ruleResult {
 	for _, node := range nodes {
 		result = append(result, nodeContent(node, getter))
 	}
-	return result
+	return pruneEmptyAttributeValues(result, getter)
+}
+
+// pruneEmptyAttributeValues drops the empty slots an attribute getter leaves
+// behind. A step such as "tag.a@text.下一页@href" matches both the wrapping
+// <span> and the <a> inside it; the span has no href, and keeping its empty
+// value made "the first value" empty, hiding the real link — which is how a
+// paginated chapter looked truncated.
+func pruneEmptyAttributeValues(values ruleResult, getter string) ruleResult {
+	switch strings.ToLower(getter) {
+	case "href", "src", "content", "value":
+	default:
+		return values
+	}
+	pruned := make(ruleResult, 0, len(values))
+	for _, value := range values {
+		if strings.TrimSpace(value) != "" {
+			pruned = append(pruned, value)
+		}
+	}
+	return pruned
 }
 
 // splitAttributeStep separates "selector@getter" from a CSS/XPath rule.
@@ -302,6 +322,9 @@ func queryXPath(rule string, ctx *evalContext) ruleResult {
 			continue
 		}
 		result = append(result, nodeContent(node, "html"))
+	}
+	if attributePath {
+		return pruneEmptyAttributeValues(result, "href")
 	}
 	return result
 }
@@ -386,6 +409,17 @@ func queryDefault(rule string, ctx *evalContext) ruleResult {
 		if step == "" {
 			continue
 		}
+		// "text.下一页" selects the element carrying that label. It has to match
+		// the current node itself, not only its descendants: a step chain like
+		// "class.prenext@tag.a@text.下一页@href" starts from the <a> elements,
+		// and the label lives in their own text.
+		if needle, ok := textStepNeedle(step); ok {
+			nodes = collectTextMatches(nodes, needle)
+			if len(nodes) == 0 {
+				return nil
+			}
+			continue
+		}
 		selector, err := defaultStepSelector(step)
 		if err != nil {
 			return nil
@@ -403,7 +437,41 @@ func queryDefault(rule string, ctx *evalContext) ruleResult {
 	for _, node := range nodes {
 		result = append(result, nodeContent(node, getter))
 	}
-	return result
+	return pruneEmptyAttributeValues(result, getter)
+}
+
+// textStepNeedle reports whether a JSOUP step is the "text.SUBSTRING" form and
+// returns the substring to look for.
+func textStepNeedle(step string) (string, bool) {
+	if len(step) <= len("text.") || !strings.EqualFold(step[:len("text.")], "text.") {
+		return "", false
+	}
+	needle := strings.TrimSpace(step[len("text."):])
+	if needle == "" {
+		return "", false
+	}
+	return needle, true
+}
+
+// collectTextMatches returns every element in the given subtrees (including the
+// node itself) whose text contains needle, in document order.
+func collectTextMatches(nodes []*html.Node, needle string) []*html.Node {
+	var matched []*html.Node
+	var walk func(*html.Node)
+	walk = func(node *html.Node) {
+		if node.Type == html.ElementNode && strings.Contains(textContent(node), needle) {
+			matched = append(matched, node)
+		}
+		for child := node.FirstChild; child != nil; child = child.NextSibling {
+			if child.Type == html.ElementNode {
+				walk(child)
+			}
+		}
+	}
+	for _, node := range nodes {
+		walk(node)
+	}
+	return matched
 }
 
 func isContentGetter(step string) bool {
@@ -581,11 +649,41 @@ func resolveURL(base, ref string) string {
 	return baseURL.ResolveReference(refURL).String()
 }
 
-// fillTemplate replaces {{key}}/{{page}} placeholders used in search/explore URLs.
+// templateExpression matches a {{...}} placeholder inside a URL or body.
+var templateExpression = regexp.MustCompile(`\{\{([^{}]*)\}\}`)
+
+// fillTemplate expands the placeholders Legado allows in URLs and request
+// bodies. Besides {{key}}/{{page}} sources routinely write the Java wrappers
+// ({{java.encodeURI(key)}}) and {{baseUrl}}; leaving those literal produced a
+// request URL that no site could answer, which read as "this source is broken".
 func fillTemplate(raw, query string, page int) string {
-	replacer := strings.NewReplacer(
-		"{{key}}", url.QueryEscape(query),
-		"{{page}}", strconv.Itoa(page),
-	)
-	return replacer.Replace(raw)
+	return fillTemplateWithBase(raw, query, page, "")
+}
+
+// fillTemplateWithBase is fillTemplate plus the source's own base URL.
+func fillTemplateWithBase(raw, query string, page int, baseURL string) string {
+	if raw == "" || !strings.Contains(raw, "{{") {
+		return raw
+	}
+	return templateExpression.ReplaceAllStringFunc(raw, func(expression string) string {
+		inner := strings.TrimSpace(expression[2 : len(expression)-2])
+		switch {
+		case inner == "key":
+			return url.QueryEscape(query)
+		case inner == "page":
+			return strconv.Itoa(page)
+		case inner == "baseUrl":
+			return strings.TrimRight(baseURL, "/")
+		case strings.EqualFold(inner, "java.encodeURI(key)"):
+			return url.QueryEscape(query)
+		case strings.EqualFold(inner, "java.encodeURIComponent(key)"):
+			return strings.ReplaceAll(url.QueryEscape(query), "+", "%20")
+		case strings.EqualFold(inner, "page+1"), strings.EqualFold(inner, "java.page+1"):
+			return strconv.Itoa(page + 1)
+		default:
+			// Unknown expression (usually a JS call we cannot run): keep it
+			// untouched so the caller still sees the original rule text.
+			return expression
+		}
+	})
 }

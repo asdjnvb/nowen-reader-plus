@@ -38,6 +38,77 @@ var junkScriptText = regexp.MustCompile(`(?is)^\s*(?:window|document|var|let|con
 // number differently ("第一章" vs "第1章").
 var leadingHeadingPattern = regexp.MustCompile(`^\s*(?:第\s*[0-9零〇一二三四五六七八九十百千两]+\s*[章节回卷篇]|(?i:chapter)\s*\d+|[楔序]子|序章|引子|尾声|后记)\s*`)
 
+// cleanContinuationPage tidies page 2..n of a chapter that is split over
+// several URLs. Those pages usually repeat neither the heading nor the junk,
+// but the "next page" navigation link ends up as a leading line ("下一页"),
+// and some sites do repeat the heading, which would then sit in the middle of
+// the paragraph stream.
+func cleanContinuationPage(body string) string {
+	trimmed := strings.TrimSpace(body)
+	if trimmed == "" {
+		return ""
+	}
+	if !strings.Contains(trimmed, "<") {
+		return dropLeadingNavigation(trimmed)
+	}
+	root, ok := parseChapterRoot(trimmed)
+	if !ok {
+		return trimmed
+	}
+	dropJunkChapterNodes(root)
+	for attempt := 0; attempt < 2; attempt++ {
+		target := firstTextCarrier(root)
+		if target == nil {
+			break
+		}
+		text := strings.TrimSpace(textContent(target))
+		if text == "" {
+			break
+		}
+		if !isChapterHeadingLine(text, "") && !isNavigationLine(text) {
+			break
+		}
+		if target.Parent != nil {
+			target.Parent.RemoveChild(target)
+		}
+	}
+	var builder strings.Builder
+	for child := root.FirstChild; child != nil; child = child.NextSibling {
+		builder.WriteString(renderNode(child))
+	}
+	return strings.TrimSpace(builder.String())
+}
+
+// dropLeadingNavigation removes the "下一页"/"本章未完" line that opens a
+// continuation page in plain-text chapters.
+func dropLeadingNavigation(body string) string {
+	lines := strings.Split(body, "\n")
+	for i, line := range lines {
+		value := strings.TrimSpace(line)
+		if value == "" {
+			continue
+		}
+		if !isNavigationLine(value) {
+			return strings.TrimSpace(strings.Join(lines[i:], "\n"))
+		}
+	}
+	return ""
+}
+
+// navigationText lists the page-turn labels sources leave inside the text.
+var navigationText = map[string]bool{
+	"下一页": true, "下页": true, "下一章": true, "上一章": true, "上一页": true,
+	"返回目录": true, "目录": true, "加入书签": true, "投推荐票": true,
+	"本章未完，请点击下一页继续阅读": true, "本章未完，请点击下一页继续阅读全文": true,
+	"本章未完，点击下一页继续阅读": true, "点击下一页继续阅读": true,
+}
+
+func isNavigationLine(text string) bool {
+	value := strings.TrimSpace(text)
+	value = strings.Trim(value, "【】[]《》()（）-—_ ")
+	return navigationText[value]
+}
+
 // CleanChapterBody drops the duplicated chapter heading and the markup junk that
 // sources prepend to a chapter. It never returns an empty body: if stripping
 // would leave nothing readable the original text is kept.

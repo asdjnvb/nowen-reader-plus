@@ -77,6 +77,21 @@ func Fetch(ctx context.Context, rawURL, referer string, maxBytes int64) ([]byte,
 // FetchWithHeaders is Fetch with per-source headers (Legado's "header" field).
 // Custom headers are applied last so a source can override the default UA.
 func FetchWithHeaders(ctx context.Context, rawURL, referer string, maxBytes int64, headers map[string]string) ([]byte, string, error) {
+	return FetchWithOptions(ctx, rawURL, referer, maxBytes, headers, RequestOptions{})
+}
+
+// RequestOptions mirrors the ",{...}" suffix Legado allows after a rule URL.
+// Plenty of sources only answer a POST search, and the body carries the
+// {{key}}/{{page}} placeholders exactly like the URL does.
+type RequestOptions struct {
+	Method  string
+	Body    string
+	Headers map[string]string
+}
+
+// FetchWithOptions performs the request described by opts. A GET with no
+// options behaves exactly like FetchWithHeaders.
+func FetchWithOptions(ctx context.Context, rawURL, referer string, maxBytes int64, headers map[string]string, opts RequestOptions) ([]byte, string, error) {
 	if err := assertPublicHost(rawURL); err != nil {
 		return nil, "", err
 	}
@@ -89,7 +104,13 @@ func FetchWithHeaders(ctx context.Context, rawURL, referer string, maxBytes int6
 			return assertPublicHost(req.URL.String())
 		},
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+	method := http.MethodGet
+	var body io.Reader
+	if strings.EqualFold(strings.TrimSpace(opts.Method), http.MethodPost) {
+		method = http.MethodPost
+		body = strings.NewReader(opts.Body)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, rawURL, body)
 	if err != nil {
 		return nil, "", err
 	}
@@ -102,6 +123,15 @@ func FetchWithHeaders(ctx context.Context, rawURL, referer string, maxBytes int6
 			continue
 		}
 		req.Header.Set(name, value)
+	}
+	for name, value := range opts.Headers {
+		if strings.TrimSpace(name) == "" {
+			continue
+		}
+		req.Header.Set(name, value)
+	}
+	if method == http.MethodPost && req.Header.Get("Content-Type") == "" {
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	}
 	resp, err := client.Do(req)
 	if err != nil {

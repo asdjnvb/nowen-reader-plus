@@ -115,37 +115,57 @@ func guessContentType(parent *evalContext, raw string) string {
 
 // fetchAndContext fetches the URL (treating a URL-like rule as the address)
 // and returns the parsed evaluation context. Legado rules can also embed a
-// URL with a JSON request options suffix; only the leading URL is used.
+// ",{...}" request description (method/body/headers); it is honoured here so
+// every rule-driven request benefits, not just search.
 func (p *LegadoProvider) fetchAndContext(ctx context.Context, rawURL, referer string) (*evalContext, error) {
-	target := p.resolve(stripRequestOptions(rawURL))
-	data, contentType, err := FetchWithHeaders(ctx, target, referer, DefaultMaxPageBytes, p.headers)
+	return p.fetchAndContextWith(ctx, rawURL, referer, "", 0)
+}
+
+// fetchAndContextWith also expands {{key}}/{{page}} inside a POST body.
+func (p *LegadoProvider) fetchAndContextWith(ctx context.Context, rawURL, referer, query string, page int) (*evalContext, error) {
+	target, opts := splitURLAndOptions(rawURL)
+	if target == "" {
+		return nil, fmt.Errorf("empty request URL")
+	}
+	if opts.Method == "POST" {
+		opts.Body = fillRequestTemplate(opts.Body, query, page)
+	}
+	resolved := p.resolve(target)
+	data, contentType, err := FetchWithOptions(ctx, resolved, referer, DefaultMaxPageBytes, p.headers, opts)
 	if err != nil {
 		return nil, err
 	}
-	return newEvalContext(contentType, string(data), target), nil
+	return newEvalContext(contentType, string(data), resolved), nil
 }
 
 // stripRequestOptions removes Legado's ",{...}" request-option suffix.
 func stripRequestOptions(raw string) string {
-	if idx := strings.Index(raw, ",{"); idx > 0 {
-		return raw[:idx]
-	}
-	return raw
+	target, _ := splitURLAndOptions(raw)
+	return target
 }
 
-func (p *LegadoProvider) searchURL(query string, page int) (string, error) {
+// searchRequest resolves the search URL for this page, keeping the request
+// options (POST body/headers) the source declared after the URL.
+func (p *LegadoProvider) searchRequest(query string, page int) (string, RequestOptions, error) {
 	raw := strings.TrimSpace(p.source.SearchURL)
 	if raw == "" {
-		return "", fmt.Errorf("source does not support search")
+		return "", RequestOptions{}, fmt.Errorf("source does not support search")
 	}
-	// A source may define several URLs separated by "||" or newlines.
+	// A source may define several URLs separated by "||" or newlines; the first
+	// usable one wins, exactly like Legado's sequential fallback.
 	for _, candidate := range strings.FieldsFunc(raw, func(r rune) bool { return r == '\n' || r == '|' }) {
 		candidate = strings.TrimSpace(candidate)
-		if candidate != "" {
-			return p.resolve(fillTemplate(candidate, query, page)), nil
+		if candidate == "" {
+			continue
 		}
+		target, opts := splitURLAndOptions(candidate)
+		target = p.resolve(fillTemplateWithBase(target, query, page, p.source.BookSourceURL))
+		if opts.Method == "POST" {
+			opts.Body = fillRequestTemplate(opts.Body, query, page)
+		}
+		return target, opts, nil
 	}
-	return "", fmt.Errorf("no usable search URL")
+	return "", RequestOptions{}, fmt.Errorf("no usable search URL")
 }
 
 func (p *LegadoProvider) parseBooks(listCtx *evalContext, listRule string, rules LegadoRuleSearch, page int) []Book {
@@ -205,11 +225,11 @@ func (p *LegadoProvider) parseBooks(listCtx *evalContext, listRule string, rules
 }
 
 func (p *LegadoProvider) Search(ctx context.Context, query string, page int) ([]Book, error) {
-	searchURL, err := p.searchURL(query, page)
+	searchURL, opts, err := p.searchRequest(query, page)
 	if err != nil {
 		return nil, err
 	}
-	listCtx, err := p.fetchAndContext(ctx, searchURL, p.source.BookSourceURL)
+	listCtx, err := p.fetchWithOptions(ctx, searchURL, p.source.BookSourceURL, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -218,6 +238,15 @@ func (p *LegadoProvider) Search(ctx context.Context, query string, page int) ([]
 		return nil, fmt.Errorf("no books found")
 	}
 	return books, nil
+}
+
+// fetchWithOptions runs one request whose options were resolved by the caller.
+func (p *LegadoProvider) fetchWithOptions(ctx context.Context, target, referer string, opts RequestOptions) (*evalContext, error) {
+	data, contentType, err := FetchWithOptions(ctx, target, referer, DefaultMaxPageBytes, p.headers, opts)
+	if err != nil {
+		return nil, err
+	}
+	return newEvalContext(contentType, string(data), target), nil
 }
 
 func (p *LegadoProvider) Detail(ctx context.Context, ref string) (*Book, error) {
@@ -334,33 +363,131 @@ func (p *LegadoProvider) Manifest(ctx context.Context, ref string) (*Manifest, e
 		return nil, err
 	}
 	rules := p.source.RuleToc
-	items := queryRule(rules.ChapterList, tocCtx)
-	if len(items) == 0 {
+	manifest := &Manifest{}
+	seen := make(map[string]bool)
+	// Long books are split across several catalog pages; nextTocUrl names the
+	// pages that follow. Without following it the shelf silently stopped at the
+	// first page's worth of chapters (often 20-100 out of thousands).
+	//
+	// nextTocUrl frequently points at the pagination box rather than "the next
+	// page" ("class.gr@href" yields 上一页/下一页/页码 all at once), so every URL
+	// it produces is queued and visited exactly once.
+	type tocPage struct {
+		ctx *evalContext
+		url string
+	}
+	queue := []tocPage{{ctx: tocCtx, url: tocURL}}
+	visited := map[string]bool{tocURL: true}
+	for len(queue) > 0 && len(visited) <= maxTocPages {
+		page := queue[0]
+		queue = queue[1:]
+		items := queryRule(rules.ChapterList, page.ctx)
+		if len(items) == 0 && len(manifest.Items) == 0 && len(queue) == 0 {
+			return nil, fmt.Errorf("no chapters found")
+		}
+		for _, item := range items {
+			child := itemContext(page.ctx, item)
+			name := queryRule(rules.ChapterName, child).first()
+			if name == "" {
+				name = queryRule("@css:a@text", child).first()
+			}
+			if name == "" {
+				name = fmt.Sprintf("第%d章", len(manifest.Items)+1)
+			}
+			chapterRef := queryRule(rules.ChapterURL, child).first()
+			if chapterRef == "" {
+				chapterRef = queryRule("@css:a@href", child).first()
+			}
+			resolved := p.resolve(chapterRef)
+			if resolved != "" && seen[resolved] {
+				continue
+			}
+			if resolved != "" {
+				seen[resolved] = true
+			}
+			manifest.Items = append(manifest.Items, ManifestItem{
+				Seq:   len(manifest.Items) + 1,
+				ID:    strconv.Itoa(len(manifest.Items)),
+				Title: strings.TrimSpace(name),
+				Ref:   resolved,
+				Kind:  "chapter",
+			})
+		}
+		for _, next := range p.nextPageURLs(rules.NextTocURL, page.ctx, page.url) {
+			if visited[next] {
+				continue
+			}
+			visited[next] = true
+			nextCtx, nextErr := p.fetchAndContext(ctx, next, bookRef)
+			if nextErr != nil {
+				// Page one is still a valid catalog; a broken later page must
+				// not throw the whole book away.
+				continue
+			}
+			queue = append(queue, tocPage{ctx: nextCtx, url: next})
+		}
+	}
+	if len(manifest.Items) == 0 {
 		return nil, fmt.Errorf("no chapters found")
 	}
-	manifest := &Manifest{Items: make([]ManifestItem, 0, len(items))}
-	for i, item := range items {
-		child := itemContext(tocCtx, item)
-		name := queryRule(rules.ChapterName, child).first()
-		if name == "" {
-			name = queryRule("@css:a@text", child).first()
-		}
-		if name == "" {
-			name = fmt.Sprintf("第%d章", i+1)
-		}
-		chapterRef := queryRule(rules.ChapterURL, child).first()
-		if chapterRef == "" {
-			chapterRef = queryRule("@css:a@href", child).first()
-		}
-		manifest.Items = append(manifest.Items, ManifestItem{
-			Seq:   i + 1,
-			ID:    strconv.Itoa(i),
-			Title: strings.TrimSpace(name),
-			Ref:   p.resolve(chapterRef),
-			Kind:  "chapter",
-		})
-	}
 	return manifest, nil
+}
+
+// maxTocPages caps catalog pagination so a source whose "next page" rule
+// always answers with a link cannot spin forever.
+const maxTocPages = 40
+
+// nextPageURL evaluates a next-page rule (nextTocUrl/nextContentUrl) and
+// returns every URL it produces, resolved against the page that produced them.
+func (p *LegadoProvider) nextPageURLs(rule string, pageCtx *evalContext, currentURL string) []string {
+	rule = strings.TrimSpace(rule)
+	if rule == "" || pageCtx == nil {
+		return nil
+	}
+	var urls []string
+	for _, value := range queryRule(rule, pageCtx) {
+		target, _ := splitURLAndOptions(strings.TrimSpace(value))
+		target = strings.TrimSpace(target)
+		if target == "" {
+			continue
+		}
+		if resolved := p.resolveRelative(target, currentURL); resolved != "" {
+			urls = append(urls, resolved)
+		}
+	}
+	return urls
+}
+
+// nextPageURL returns only the first usable next-page address.
+func (p *LegadoProvider) nextPageURL(rule string, pageCtx *evalContext, currentURL string) string {
+	for _, candidate := range p.nextPageURLs(rule, pageCtx, currentURL) {
+		if candidate != "" && candidate != currentURL {
+			return candidate
+		}
+	}
+	return ""
+}
+
+// resolveRelative makes a rule result absolute against the page that produced
+// it, which matters because "next page" links are usually relative.
+func (p *LegadoProvider) resolveRelative(raw, base string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	if strings.HasPrefix(raw, "http://") || strings.HasPrefix(raw, "https://") {
+		return raw
+	}
+	reference, err := url.Parse(raw)
+	if err != nil {
+		return ""
+	}
+	if base != "" {
+		if baseURL, baseErr := url.Parse(base); baseErr == nil {
+			return baseURL.ResolveReference(reference).String()
+		}
+	}
+	return p.resolve(raw)
 }
 
 func (p *LegadoProvider) Content(ctx context.Context, bookRef, itemRef string) (*Content, error) {
@@ -378,6 +505,11 @@ func (p *LegadoProvider) Content(ctx context.Context, bookRef, itemRef string) (
 		return nil, fmt.Errorf("no content found")
 	}
 	body := strings.Join(values, "\n")
+	// Chapters split over several pages: ruleContent.nextContentUrl names the
+	// page that follows. Reading only the first page left the chapter visibly
+	// cut off mid-sentence, which is the most common "content is incomplete"
+	// report for online books.
+	body = p.appendContentPages(ctx, raw, body, contentCtx, target, p.resolve(bookRef))
 	// A comic source's content rule typically yields image URLs; detect them.
 	var images []string
 	for _, line := range strings.Split(body, "\n") {
@@ -403,6 +535,43 @@ func (p *LegadoProvider) Content(ctx context.Context, bookRef, itemRef string) (
 		mediaType = "text/html"
 	}
 	return &Content{Text: body, MediaType: mediaType}, nil
+}
+
+// maxContentPages caps how many pages one chapter may span. A source whose
+// "next page" rule keeps answering must not keep the request open forever.
+const maxContentPages = 20
+
+// appendContentPages follows ruleContent.nextContentUrl and appends every
+// following page to the chapter body, in order.
+func (p *LegadoProvider) appendContentPages(ctx context.Context, rule, body string, pageCtx *evalContext, pageURL, referer string) string {
+	nextRule := strings.TrimSpace(p.source.RuleContent.NextContentURL)
+	if nextRule == "" || pageCtx == nil {
+		return body
+	}
+	visited := map[string]bool{pageURL: true}
+	for page := 1; page < maxContentPages; page++ {
+		next := p.nextPageURL(nextRule, pageCtx, pageURL)
+		if next == "" || visited[next] {
+			return body
+		}
+		visited[next] = true
+		nextCtx, err := p.fetchAndContext(ctx, next, referer)
+		if err != nil {
+			return body
+		}
+		values := queryRule(rule, nextCtx)
+		if len(values) == 0 {
+			return body
+		}
+		extra := cleanContinuationPage(strings.Join(values, "\n"))
+		if strings.TrimSpace(extra) == "" {
+			return body
+		}
+		body = strings.TrimSpace(body) + "\n" + extra
+		pageCtx = nextCtx
+		pageURL = next
+	}
+	return body
 }
 
 func isImageURL(raw string) bool {
