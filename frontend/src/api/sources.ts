@@ -149,15 +149,36 @@ export interface OnlineBookDetail {
   instanceName: string;
   inLibrary: boolean;
   book: SourceBook;
-  alternatives: SourceHit[];
+  /** 详情接口不再做全源搜索；换源候选由 fetchOnlineAlternatives 单独获取。 */
+  alternatives?: SourceHit[];
   meta?: OnlineBookMeta | null;
   /** 上游详情抓取失败时为 true，此时 book 来自本地快照。 */
   stale?: boolean;
   warning?: string;
 }
 
-export async function fetchOnlineBook(virtualId: string): Promise<OnlineBookDetail> {
-  return apiClient.get<OnlineBookDetail>(`/api/sources/books/${encodeURIComponent(virtualId)}`);
+export async function fetchOnlineBook(virtualId: string, refresh = false): Promise<OnlineBookDetail> {
+  const suffix = refresh ? "?refresh=1" : "";
+  return apiClient.get<OnlineBookDetail>(`/api/sources/books/${encodeURIComponent(virtualId)}${suffix}`);
+}
+
+export interface OnlineAlternativesResult {
+  alternatives: SourceHit[];
+  instanceName?: string;
+  cachedAt?: string;
+}
+
+/** 只在用户点击「换源」时调用，服务端不会在打开书籍时执行全源搜索。 */
+export async function fetchOnlineAlternatives(
+  virtualId: string,
+  limit = 8,
+  refresh = false,
+): Promise<OnlineAlternativesResult> {
+  const params = new URLSearchParams({ limit: String(limit) });
+  if (refresh) params.set("refresh", "1");
+  return apiClient.get<OnlineAlternativesResult>(
+    `/api/sources/alternatives/${encodeURIComponent(virtualId)}?${params.toString()}`,
+  );
 }
 
 export async function fetchExploreCategories(id: string): Promise<ExploreCategory[]> {

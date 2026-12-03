@@ -16,6 +16,7 @@ import (
 // Manager wraps providers with policy checks and caching. HTTP handlers should
 // always go through it rather than calling a Provider directly.
 type Manager struct {
+	details   *Cache
 	manifests *Cache
 	contents  *Cache
 	images    *Cache
@@ -27,6 +28,7 @@ var DefaultManager = NewManager()
 func NewManager() *Manager {
 	root := filepath.Join(config.DataDir(), "source-cache")
 	return &Manager{
+		details:   NewCache(filepath.Join(root, "detail"), 30*time.Minute),
 		manifests: NewCache(filepath.Join(root, "manifest"), 30*time.Minute),
 		contents:  NewCache(filepath.Join(root, "content"), time.Hour),
 		images:    NewCache(filepath.Join(root, "image"), 12*time.Hour),
@@ -122,15 +124,42 @@ func (m *Manager) Explore(ctx context.Context, id string, categoryIndex, page in
 	return legado.Explore(ctx, categoryURL, page)
 }
 
+// Detail caches book metadata. A single reader page load asks for the same
+// book from three different handlers, so an uncached Detail meant three
+// separate upstream requests (5-15s each on slow sources).
 func (m *Manager) Detail(ctx context.Context, id, ref string) (*Book, error) {
-	_, provider, err := m.Resolve(id)
+	instance, provider, err := m.Resolve(id)
 	if err != nil {
 		return nil, err
 	}
 	if !Supports(provider, CapDetail) {
 		return nil, fmt.Errorf("source does not support detail")
 	}
-	return provider.Detail(ctx, ref)
+	key := cacheKindKey("detail", instance.ID, ref)
+	if data, ok := m.details.Get(key); ok {
+		var cached Book
+		if json.Unmarshal(data, &cached) == nil {
+			return &cached, nil
+		}
+	}
+	book, err := provider.Detail(ctx, ref)
+	if err != nil {
+		return nil, err
+	}
+	if data, err := json.Marshal(book); err == nil {
+		_ = m.details.Put(key, data)
+	}
+	return book, nil
+}
+
+// RefreshDetail bypasses the cache once, replacing a stale or broken snapshot.
+func (m *Manager) RefreshDetail(ctx context.Context, id, ref string) (*Book, error) {
+	instance, _, err := m.Resolve(id)
+	if err != nil {
+		return nil, err
+	}
+	_ = m.details.Delete(cacheKindKey("detail", instance.ID, ref))
+	return m.Detail(ctx, id, ref)
 }
 
 func (m *Manager) Manifest(ctx context.Context, id, ref string) (*Manifest, error) {
@@ -181,6 +210,17 @@ func (m *Manager) Content(ctx context.Context, id, bookRef, itemRef string) (*Co
 		_ = m.contents.Put(key, data)
 	}
 	return content, nil
+}
+
+// RefreshContent forces one upstream fetch for a chapter, dropping the cached
+// copy first. Used by the reader's "重新加载本章" action.
+func (m *Manager) RefreshContent(ctx context.Context, id, bookRef, itemRef string) (*Content, error) {
+	instance, _, err := m.Resolve(id)
+	if err != nil {
+		return nil, err
+	}
+	_ = m.contents.Delete(cacheKindKey("content", instance.ID, bookRef, itemRef))
+	return m.Content(ctx, id, bookRef, itemRef)
 }
 
 func imageHostAllowed(instance Instance, rawURL string) bool {
@@ -255,10 +295,12 @@ func imageMediaType(data []byte) string {
 
 // CacheStats exposes cache size for the admin API.
 func (m *Manager) CacheStats() map[string]interface{} {
+	details, detailBytes := m.details.Stats()
 	manifests, manifestBytes := m.manifests.Stats()
 	contents, contentBytes := m.contents.Stats()
 	images, imageBytes := m.images.Stats()
 	return map[string]interface{}{
+		"details":   map[string]interface{}{"entries": details, "bytes": detailBytes},
 		"manifests": map[string]interface{}{"entries": manifests, "bytes": manifestBytes},
 		"contents":  map[string]interface{}{"entries": contents, "bytes": contentBytes},
 		"images":    map[string]interface{}{"entries": images, "bytes": imageBytes},
@@ -267,7 +309,7 @@ func (m *Manager) CacheStats() map[string]interface{} {
 
 // ClearCache drops all cached online content.
 func (m *Manager) ClearCache() error {
-	for _, cache := range []*Cache{m.manifests, m.contents, m.images} {
+	for _, cache := range []*Cache{m.details, m.manifests, m.contents, m.images} {
 		if err := cache.Clear(); err != nil {
 			return err
 		}

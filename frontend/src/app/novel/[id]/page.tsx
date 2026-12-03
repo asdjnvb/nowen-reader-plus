@@ -22,7 +22,7 @@ import type { ReaderTheme } from "@/components/reader/ReaderToolbar";
 import AIChatPanel from "@/components/reader/AIChatPanel";
 import { useAIStatus } from "@/hooks/useAIStatus";
 import { useReadingActivity } from "@/hooks/useReadingActivity";
-import { fetchOnlineBook, type SourceHit } from "@/api/sources";
+import { fetchOnlineAlternatives, type SourceHit } from "@/api/sources";
 import { isOnlineComicId, onlineComicId } from "@/lib/online-id";
 
 export default function NovelReaderPage() {
@@ -85,6 +85,8 @@ export default function NovelReaderPage() {
   const [showSourcesPanel, setShowSourcesPanel] = useState(false);
   const [alternatives, setAlternatives] = useState<SourceHit[]>([]);
   const [sourcesLoading, setSourcesLoading] = useState(false);
+  const [sourcesLoaded, setSourcesLoaded] = useState(false);
+  const [sourcesError, setSourcesError] = useState("");
   const [currentSourceName, setCurrentSourceName] = useState("");
   // TTS 和 自动翻页状态（仅用于工具栏按钮状态同步）
   const [isTTSPlaying, setIsTTSPlaying] = useState(false);
@@ -167,33 +169,39 @@ export default function NovelReaderPage() {
     }
   }, [comicDetail, comicId, totalChapters, updatePositionRatio]);
 
-  // 在线书：加载其它书源的同名同作者版本，供阅读页直接切换。
+  // 在线书：换源只在用户点击「换源」时查询，打开书籍不再触发全源搜索。
   useEffect(() => {
-    if (!isOnlineComicId(comicId)) {
-      setAlternatives([]);
-      return;
-    }
-    let cancelled = false;
-    setSourcesLoading(true);
-    fetchOnlineBook(comicId)
-      .then((detail) => {
-        if (cancelled) return;
-        setAlternatives(detail.alternatives || []);
-        setCurrentSourceName(detail.instanceName || "");
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setAlternatives([]);
-          setCurrentSourceName("");
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setSourcesLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
+    setAlternatives([]);
+    setSourcesLoaded(false);
+    setSourcesError("");
+    setCurrentSourceName("");
   }, [comicId]);
+
+  const loadAlternatives = useCallback(
+    async (force = false) => {
+      if (!isOnlineComicId(comicId) || sourcesLoading) return;
+      if (sourcesLoaded && !force) return;
+      setSourcesLoading(true);
+      setSourcesError("");
+      try {
+        const result = await fetchOnlineAlternatives(comicId, 8, force);
+        setAlternatives(result.alternatives || []);
+        setCurrentSourceName(result.instanceName || "");
+        setSourcesLoaded(true);
+      } catch (error) {
+        setAlternatives([]);
+        setSourcesError(error instanceof Error ? error.message : "查找其它书源失败");
+      } finally {
+        setSourcesLoading(false);
+      }
+    },
+    [comicId, sourcesLoaded, sourcesLoading],
+  );
+
+  const openSourcesPanel = useCallback(() => {
+    setShowSourcesPanel(true);
+    void loadAlternatives();
+  }, [loadAlternatives]);
 
   // 换源：保持当前章节与阅读比例，跳到另一个书源的同一部作品。
   const handleSwitchSource = useCallback(
@@ -483,8 +491,9 @@ export default function NovelReaderPage() {
         onShowInfo={() => setShowInfoPanel(true)}
         onShowTOC={() => setShowTOC(true)}
         onShowSettings={() => setShowSettingsPanel(true)}
-        onShowSources={isOnlineComicId(comicId) ? () => setShowSourcesPanel(true) : undefined}
+        onShowSources={isOnlineComicId(comicId) ? openSourcesPanel : undefined}
         sourceCount={alternatives.length}
+        onReloadChapter={() => window.dispatchEvent(new CustomEvent("novel-reload-chapter"))}
         onShowBookmarks={() => {
           setShowTOC(true);
           // 利用自定义事件通知 TextReaderView 切换到书签Tab
@@ -543,12 +552,32 @@ export default function NovelReaderPage() {
             </p>
             {sourcesLoading ? (
               <div className="flex items-center justify-center gap-2 py-8 text-xs text-white/50">
-                <Loader2 className="h-4 w-4 animate-spin" /> 正在查找其它书源…
+                <Loader2 className="h-4 w-4 animate-spin" /> 正在查找其它书源，最多等待 15 秒…
               </div>
-            ) : alternatives.length === 0 ? (
+            ) : sourcesError ? (
+              <div className="rounded-lg border border-rose-500/30 px-4 py-6 text-center text-xs text-rose-300">
+                <p>{sourcesError}</p>
+                <button
+                  onClick={() => void loadAlternatives(true)}
+                  className="mt-3 rounded-lg bg-accent px-3 py-1.5 text-white"
+                >
+                  重试
+                </button>
+              </div>
+            ) : !sourcesLoaded ? (
               <p className="rounded-lg border border-dashed border-white/15 px-4 py-6 text-center text-xs text-white/40">
-                没有找到其它书源的同名同作者版本
+                换源搜索只会在打开此面板时执行，不会影响打开书籍的速度。
               </p>
+            ) : alternatives.length === 0 ? (
+              <div className="rounded-lg border border-dashed border-white/15 px-4 py-6 text-center text-xs text-white/40">
+                <p>没有找到其它书源的同名同作者版本</p>
+                <button
+                  onClick={() => void loadAlternatives(true)}
+                  className="mt-3 rounded-lg border border-white/20 px-3 py-1.5"
+                >
+                  重新查找
+                </button>
+              </div>
             ) : (
               <ul className="space-y-2">
                 {alternatives.map((hit) => (
@@ -748,7 +777,7 @@ export default function NovelReaderPage() {
                   <button
                     onClick={() => {
                       setShowInfoPanel(false);
-                      setShowSourcesPanel(true);
+                      openSourcesPanel();
                     }}
                     className="text-[10px] text-accent"
                   >
@@ -770,7 +799,8 @@ export default function NovelReaderPage() {
                       <span className="shrink-0 text-white/40">换源</span>
                     </button>
                   ))}
-                  {alternatives.length === 0 && <p className="text-white/30">暂无其它书源</p>}
+                  {!sourcesLoaded && <p className="text-white/30">点「全部来源」后才会查找</p>}
+                  {sourcesLoaded && alternatives.length === 0 && <p className="text-white/30">暂无其它书源</p>}
                 </div>
               </div>
             )}

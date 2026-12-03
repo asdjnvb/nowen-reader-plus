@@ -17,6 +17,7 @@ func registerSourceRoutes(api *gin.RouterGroup) {
 		read.GET("/providers", handler.ListProviders)
 		read.GET("/search", handler.SearchAll)
 		read.GET("/books/:id", handler.OnlineBook)
+		read.GET("/alternatives/:id", handler.Alternatives)
 		read.GET("/instances/:id/search", handler.Search)
 		read.GET("/instances/:id/explore", handler.ExploreCategories)
 		read.GET("/instances/:id/explore/:index", handler.Explore)

@@ -18,7 +18,13 @@ import { PageContent, PageHeader } from "@/components/PageHeader";
 import { useToast } from "@/components/Toast";
 import { apiPath } from "@/lib/base-path";
 import { onlineComicId } from "@/lib/online-id";
-import { fetchOnlineBook, setOnlineLibrary, type OnlineBookDetail } from "@/api/sources";
+import {
+  fetchOnlineAlternatives,
+  fetchOnlineBook,
+  setOnlineLibrary,
+  type OnlineBookDetail,
+  type SourceHit,
+} from "@/api/sources";
 
 export default function OnlineBookDetailPage() {
   const params = useParams();
@@ -31,21 +37,40 @@ export default function OnlineBookDetailPage() {
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
   const [coverFailed, setCoverFailed] = useState(false);
+  const [alternatives, setAlternatives] = useState<SourceHit[]>([]);
+  const [sourcesLoading, setSourcesLoading] = useState(false);
+  const [sourcesSearched, setSourcesSearched] = useState(false);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (refresh = false) => {
     if (!bookId) return;
     setLoading(true);
     setError("");
     try {
-      const response = await fetchOnlineBook(bookId);
+      const response = await fetchOnlineBook(bookId, refresh);
       setDetail(response);
       setCoverFailed(false);
+      setSourcesSearched(false);
+      setAlternatives([]);
     } catch (loadError) {
       setError(loadError instanceof Error ? loadError.message : "加载失败");
     } finally {
       setLoading(false);
     }
   }, [bookId]);
+
+  const findSources = useCallback(async () => {
+    if (!bookId || sourcesLoading) return;
+    setSourcesLoading(true);
+    try {
+      const response = await fetchOnlineAlternatives(bookId);
+      setAlternatives(response.alternatives || []);
+      setSourcesSearched(true);
+    } catch (sourceError) {
+      toast.error(sourceError instanceof Error ? sourceError.message : "查找其它书源失败");
+    } finally {
+      setSourcesLoading(false);
+    }
+  }, [bookId, sourcesLoading, toast]);
 
   useEffect(() => {
     void load();
@@ -94,8 +119,6 @@ export default function OnlineBookDetailPage() {
     }
   }, [detail, pending, book, description, type, toast, load]);
 
-  const alternatives = detail?.alternatives || [];
-
   return (
     <>
       <PageHeader
@@ -112,7 +135,7 @@ export default function OnlineBookDetailPage() {
           </Link>
           <button
             type="button"
-            onClick={() => void load()}
+            onClick={() => void load(true)}
             disabled={loading}
             className="inline-flex items-center gap-1.5 rounded-lg border border-border px-3 py-1.5 text-xs text-muted transition hover:border-accent hover:text-accent disabled:opacity-40"
           >
@@ -237,16 +260,34 @@ export default function OnlineBookDetailPage() {
             </section>
 
             <section className="rounded-2xl border border-border bg-card p-5">
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <Layers className="h-4 w-4 text-accent" />
                 <h3 className="text-sm font-semibold text-foreground">切换书源</h3>
-                <span className="text-xs text-muted">
-                  {alternatives.length > 0
-                    ? `另外 ${alternatives.length} 个书源有这部作品`
-                    : "没有找到其它书源的同名同作者版本"}
-                </span>
+                {sourcesSearched && alternatives.length > 0 && (
+                  <span className="text-xs text-muted">另外 {alternatives.length} 个书源有这部作品</span>
+                )}
+                <button
+                  type="button"
+                  onClick={() => void findSources()}
+                  disabled={sourcesLoading}
+                  className="ml-auto inline-flex items-center gap-1.5 rounded-lg border border-border px-3 py-1.5 text-xs text-muted transition hover:border-accent hover:text-accent disabled:opacity-40"
+                >
+                  {sourcesLoading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Layers className="h-3.5 w-3.5" />}
+                  {sourcesSearched ? "重新查找" : "查找其它书源"}
+                </button>
               </div>
-              {alternatives.length > 0 && (
+              {sourcesLoading && (
+                <p className="mt-3 text-xs text-muted">正在搜索其它书源，最多等待 15 秒…</p>
+              )}
+              {!sourcesSearched && !sourcesLoading && (
+                <p className="mt-3 text-xs leading-5 text-muted">
+                  为避免打开书籍时等待，换源搜索只会在你点击上方按钮时执行。
+                </p>
+              )}
+              {sourcesSearched && !sourcesLoading && alternatives.length === 0 && (
+                <p className="mt-3 text-xs leading-5 text-muted">没有找到其它书源的同名同作者版本。</p>
+              )}
+              {sourcesSearched && alternatives.length > 0 && (
                 <ul className="mt-3 divide-y divide-border/60 overflow-hidden rounded-xl border border-border">
                   {alternatives.map((hit) => {
                     const virtualId = onlineComicId(hit.instanceId, hit.book.id);
@@ -277,11 +318,6 @@ export default function OnlineBookDetailPage() {
                     );
                   })}
                 </ul>
-              )}
-              {alternatives.length === 0 && (
-                <p className="mt-3 text-xs leading-5 text-muted">
-                  换个关键词再搜索一次，通常可以找到更多来源；也可以在阅读页随时切换书源。
-                </p>
               )}
             </section>
           </div>

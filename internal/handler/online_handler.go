@@ -36,24 +36,36 @@ func ensureOnlineComic(c *gin.Context, id string) bool {
 	if !ok {
 		return false
 	}
-	book, err := source.DefaultManager.Detail(c.Request.Context(), instanceID, bookRef)
-	if err != nil {
-		sourceError(c, err)
-		return false
-	}
+	meta, _ := store.LoadOnlineMeta(id)
+	book := bookFromOnlineMeta(instanceID, bookRef, meta)
+	fromCache := book != nil
 	pageCount := 0
-	if manifest, mErr := source.DefaultManager.Manifest(c.Request.Context(), instanceID, bookRef); mErr == nil {
-		pageCount = len(manifest.Items)
+	sourceName := instanceID
+	if meta != nil && meta.InstanceName != "" {
+		sourceName = meta.InstanceName
+	} else if instance, _, iErr := source.DefaultManager.Resolve(instanceID); iErr == nil {
+		sourceName = instance.Name
+	}
+	if fromCache {
+		// A cached snapshot is enough to register the shadow Comic row. Never
+		// touch the upstream site just to open a book that is already cached.
+		pageCount = meta.ChapterCount
+	} else {
+		fetched, err := source.DefaultManager.Detail(c.Request.Context(), instanceID, bookRef)
+		if err != nil {
+			sourceError(c, err)
+			return false
+		}
+		book = fetched
+		if manifest, mErr := source.DefaultManager.Manifest(c.Request.Context(), instanceID, bookRef); mErr == nil {
+			pageCount = len(manifest.Items)
+		}
 	}
 	if book.Type == "" {
 		book.Type = "comic"
 	}
 	if book.Title == "" {
 		book.Title = bookRef
-	}
-	sourceName := instanceID
-	if instance, _, iErr := source.DefaultManager.Resolve(instanceID); iErr == nil {
-		sourceName = instance.Name
 	}
 	filename := book.Title
 	if len([]rune(filename)) > 120 {
@@ -67,9 +79,14 @@ func ensureOnlineComic(c *gin.Context, id string) bool {
 	if pageCount > 0 {
 		_ = store.UpdateOnlineComicDetails(id, book.Title, book.Author, book.Description, book.CoverURL, pageCount)
 	}
-	// Keep the offline snapshot fresh without re-downloading the cover on every
-	// visit: a missing mirror is filled once, then reused from disk.
-	meta := store.OnlineMeta{
+	if fromCache {
+		// Keep the original cachedAt and mirrored cover; opening a book must
+		// not turn into a write + upstream image request.
+		return true
+	}
+	// First visit with no snapshot: mirror the cover once so later visits work
+	// even when the upstream site disappears.
+	fresh := store.OnlineMeta{
 		InstanceID:   instanceID,
 		InstanceName: sourceName,
 		Ref:          bookRef,
@@ -81,15 +98,15 @@ func ensureOnlineComic(c *gin.Context, id string) bool {
 		ChapterCount: pageCount,
 		CachedAt:     time.Now().Format(time.RFC3339),
 	}
-	if meta.CoverURL != "" && !store.HasOnlineCover(id) {
-		if data, _, err := source.DefaultManager.Image(c.Request.Context(), instanceID, meta.CoverURL, ""); err == nil && len(data) > 0 {
+	if fresh.CoverURL != "" && !store.HasOnlineCover(id) {
+		if data, _, err := source.DefaultManager.Image(c.Request.Context(), instanceID, fresh.CoverURL, ""); err == nil && len(data) > 0 {
 			if _, saveErr := store.SaveOnlineCover(id, data); saveErr == nil {
-				meta.CoverCached = true
+				fresh.CoverCached = true
 			}
 		}
 	}
-	meta.CoverCached = store.HasOnlineCover(id)
-	_ = store.SaveOnlineMeta(id, meta)
+	fresh.CoverCached = store.HasOnlineCover(id)
+	_ = store.SaveOnlineMeta(id, fresh)
 	return true
 }
 
@@ -118,10 +135,15 @@ func serveOnlinePages(c *gin.Context, id string) bool {
 	if !ok {
 		return true
 	}
-	book, err := source.DefaultManager.Detail(c.Request.Context(), instanceID, bookRef)
-	if err != nil {
-		sourceError(c, err)
-		return true
+	meta, _ := store.LoadOnlineMeta(id)
+	book := bookFromOnlineMeta(instanceID, bookRef, meta)
+	if book == nil {
+		fetched, err := source.DefaultManager.Detail(c.Request.Context(), instanceID, bookRef)
+		if err != nil {
+			sourceError(c, err)
+			return true
+		}
+		book = fetched
 	}
 	manifest, err := source.DefaultManager.Manifest(c.Request.Context(), instanceID, bookRef)
 	if err != nil {
@@ -132,7 +154,9 @@ func serveOnlinePages(c *gin.Context, id string) bool {
 	// The reader loads pages and detail in parallel; register the shadow row
 	// here as well so bookmark/state endpoints never race ahead of detail.
 	sourceName := instanceID
-	if instance, _, iErr := source.DefaultManager.Resolve(instanceID); iErr == nil {
+	if meta != nil && meta.InstanceName != "" {
+		sourceName = meta.InstanceName
+	} else if instance, _, iErr := source.DefaultManager.Resolve(instanceID); iErr == nil {
 		sourceName = instance.Name
 	}
 	_ = store.UpsertOnlineComic(id, book.Title, book.Title, book.Author, book.Description,
@@ -233,7 +257,15 @@ func serveOnlineChapter(c *gin.Context, id string, chapterIndex int) bool {
 		return true
 	}
 	item := manifest.Items[chapterIndex]
-	content, err := source.DefaultManager.Content(c.Request.Context(), instanceID, bookRef, item.Ref)
+	reload := c.Query("reload") != ""
+	var content *source.Content
+	if reload {
+		// "重新加载本章": drop the cached copy and fetch upstream again.
+		content, err = source.DefaultManager.RefreshContent(c.Request.Context(), instanceID, bookRef, item.Ref)
+		c.Header("Cache-Control", "no-store")
+	} else {
+		content, err = source.DefaultManager.Content(c.Request.Context(), instanceID, bookRef, item.Ref)
+	}
 	if err != nil || content == nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "Chapter not found"})
 		return true

@@ -517,13 +517,34 @@ export default function TextReaderView({
   // 搜索取消句柄
   const searchAbortRef = useRef<AbortController | null>(null);
 
+  // 「重新加载本章」：工具栏发出事件，只对当前章节绕过服务端缓存重抓一次。
+  const currentPageRef = useRef(currentPage);
+  currentPageRef.current = currentPage;
+  const reloadChapterRef = useRef<number | null>(null);
+  const [reloadTick, setReloadTick] = useState(0);
+  const [chapterError, setChapterError] = useState(false);
+
+  useEffect(() => {
+    const handleReload = () => {
+      reloadChapterRef.current = currentPageRef.current;
+      setReloadTick((tick) => tick + 1);
+    };
+    window.addEventListener("novel-reload-chapter", handleReload);
+    return () => window.removeEventListener("novel-reload-chapter", handleReload);
+  }, []);
+
   // Load chapter content
   useEffect(() => {
     if (!chapters[currentPage]) return;
 
-    const url = chapters[currentPage].url;
+    const baseUrl = chapters[currentPage].url;
+    const bypassCache = reloadChapterRef.current === currentPage;
+    const url = bypassCache
+      ? `${baseUrl}${baseUrl.includes("?") ? "&" : "?"}reload=${reloadTick}`
+      : baseUrl;
     const controller = new AbortController();
     setLoading(true);
+    setChapterError(false);
     chapterLoadedRef.current = false;
 
     fetch(apiPath(url), { signal: controller.signal })
@@ -540,13 +561,16 @@ export default function TextReaderView({
         const mime = data.mimeType || "";
         setIsHTML(mime.includes("html"));
         chapterLoadedRef.current = true;
+        reloadChapterRef.current = null;
         onChapterContentLoadedRef.current?.(loadedContent);
       })
       .catch((err) => {
         if (controller.signal.aborted || err?.name === "AbortError") return;
         setContent(t.reader.loadError);
         setIsHTML(false);
+        setChapterError(true);
         chapterLoadedRef.current = true;
+        reloadChapterRef.current = null;
         onChapterContentLoadedRef.current?.("");
       })
       .finally(() => {
@@ -558,7 +582,7 @@ export default function TextReaderView({
     return () => {
       controller.abort();
     };
-  }, [currentPage, chapters]);
+  }, [currentPage, chapters, reloadTick]);
 
   // Scroll to top on chapter change + reset swipe page + reset TTS state
   useEffect(() => {
@@ -2173,6 +2197,18 @@ export default function TextReaderView({
                   formattedContent
                 )}
               </div>
+
+              {/* 章节加载失败时，就地重新抓取（绕过服务端缓存） */}
+              {chapterError && !loading && (
+                <div className="mt-4">
+                  <button
+                    onClick={() => window.dispatchEvent(new CustomEvent("novel-reload-chapter"))}
+                    className="rounded-lg border border-current/20 px-3 py-1.5 text-xs opacity-70 transition hover:opacity-100"
+                  >
+                    重新加载本章
+                  </button>
+                </div>
+              )}
 
               {/* 当前章节的划线标注 */}
               {highlights.filter(h => h.chapterIndex === currentPage).length > 0 && (

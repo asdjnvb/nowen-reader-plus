@@ -1,5 +1,5 @@
 // Copy frontend build output to web/dist/ for Go embedding
-import { cpSync, rmSync, mkdirSync, existsSync } from "fs";
+import { readdirSync, statSync, copyFileSync, rmSync, mkdirSync, existsSync, renameSync } from "fs";
 import { resolve, dirname } from "path";
 import { fileURLToPath } from "url";
 
@@ -13,33 +13,60 @@ if (!existsSync(src)) {
   process.exit(1);
 }
 
-// Clean destination
-if (existsSync(dest)) {
-  rmSync(dest, { recursive: true, force: true });
-}
-mkdirSync(dest, { recursive: true });
+// Copy into a staging directory first. Windows occasionally reports EIO when
+// an antivirus scanner or a running server holds a handle inside the folder;
+// copying directly onto web/dist used to leave it empty, which then broke the
+// go:embed build in a very confusing way. The staging copy keeps the old dist
+// intact until the new one is complete.
+const staging = resolve(__dirname, `../../web/.dist-stage-${process.pid}`);
+const backup = resolve(__dirname, `../../web/.dist-old-${process.pid}`);
+if (existsSync(staging)) rmSync(staging, { recursive: true, force: true });
+mkdirSync(staging, { recursive: true });
 
-// Copy. Windows occasionally reports EIO here when an antivirus scanner or a
-// still-running dev server holds a handle inside the folder; a short pause and
-// a retry clears it. Without the retry the destination is left empty and the
-// Go build fails on the go:embed pattern, which is a very confusing failure.
 function sleepSync(ms) {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+// Node's cpSync() directory copy fails with EIO in this Windows environment
+// even though copyFileSync() works, so walk the tree explicitly.
+function copyDir(from, to) {
+  mkdirSync(to, { recursive: true });
+  for (const entry of readdirSync(from)) {
+    const source = resolve(from, entry);
+    const target = resolve(to, entry);
+    if (statSync(source).isDirectory()) {
+      copyDir(source, target);
+    } else {
+      copyFileSync(source, target);
+    }
+  }
 }
 
 let copied = false;
 for (let attempt = 1; attempt <= 4 && !copied; attempt += 1) {
   try {
-    cpSync(src, dest, { recursive: true });
+    copyDir(src, staging);
     copied = true;
   } catch (error) {
     console.warn(`⚠️  copy attempt ${attempt} failed (${error.code || error.message})`);
     if (attempt === 4) {
-      console.error("❌ Could not copy the build into web/dist. Stop the running server and retry.");
+      rmSync(staging, { recursive: true, force: true });
+      console.error("❌ Could not stage the frontend build. web/dist was left untouched.");
       throw error;
     }
     sleepSync(400 * attempt);
   }
 }
+
+// Swap: keep a backup so a failed rename can be rolled back.
+if (existsSync(dest)) renameSync(dest, backup);
+try {
+  renameSync(staging, dest);
+} catch (error) {
+  if (existsSync(backup)) renameSync(backup, dest);
+  rmSync(staging, { recursive: true, force: true });
+  throw error;
+}
+if (existsSync(backup)) rmSync(backup, { recursive: true, force: true });
 
 console.log("✅ Frontend build copied to web/dist/");

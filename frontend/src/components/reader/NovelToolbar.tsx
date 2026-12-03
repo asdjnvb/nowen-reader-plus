@@ -15,6 +15,7 @@ import {
   Volume2,
   Timer,
   Layers,
+  RefreshCw,
 } from "lucide-react";
 import { useTranslation } from "@/lib/i18n";
 import type { ReaderTheme } from "@/components/reader/ReaderToolbar";
@@ -47,6 +48,7 @@ interface NovelToolbarProps {
   onShowSearch?: () => void;
   onShowSources?: () => void;
   sourceCount?: number;
+  onReloadChapter?: () => void;
   onToggleTTS?: () => void;
   onToggleAutoScroll?: () => void;
   isTTSPlaying?: boolean;
@@ -71,6 +73,7 @@ export default function NovelToolbar({
   onShowSearch,
   onShowSources,
   sourceCount,
+  onReloadChapter,
   onToggleTTS,
   onToggleAutoScroll,
   isTTSPlaying,
@@ -198,15 +201,29 @@ export default function NovelToolbar({
                 </button>
               )}
 
-              {/* 换源按钮：仅在线书且有其它来源时显示 */}
-              {onShowSources && (sourceCount || 0) > 0 && (
+              {/* 换源按钮：仅在线书显示；候选只在点击时查询 */}
+              {onShowSources && (
                 <button
                   onClick={onShowSources}
                   className="flex items-center gap-1 sm:gap-1.5 rounded-lg px-1.5 sm:px-3 py-1.5 text-xs font-medium text-white/60 transition-all duration-200 hover:text-white hover:bg-white/10 shrink-0"
                 >
                   <Layers className="h-4 w-4" />
                   <span className="hidden sm:inline">换源</span>
-                  <span className="rounded bg-white/10 px-1 text-[10px] text-white/70">{sourceCount}</span>
+                  {(sourceCount || 0) > 0 && (
+                    <span className="rounded bg-white/10 px-1 text-[10px] text-white/70">{sourceCount}</span>
+                  )}
+                </button>
+              )}
+
+              {/* 重新加载本章：绕过缓存重新抓取，修复加载失败的章节 */}
+              {onReloadChapter && (
+                <button
+                  onClick={onReloadChapter}
+                  title="重新加载本章"
+                  className="flex items-center gap-1 sm:gap-1.5 rounded-lg px-1.5 sm:px-3 py-1.5 text-xs font-medium text-white/60 transition-all duration-200 hover:text-white hover:bg-white/10 shrink-0"
+                >
+                  <RefreshCw className="h-4 w-4" />
+                  <span className="hidden sm:inline">重载本章</span>
                 </button>
               )}
 

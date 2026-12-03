@@ -62,6 +62,21 @@ func (c *Cache) Put(key string, data []byte) error {
 	return os.WriteFile(c.path(key), data, 0o600)
 }
 
+// Delete drops one cached entry. It is used by the "reload chapter" action so
+// a bad response can be replaced without waiting for the TTL to expire.
+func (c *Cache) Delete(key string) error {
+	if c == nil || c.Dir == "" {
+		return nil
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	err := os.Remove(c.path(key))
+	if os.IsNotExist(err) {
+		return nil
+	}
+	return err
+}
+
 func (c *Cache) Clear() error {
 	if c == nil || c.Dir == "" {
 		return nil

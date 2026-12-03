@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -15,12 +16,26 @@ import (
 
 // SourceHandler exposes online book sources. All content calls go through the
 // source.Manager so caching, adult gating and image host policy stay enforced.
+// alternativesTTL keeps a "换源" lookup from re-scanning every enabled source
+// on every panel open. The search is only started when the user asks for it.
+const alternativesTTL = 10 * time.Minute
+
+type alternativesCacheEntry struct {
+	hits []source.SourceHit
+	at   time.Time
+}
+
 type SourceHandler struct {
-	manager *source.Manager
+	manager  *source.Manager
+	altMu    sync.Mutex
+	altCache map[string]alternativesCacheEntry
 }
 
 func NewSourceHandler() *SourceHandler {
-	return &SourceHandler{manager: source.DefaultManager}
+	return &SourceHandler{
+		manager:  source.DefaultManager,
+		altCache: make(map[string]alternativesCacheEntry),
+	}
 }
 
 func sourceError(c *gin.Context, err error) {
@@ -209,8 +224,25 @@ func (h *SourceHandler) SearchAll(c *gin.Context) {
 	})
 }
 
-// OnlineBook returns one online book's detail plus the same work on other
-// sources so the detail page and the reader can switch sources in place.
+func bookFromOnlineMeta(instanceID, bookRef string, meta *store.OnlineMeta) *source.Book {
+	if meta == nil || strings.TrimSpace(meta.Title) == "" {
+		return nil
+	}
+	return &source.Book{
+		ID:          bookRef,
+		Title:       meta.Title,
+		Author:      meta.Author,
+		Description: meta.Description,
+		CoverURL:    meta.CoverURL,
+		Type:        meta.Type,
+		SourceID:    instanceID,
+	}
+}
+
+// OnlineBook returns one online book's metadata. It reads the cached snapshot
+// first and never searches other sources: the reader/detail page only asks for
+// alternatives when the user opens the "换源" panel.
+// ?refresh=1 deliberately re-fetches the upstream detail once.
 func (h *SourceHandler) OnlineBook(c *gin.Context) {
 	id := c.Param("id")
 	instanceID, bookRef, ok := source.ParseVirtualID(id)
@@ -224,8 +256,9 @@ func (h *SourceHandler) OnlineBook(c *gin.Context) {
 	}
 	inLibrary, _ := store.OnlineComicInLibrary(id)
 	meta, _ := store.LoadOnlineMeta(id)
+	refresh := c.Query("refresh") == "1"
 
-	book, detailErr := h.manager.Detail(c.Request.Context(), instanceID, bookRef)
+	book := bookFromOnlineMeta(instanceID, bookRef, meta)
 	response := gin.H{
 		"id":           id,
 		"instanceId":   instanceID,
@@ -233,29 +266,90 @@ func (h *SourceHandler) OnlineBook(c *gin.Context) {
 		"inLibrary":    inLibrary,
 		"meta":         meta,
 	}
-	if detailErr != nil {
-		// Fall back to the cached snapshot so the shelf keeps working when the
-		// upstream site is unreachable.
-		if meta == nil || strings.TrimSpace(meta.Title) == "" {
-			sourceError(c, detailErr)
+
+	if refresh || book == nil {
+		fetched, detailErr := h.manager.Detail(c.Request.Context(), instanceID, bookRef)
+		if detailErr != nil {
+			if book == nil {
+				sourceError(c, detailErr)
+				return
+			}
+			response["stale"] = true
+			response["warning"] = detailErr.Error()
+		} else {
+			book = fetched
+			if meta == nil {
+				meta = &store.OnlineMeta{}
+			}
+			meta.InstanceID = instanceID
+			meta.InstanceName = instanceName
+			meta.Ref = bookRef
+			meta.Title = book.Title
+			meta.Author = book.Author
+			meta.Description = book.Description
+			meta.CoverURL = book.CoverURL
+			meta.Type = book.Type
+			meta.CachedAt = time.Now().Format(time.RFC3339)
+			_ = store.SaveOnlineMeta(id, *meta)
+			response["meta"] = meta
+		}
+	}
+	if refresh {
+		h.clearAlternatives(id)
+	}
+	response["book"] = book
+	c.JSON(http.StatusOK, response)
+}
+
+func (h *SourceHandler) clearAlternatives(id string) {
+	h.altMu.Lock()
+	delete(h.altCache, id)
+	h.altMu.Unlock()
+}
+
+// Alternatives searches other sources for the same work. It is deliberately a
+// separate endpoint so opening a book never pays the 15s cross-source scan.
+func (h *SourceHandler) Alternatives(c *gin.Context) {
+	id := c.Param("id")
+	instanceID, bookRef, ok := source.ParseVirtualID(id)
+	if !ok {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid online book id"})
+		return
+	}
+	instance, _, err := h.manager.Resolve(instanceID)
+	if err != nil {
+		sourceError(c, err)
+		return
+	}
+	limit, _ := strconv.Atoi(c.Query("limit"))
+	if limit <= 0 || limit > 20 {
+		limit = 8
+	}
+	refresh := c.Query("refresh") == "1"
+	if !refresh {
+		h.altMu.Lock()
+		entry, found := h.altCache[id]
+		h.altMu.Unlock()
+		if found && time.Since(entry.at) < alternativesTTL {
+			c.JSON(http.StatusOK, gin.H{
+				"alternatives": entry.hits,
+				"instanceName": instance.Name,
+				"cachedAt":     entry.at.Format(time.RFC3339),
+			})
 			return
 		}
-		response["book"] = source.Book{
-			ID:          bookRef,
-			Title:       meta.Title,
-			Author:      meta.Author,
-			Description: meta.Description,
-			CoverURL:    meta.CoverURL,
-			Type:        meta.Type,
-			SourceID:    instanceID,
-		}
-		response["stale"] = true
-		response["warning"] = detailErr.Error()
-	} else {
-		response["book"] = book
 	}
 
-	alternatives := h.manager.CrossSource(c.Request.Context(), book.Title, book.Author, instanceID, 8)
+	meta, _ := store.LoadOnlineMeta(id)
+	book := bookFromOnlineMeta(instanceID, bookRef, meta)
+	if book == nil {
+		book, err = h.manager.Detail(c.Request.Context(), instanceID, bookRef)
+		if err != nil {
+			sourceError(c, err)
+			return
+		}
+	}
+	alternatives := h.manager.CrossSource(c.Request.Context(), book.Title, book.Author, instanceID, limit)
 	altIDs := make([]string, 0, len(alternatives))
 	for _, hit := range alternatives {
 		altIDs = append(altIDs, source.VirtualID(hit.InstanceID, hit.Book.ID))
@@ -264,8 +358,15 @@ func (h *SourceHandler) OnlineBook(c *gin.Context) {
 	for i := range alternatives {
 		alternatives[i].InLibrary = altStatus[source.VirtualID(alternatives[i].InstanceID, alternatives[i].Book.ID)]
 	}
-	response["alternatives"] = alternatives
-	c.JSON(http.StatusOK, response)
+	now := time.Now()
+	h.altMu.Lock()
+	h.altCache[id] = alternativesCacheEntry{hits: alternatives, at: now}
+	h.altMu.Unlock()
+	c.JSON(http.StatusOK, gin.H{
+		"alternatives": alternatives,
+		"instanceName": instance.Name,
+		"cachedAt":     now.Format(time.RFC3339),
+	})
 }
 
 func decodeRef(c *gin.Context, key string) (string, bool) {
