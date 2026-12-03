@@ -108,15 +108,54 @@ func TestRelevanceRank(t *testing.T) {
 		query, title, author string
 		want                 int
 	}{
-		{"剑来", "剑来", "烽火戏诸侯", 0},
-		{"剑来", "《剑来》", "烽火戏诸侯", 0},
-		{"剑来", "剑来 第二部", "烽火戏诸侯", 1},
-		{"烽火戏诸侯", "剑来", "烽火戏诸侯", 1},
-		{"剑来", "雪中悍刀行", "烽火戏诸侯", 2},
+		{"剑来", "剑来", "烽火戏诸侯", relevanceExact},
+		{"剑来", "《剑来》", "烽火戏诸侯", relevanceExact},
+		{"剑来", "剑来 第二部", "烽火戏诸侯", relevancePrefix},
+		{"剑来", "剑来封天", "洗星辰", relevancePrefix},
+		{"烽火戏诸侯", "剑来", "烽火戏诸侯", relevanceAuthor},
+		{"剑来", "雪中悍刀行", "烽火戏诸侯", relevanceUnrelated},
+		// The fuzzy hits that used to sit on the first screen of a "剑来" search.
+		{"剑来", "深空来剑", "徒手摘葡萄", relevanceUnrelated},
+		{"剑来", "御剑人间来", "长江浪子", relevanceUnrelated},
+		{"剑来", "来吻我", "曲朝", relevanceUnrelated},
 	}
 	for _, c := range cases {
 		if got := relevanceRank(c.query, c.title, c.author); got != c.want {
 			t.Fatalf("relevanceRank(%q,%q,%q) = %d, want %d", c.query, c.title, c.author, got, c.want)
+		}
+	}
+}
+
+// TestSortedPutsRelevantFirst guards the ordering rule: a fuzzy hit carried by
+// more sites must not outrank the book the user actually typed.
+func TestSortedPutsRelevantFirst(t *testing.T) {
+	acc := newSearchAccumulator("剑来")
+	makeGroup := func(title string, sources int) *BookGroup {
+		group := &BookGroup{
+			Key:   NormalizeBookKey(title, "作者"),
+			Title: title,
+			Sources: make([]SourceHit, sources),
+			rank:  relevanceRank("剑来", title, "作者"),
+		}
+		acc.groups = append(acc.groups, group)
+		return group
+	}
+	makeGroup("来吻我", 6)
+	makeGroup("深空来剑", 4)
+	makeGroup("剑来", 1)
+
+	sorted := acc.sorted()
+	if sorted[0].Title != "剑来" {
+		t.Fatalf("exact match should come first, got %q", sorted[0].Title)
+	}
+	seenLow := false
+	for _, group := range sorted {
+		if group.Relevance == "low" {
+			seenLow = true
+			continue
+		}
+		if seenLow {
+			t.Fatalf("%q is a relevant hit but follows an unrelated one", group.Title)
 		}
 	}
 }

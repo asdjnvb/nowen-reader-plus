@@ -3,7 +3,9 @@
 import { useState } from "react";
 import { BookOpen, ChevronDown, ChevronUp, Loader2 } from "lucide-react";
 import { apiPath } from "@/lib/base-path";
+import { resetAltCatalog } from "@/api/sources";
 import { onlineComicId } from "@/lib/online-id";
+import { clearAlternativesChapters } from "@/lib/source-alternatives-cache";
 import type { SourceHit } from "@/api/sources";
 
 interface SourceAlternativesListProps {
@@ -122,7 +124,13 @@ export default function SourceAlternativesList({
             <div className="flex shrink-0 flex-col items-end gap-1.5 sm:flex-row sm:items-center">
               <button
                 type="button"
-                onClick={() => onRead(hit)}
+                onClick={() => {
+                  // 换源等于换了一套目录：这本书存下来的「最新章节」摘要属于
+                  // 刚离开的那个源，服务端和浏览器里的都清掉，下次重新读。
+                  clearAlternativesChapters({ title: hit.book.title, author: hit.book.author });
+                  void resetAltCatalog(hit.book.title, hit.book.author);
+                  onRead(hit);
+                }}
                 className="rounded-lg bg-accent px-3 py-1.5 text-xs text-accent-foreground"
               >
                 {readLabel}

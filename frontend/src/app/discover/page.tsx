@@ -5,6 +5,7 @@ import Link from "next/link";
 import { ChevronRight, Compass, Globe2, Loader2, RefreshCw, ShieldAlert } from "lucide-react";
 import { PageContent, PageHeader } from "@/components/PageHeader";
 import { useToast } from "@/components/Toast";
+import { loadGroupPref, saveGroupPref } from "@/lib/source-group-pref";
 import {
   fetchSourceCatalog,
   fetchSourceGroups,
@@ -38,7 +39,7 @@ export default function DiscoverPage() {
   const toast = useToast();
   const [instances, setInstances] = useState<SourceInstance[]>([]);
   const [groups, setGroups] = useState<SourceGroupInfo[]>([]);
-  const [groupFilter, setGroupFilter] = useState("");
+  const [groupFilter, setGroupFilter] = useState(() => loadGroupPref("discover"));
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -107,7 +108,11 @@ export default function DiscoverPage() {
                 <span className="text-xs text-muted">分组</span>
                 <select
                   value={groupFilter}
-                  onChange={(event) => setGroupFilter(event.target.value)}
+                  onChange={(event) => {
+                    const next = event.target.value;
+                    setGroupFilter(next);
+                    saveGroupPref("discover", next);
+                  }}
                   aria-label="按分组筛选网站"
                   className="h-9 rounded-xl border border-border bg-background px-3 text-sm text-foreground outline-none focus:border-accent"
                 >

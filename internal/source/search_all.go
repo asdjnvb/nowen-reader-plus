@@ -70,6 +70,11 @@ type BookGroup struct {
 	Type        string      `json:"type"`
 	Sources     []SourceHit `json:"sources"`
 
+	// Relevance is "low" when neither the title nor the author mentions the
+	// keyword — the fuzzy hits a site's own search returns. The UI puts those
+	// behind a divider instead of on the first screen.
+	Relevance string `json:"relevance,omitempty"`
+
 	// rank is the relevance tier used for ordering. It is never serialized.
 	rank int
 }
@@ -244,30 +249,41 @@ func sourceHitLabel(instance Instance) string {
 	return instance.ID
 }
 
+// Relevance tiers, best first. Book sites answer a keyword with loosely related
+// works ("剑来" → "来吻我"), so the tier — not the source count — has to decide
+// the order or a fuzzy hit carried by ten sites buries the real book.
+const (
+	relevanceExact     = 0 // the title *is* the keyword
+	relevancePrefix    = 1 // the title starts with the keyword
+	relevanceContains  = 2 // the keyword appears inside the title
+	relevanceAuthor    = 3 // only the author matches
+	relevanceUnrelated = 4 // neither: fuzzy result from the site's own search
+)
+
 // relevanceRank tiers a result against the keyword so a page of search hits is
-// ordered by how well it answers the query, not only by source count:
-// 0 = title is the keyword, 1 = keyword appears in title or author, 2 = neither.
+// ordered by how well it answers the query, not only by source count.
 func relevanceRank(query, title, author string) int {
 	needle := normalizeForKey(query)
 	if needle == "" {
-		return 2
+		return relevanceUnrelated
 	}
 	hayTitle := normalizeForKey(title)
-	if hayTitle == needle {
-		return 0
+	switch {
+	case hayTitle == needle:
+		return relevanceExact
+	case strings.HasPrefix(hayTitle, needle):
+		return relevancePrefix
+	case strings.Contains(hayTitle, needle):
+		return relevanceContains
+	case strings.Contains(normalizeForKey(stripAuthor(author)), needle):
+		return relevanceAuthor
 	}
-	if strings.Contains(hayTitle, needle) {
-		return 1
-	}
-	if strings.Contains(normalizeForKey(stripAuthor(author)), needle) {
-		return 1
-	}
-	return 2
+	return relevanceUnrelated
 }
 
 // queryMatches reports whether one result mentions the keyword at all.
 func queryMatches(query, title, author string) bool {
-	return relevanceRank(query, title, author) < 2
+	return relevanceRank(query, title, author) < relevanceUnrelated
 }
 
 // SearchOptions tunes one aggregated search. Group restricts the query to a
@@ -426,13 +442,15 @@ func (a *searchAccumulator) sorted() []BookGroup {
 	groups := make([]*BookGroup, len(a.groups))
 	copy(groups, a.groups)
 	sort.SliceStable(groups, func(i, j int) bool {
-		// Sources that carry the work first: a title available on five sites is a
-		// better answer than one a single site happens to return.
-		if len(groups[i].Sources) != len(groups[j].Sources) {
-			return len(groups[i].Sources) > len(groups[j].Sources)
-		}
+		// Relevance first: an exact title match on one site is a better answer
+		// than a fuzzy hit that ten sites happen to return.
 		if groups[i].rank != groups[j].rank {
 			return groups[i].rank < groups[j].rank
+		}
+		// Then breadth: a work available on five sites is a better reading
+		// target than one a single site carries.
+		if len(groups[i].Sources) != len(groups[j].Sources) {
+			return len(groups[i].Sources) > len(groups[j].Sources)
 		}
 		return groups[i].Title < groups[j].Title
 	})
@@ -440,6 +458,9 @@ func (a *searchAccumulator) sorted() []BookGroup {
 	for _, group := range groups {
 		if len(merged) >= searchAllMaxGroups {
 			break
+		}
+		if group.rank >= relevanceUnrelated {
+			group.Relevance = "low"
 		}
 		merged = append(merged, *group)
 	}
@@ -494,6 +515,7 @@ func (m *Manager) SearchAllInGroup(ctx context.Context, query string, opts Searc
 	if err != nil {
 		return nil, []SourceFailure{{Message: err.Error()}}
 	}
+	instances, parked := partitionForFanOut(instances)
 	budgetedCtx, cancelBudget := context.WithTimeout(ctx, searchAllBudget)
 	defer cancelBudget()
 
@@ -513,7 +535,7 @@ func (m *Manager) SearchAllInGroup(ctx context.Context, query string, opts Searc
 	for _, out := range outcomes {
 		acc.addSource(out.instance, out.books, out.err)
 	}
-	return acc.sorted(), acc.sortedFailures()
+	return acc.sorted(), append(parked, acc.sortedFailures()...)
 }
 
 // searchOutcome is one source's reply to an aggregated search.
@@ -542,8 +564,32 @@ func (m *Manager) searchOne(ctx context.Context, sem chan struct{}, instance Ins
 	}
 	searchCtx, cancel := context.WithTimeout(ctx, searchAllTimeout)
 	defer cancel()
+	started := time.Now()
 	books, searchErr := provider.Search(searchCtx, query, page)
+	// Health only learns from real errors: "no books found" says nothing about
+	// whether the site works, so RecordSourceResult ignores it.
+	RecordSourceResult(instance.ID, searchErr == nil, time.Since(started), searchErr)
 	return outcome{instance: instance, books: books, err: searchErr}
+}
+
+// partitionForFanOut splits the candidate sources into the ones worth querying
+// and the ones parked for repeated failures. A parked source is reported as a
+// failure instead of vanishing, so the UI can explain the smaller source count.
+func partitionForFanOut(instances []Instance) ([]Instance, []SourceFailure) {
+	kept := make([]Instance, 0, len(instances))
+	parked := make([]SourceFailure, 0)
+	for _, instance := range instances {
+		if !ShouldSkipSource(instance.ID) {
+			kept = append(kept, instance)
+			continue
+		}
+		parked = append(parked, SourceFailure{
+			InstanceID:   instance.ID,
+			InstanceName: sourceHitLabel(instance),
+			Message:      "连续失败，已暂不参与搜索（可在书源设置里重新校验）",
+		})
+	}
+	return kept, parked
 }
 
 // SearchEvent is one streaming update: a group that appeared or grew, a source
@@ -588,6 +634,11 @@ func (m *Manager) StreamSearch(ctx context.Context, query string, opts SearchOpt
 		emit(SearchEvent{Kind: "failure", Failure: &SourceFailure{Message: err.Error()}})
 		emit(SearchEvent{Kind: "done"})
 		return nil
+	}
+	instances, parked := partitionForFanOut(instances)
+	for i := range parked {
+		failure := parked[i]
+		emit(SearchEvent{Kind: "failure", Failure: &failure})
 	}
 	budgetedCtx, cancelBudget := context.WithTimeout(ctx, searchAllBudget)
 	defer cancelBudget()
@@ -638,7 +689,7 @@ func (m *Manager) StreamSearch(ctx context.Context, query string, opts SearchOpt
 	// A run that cut sources off has an unknown result set: caching it would
 	// serve an incomplete list for the whole TTL, so retries stay live.
 	if skipped == 0 {
-		m.storeSearchCache(cacheKey, final, failures)
+		m.storeSearchCache(cacheKey, final, append(append([]SourceFailure{}, parked...), failures...))
 	}
 	emit(SearchEvent{Kind: "done", Total: len(final)})
 	return final

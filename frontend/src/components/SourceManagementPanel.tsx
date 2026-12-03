@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
+  Activity,
   AlertTriangle,
   BookOpen,
   CheckCircle2,
@@ -12,7 +13,9 @@ import {
   Link2,
   MinusCircle,
   Pencil,
+  PlayCircle,
   Plus,
+  PowerOff,
   RefreshCw,
   Search,
   ShieldAlert,
@@ -25,19 +28,28 @@ import {
   clearSourceCache,
   createSourceInstance,
   deleteSourceInstance,
+  clearSourceGroup,
   fetchSourceCacheStats,
   fetchSourceCatalog,
+  fetchSourceGroups,
+  fetchSourceHealth,
   fetchSourceInstances,
   importLegadoFile,
   importLegadoJSON,
   importLegadoSubscription,
+  renameSourceGroup,
+  resetSourceHealth,
   searchSource,
+  setGroupEnabled,
+  setSourceGroup,
   updateSourceInstance,
   verifySource,
   verifySources,
   type SourceBook,
   type SourceCacheStats,
   type SourceDescriptor,
+  type SourceGroupInfo,
+  type SourceHealthInfo,
   type SourceInstance,
   type SourceInstancePayload,
   type VerifyResult,
@@ -187,6 +199,9 @@ export function SourceManagementPanel() {
   const [verifyBusyId, setVerifyBusyId] = useState<string | null>(null);
   const [verifyAllBusy, setVerifyAllBusy] = useState(false);
   const [verifyOpenId, setVerifyOpenId] = useState<string | null>(null);
+  const [groups, setGroups] = useState<SourceGroupInfo[]>([]);
+  const [health, setHealth] = useState<SourceHealthInfo[]>([]);
+  const [groupBusy, setGroupBusy] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -199,6 +214,10 @@ export function SourceManagementPanel() {
       setProviders(catalog.providers || []);
       setInstances(allInstances || []);
       setCacheStats(stats);
+      // 分组与健康度是附加信息：拿不到也不该让整个面板报错。
+      const [groupResult, healthResult] = await Promise.allSettled([fetchSourceGroups(), fetchSourceHealth()]);
+      if (groupResult.status === "fulfilled") setGroups(groupResult.value.groups || []);
+      if (healthResult.status === "fulfilled") setHealth(healthResult.value);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "加载书源失败");
     } finally {
@@ -209,6 +228,84 @@ export function SourceManagementPanel() {
   useEffect(() => {
     void load();
   }, [load]);
+
+
+  const toggleGroup = async (group: SourceGroupInfo) => {
+    const nextEnabled = group.count === 0;
+    setGroupBusy(group.name);
+    try {
+      const result = await setGroupEnabled(group.name, nextEnabled);
+      toast.success(`分组「${group.name}」已${nextEnabled ? "启用" : "停用"} ${result.updated} 个书源`);
+      await load();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "操作失败");
+    } finally {
+      setGroupBusy(null);
+    }
+  };
+
+  const renameGroup = async (group: SourceGroupInfo) => {
+    const next = window.prompt(`把分组「${group.name}」改名为：`, group.name);
+    const trimmed = (next || "").trim();
+    if (!trimmed || trimmed === group.name) return;
+    setGroupBusy(group.name);
+    try {
+      const result = await renameSourceGroup(group.name, trimmed);
+      toast.success(`已把 ${result.updated} 个书源改到「${trimmed}」`);
+      await load();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "重命名失败");
+    } finally {
+      setGroupBusy(null);
+    }
+  };
+
+  const dropGroup = async (group: SourceGroupInfo) => {
+    if (!window.confirm(`清空分组「${group.name}」？组内 ${group.total ?? group.count} 个书源会保留，只是变成未分组。`)) {
+      return;
+    }
+    setGroupBusy(group.name);
+    try {
+      const result = await clearSourceGroup(group.name);
+      toast.success(`已清空分组，${result.updated} 个书源变为未分组`);
+      await load();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "清空分组失败");
+    } finally {
+      setGroupBusy(null);
+    }
+  };
+
+  const reviveSource = async (row: SourceHealthInfo) => {
+    setGroupBusy(row.instanceId);
+    try {
+      await resetSourceHealth(row.instanceId);
+      toast.success(`已重置「${row.name}」的健康记录，下次搜索会重新尝试`);
+      await load();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "重置失败");
+    } finally {
+      setGroupBusy(null);
+    }
+  };
+
+  const groupNames = useMemo(() => groups.map((group) => group.name), [groups]);
+
+  const assignGroup = async (instance: SourceInstance, value: string) => {
+    let target = value;
+    if (target === "__new__") {
+      const input = window.prompt("新分组的名称（例如「小说」「漫画」「稳定源」）：", "");
+      target = (input || "").trim();
+      if (!target) return;
+    }
+    try {
+      await setSourceGroup(instance.id, target);
+      toast.success(target ? `「${instance.name}」已归入分组「${target}」` : `「${instance.name}」已取消分组`);
+      await load();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "设置分组失败");
+    }
+  };
 
   const providerMap = useMemo(() => {
     const map = new Map<string, SourceDescriptor>();
@@ -733,6 +830,111 @@ export function SourceManagementPanel() {
           </div>
         </div>
 
+        {!loading && groups.length === 0 && instances.length > 0 && (
+          <div className="rounded-lg border border-dashed border-border px-4 py-3 text-[11px] leading-5 text-muted">
+            还没有分组。在下面任意书源右侧的分组下拉里选「+ 新建分组…」就能建一个；搜索页和发现页可以各自选一个分组，
+            选择会记在本地。校验失败的书源会自动进入「校验失败」分组并被停用。
+          </div>
+        )}
+
+        {groups.length > 0 && (
+          <div className="rounded-lg border border-border bg-card p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h4 className="text-sm font-semibold text-foreground">书源分组（{groups.length}）</h4>
+              <p className="text-[11px] text-muted">搜索页和发现页可以各选一个分组，选择记忆在本地</p>
+            </div>
+            <ul className="mt-2 divide-y divide-border/60">
+              {groups.map((group) => {
+                const usable = group.count;
+                const total = group.total ?? group.count;
+                return (
+                  <li key={group.name} className="flex flex-wrap items-center gap-2 py-2">
+                    <span className="text-sm text-foreground">{group.name}</span>
+                    <span className="text-[11px] text-muted">
+                      {usable}/{total} 可用
+                    </span>
+                    {group.name === "校验失败" && (
+                      <span className="inline-flex items-center gap-1 rounded bg-amber-500/10 px-2 py-0.5 text-[11px] text-amber-600 dark:text-amber-300">
+                        <AlertTriangle className="h-3 w-3" />
+                        校验失败的源会自动进来并停用
+                      </span>
+                    )}
+                    {group.disabled ? (
+                      <span className="rounded bg-background px-2 py-0.5 text-[11px] text-muted">{group.disabled} 个已停用</span>
+                    ) : null}
+                    <div className="ml-auto flex items-center gap-1">
+                      <button
+                        type="button"
+                        disabled={groupBusy === group.name}
+                        onClick={() => void toggleGroup(group)}
+                        className="inline-flex items-center gap-1 rounded border border-border px-2 py-1 text-[11px] text-muted transition hover:border-accent hover:text-accent disabled:opacity-40"
+                      >
+                        {usable === 0 ? <PlayCircle className="h-3.5 w-3.5" /> : <PowerOff className="h-3.5 w-3.5" />}
+                        {usable === 0 ? "启用整组" : "停用整组"}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={groupBusy === group.name}
+                        onClick={() => void renameGroup(group)}
+                        className="inline-flex items-center gap-1 rounded border border-border px-2 py-1 text-[11px] text-muted transition hover:border-accent hover:text-accent disabled:opacity-40"
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                        重命名
+                      </button>
+                      <button
+                        type="button"
+                        disabled={groupBusy === group.name}
+                        onClick={() => void dropGroup(group)}
+                        className="inline-flex items-center gap-1 rounded border border-border px-2 py-1 text-[11px] text-muted transition hover:border-rose-400 hover:text-rose-500 disabled:opacity-40"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        清空
+                      </button>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        )}
+
+        {health.filter((row) => row.consecutiveFailures > 0).length > 0 && (
+          <div className="rounded-lg border border-border bg-card p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h4 className="inline-flex items-center gap-2 text-sm font-semibold text-foreground">
+                <Activity className="h-4 w-4 text-accent" />
+                搜索健康度
+              </h4>
+              <p className="text-[11px] text-muted">连续失败 3 次的源会暂时跳过，重新校验或重置后恢复</p>
+            </div>
+            <ul className="mt-2 divide-y divide-border/60">
+              {health
+                .filter((row) => row.consecutiveFailures > 0)
+                .slice(0, 8)
+                .map((row) => (
+                  <li key={row.instanceId} className="flex flex-wrap items-center gap-2 py-2">
+                    <span className="text-sm text-foreground">{row.name}</span>
+                    {row.group && <span className="rounded bg-background px-2 py-0.5 text-[11px] text-muted">{row.group}</span>}
+                    <span className="text-[11px] text-amber-600 dark:text-amber-300">连续失败 {row.consecutiveFailures} 次</span>
+                    {row.parked && (
+                      <span className="rounded bg-rose-500/10 px-2 py-0.5 text-[11px] text-rose-600 dark:text-rose-300">已暂停参与搜索</span>
+                    )}
+                    {row.lastError && <span className="min-w-0 flex-1 truncate text-[11px] text-muted/70">{row.lastError}</span>}
+                    <button
+                      type="button"
+                      disabled={groupBusy === row.instanceId}
+                      onClick={() => void reviveSource(row)}
+                      className="ml-auto inline-flex items-center gap-1 rounded border border-border px-2 py-1 text-[11px] text-muted transition hover:border-accent hover:text-accent disabled:opacity-40"
+                    >
+                      <RefreshCw className="h-3.5 w-3.5" />
+                      重置
+                    </button>
+                  </li>
+                ))}
+            </ul>
+          </div>
+        )}
+
         {loading ? (
           <div className="rounded-lg border border-border bg-card p-6 text-center text-sm text-muted">加载中…</div>
         ) : instances.length === 0 ? (
@@ -765,9 +967,25 @@ export function SourceManagementPanel() {
                           成人向
                         </span>
                       )}
-                      {instance.group && (
-                        <span className="rounded bg-accent/10 px-2 py-0.5 text-xs text-accent">{instance.group}</span>
-                      )}
+                      <select
+                        value={instance.group || ""}
+                        onChange={(event) => void assignGroup(instance, event.target.value)}
+                        title="设置分组"
+                        className={`max-w-[9rem] rounded px-1.5 py-0.5 text-xs outline-none ${
+                          instance.group ? "bg-accent/10 text-accent" : "bg-background text-muted"
+                        }`}
+                      >
+                        <option value="">未分组</option>
+                        {groupNames.map((name) => (
+                          <option key={name} value={name}>
+                            {name}
+                          </option>
+                        ))}
+                        {instance.group && !groupNames.includes(instance.group) && (
+                          <option value={instance.group}>{instance.group}</option>
+                        )}
+                        <option value="__new__">+ 新建分组…</option>
+                      </select>
                     </div>
                     <p className="mt-1 truncate text-xs text-muted">{instance.baseUrl}</p>
                     {descriptor && descriptor.capabilities.length > 0 && (

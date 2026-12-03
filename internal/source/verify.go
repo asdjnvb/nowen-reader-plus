@@ -66,7 +66,30 @@ func (r *VerifyResult) finalize() VerifyResult {
 		r.Score = passed * 100 / core
 	}
 	r.OK = !failed
+	// Verification is the authority on whether a source is broken: a pass
+	// un-parks it immediately, a failure parks it out of the fan-out.
+	if r.InstanceID != "" {
+		if r.OK {
+			ResetSourceHealth(r.InstanceID)
+		} else if reason := r.failureReason(); reason != "" {
+			RecordSourceResult(r.InstanceID, false, 0, fmt.Errorf("%s", reason))
+		}
+	}
 	return *r
+}
+
+// failureReason picks the first concrete error so the health record explains
+// why the source was parked.
+func (r *VerifyResult) failureReason() string {
+	if strings.TrimSpace(r.Error) != "" {
+		return r.Error
+	}
+	for _, step := range r.Steps {
+		if !step.Skipped && !step.OK && strings.TrimSpace(step.Message) != "" {
+			return step.Name + "：" + step.Message
+		}
+	}
+	return "校验未通过"
 }
 
 func timedStep(key, name string, fn func(ctx context.Context) (string, []string, error)) VerifyStep {

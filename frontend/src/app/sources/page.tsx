@@ -1,11 +1,12 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   BookOpen,
   Check,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Compass,
@@ -22,6 +23,7 @@ import { useToast } from "@/components/Toast";
 import { apiPath } from "@/lib/base-path";
 import { onlineComicId } from "@/lib/online-id";
 import { ONLINE_SHELF_ID, ONLINE_SHELF_NAME } from "@/lib/online-shelf";
+import { loadGroupPref, saveGroupPref } from "@/lib/source-group-pref";
 import {
   loadSearchSnapshot,
   saveSearchSnapshot,
@@ -106,11 +108,15 @@ export default function OnlineSourcesPage() {
   const [pendingKeys, setPendingKeys] = useState<Set<string>>(() => new Set());
   const [shelfCount, setShelfCount] = useState(0);
   const [history, setHistory] = useState<string[]>([]);
-  const [groupFilter, setGroupFilter] = useState("");
+  // 搜索页与发现页各记各的分组；刷新后仍然停在上次选的那个。
+  const [groupFilter, setGroupFilter] = useState(() => loadGroupPref("search"));
   const [sourceGroups, setSourceGroups] = useState<SourceGroupInfo[]>([]);
   /** 当前结果集是什么时候拿到的；有值说明列表来自缓存或上一次搜索。 */
   const [resultsAt, setResultsAt] = useState<number | null>(null);
+  /** 站内模糊匹配回来的、标题里根本没有关键词的结果默认折起来。 */
+  const [showLowRelevance, setShowLowRelevance] = useState(false);
   const streamAbortRef = useRef<(() => void) | null>(null);
+  const lowRelevanceCount = useMemo(() => groups.filter((group) => group.relevance === "low").length, [groups]);
 
   useEffect(() => {
     let cancelled = false;
@@ -182,6 +188,9 @@ export default function OnlineSourcesPage() {
     (keyword: string, targetPage: number, group = groupFilter, options: { skipCache?: boolean } = {}) => {
       const trimmed = keyword.trim();
       if (!trimmed) return;
+
+      // A new search starts folded: the unrelated hits stay behind the divider.
+      setShowLowRelevance(false);
 
       // Cancel a previous stream so two searches never write into the same list.
       streamAbortRef.current?.();
@@ -455,14 +464,19 @@ export default function OnlineSourcesPage() {
                   {sourceGroups.length > 0 && (
                     <select
                       value={groupFilter}
-                      onChange={(event) => setGroupFilter(event.target.value)}
+                      onChange={(event) => {
+                        const next = event.target.value;
+                        setGroupFilter(next);
+                        saveGroupPref("search", next);
+                      }}
                       className="h-10 rounded-xl border border-border bg-background px-3 text-sm text-foreground outline-none"
                       aria-label="按分组搜索"
                     >
                       <option value="">全部分组</option>
                       {sourceGroups.map((group) => (
                         <option key={group.name} value={group.name}>
-                          {group.name}（{group.count}）
+                          {group.name}（{group.count}
+                          {group.disabled ? ` / ${group.count + group.disabled}` : ""}）
                         </option>
                       ))}
                     </select>
@@ -560,7 +574,7 @@ export default function OnlineSourcesPage() {
                         「{submittedQuery}」共 {groups.length} 部作品，合并自{" "}
                         {groups.reduce((sum, group) => sum + group.sources.length, 0)} 条搜索结果
                       </span>
-                      <span className="text-muted/70">按命中书源数排序</span>
+                      <span className="text-muted/70">按相关度排序</span>
                       {resultsAt && (
                         <span className="text-muted/60">· 结果缓存于 {new Date(resultsAt).toLocaleTimeString()}</span>
                       )}
@@ -575,7 +589,8 @@ export default function OnlineSourcesPage() {
                       </button>
                     </div>
                     <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
-                      {groups.map((group) => {
+                      {(showLowRelevance ? groups : groups.filter((group) => group.relevance !== "low")).map(
+                        (group, index, list) => {
                         const primary = primaryHit(group);
                         const virtualId = onlineComicId(primary.instanceId, primary.book.id);
                         const cover = coverOf(group);
@@ -586,11 +601,17 @@ export default function OnlineSourcesPage() {
                               `/api/sources/instances/${encodeURIComponent(cover.instanceId)}/image?url=${encodeURIComponent(cover.url)}`,
                             )
                           : "";
+                        const firstLow = group.relevance === "low" && list[index - 1]?.relevance !== "low";
                         return (
-                          <div
-                            key={group.key}
-                            className="group flex flex-col overflow-hidden rounded-xl border border-border bg-card transition hover:border-accent"
-                          >
+                          <Fragment key={group.key}>
+                            {firstLow && (
+                              <div className="col-span-full -mb-1 mt-2 flex items-center gap-2 border-t border-dashed border-border pt-4">
+                                <span className="text-[11px] text-muted">
+                                  以下 {lowRelevanceCount} 部作品的标题里没有「{submittedQuery}」，是站点模糊匹配带回来的
+                                </span>
+                              </div>
+                            )}
+                            <div className="group flex flex-col overflow-hidden rounded-xl border border-border bg-card transition hover:border-accent">
                             <Link href={`/online/${virtualId}`} className="block">
                               <div className="relative aspect-[3/4] overflow-hidden bg-muted/30">
                                 {coverSrc ? (
@@ -647,10 +668,25 @@ export default function OnlineSourcesPage() {
                                 详情
                               </Link>
                             </div>
-                          </div>
+                            </div>
+                          </Fragment>
                         );
-                      })}
+                        },
+                      )}
                     </div>
+
+                    {lowRelevanceCount > 0 && !showLowRelevance && (
+                      <div className="mt-4 flex justify-center">
+                        <button
+                          type="button"
+                          onClick={() => setShowLowRelevance(true)}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-dashed border-border px-3 py-1.5 text-[11px] text-muted transition hover:border-accent hover:text-accent"
+                        >
+                          <ChevronDown className="h-3.5 w-3.5" />
+                          还有 {lowRelevanceCount} 个标题不含关键词的结果（可能不相关）
+                        </button>
+                      </div>
+                    )}
 
                     <div className="mt-6 flex items-center justify-center gap-2">
                       <button

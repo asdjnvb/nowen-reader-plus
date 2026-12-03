@@ -21,6 +21,7 @@ func registerSourceRoutes(api *gin.RouterGroup) {
 		read.GET("/books/:id", handler.OnlineBook)
 		read.GET("/alternatives/:id", handler.Alternatives)
 		read.GET("/alternatives/:id/chapters", handler.AlternativeChapters)
+		read.POST("/alternatives/reset-catalog", handler.ResetAltCatalog)
 		read.GET("/chapters/cache/:id", handler.ChapterCacheStatus)
 		read.POST("/chapters/cache/:id", handler.StartChapterCache)
 		read.DELETE("/chapters/cache/:id", handler.CancelChapterCache)
@@ -49,6 +50,15 @@ func registerSourceRoutes(api *gin.RouterGroup) {
 		admin.POST("/import/file", handler.UploadSources)
 		admin.POST("/instances/:id/verify", handler.VerifySource)
 		admin.POST("/verify", handler.VerifySources)
+		// Group maintenance: switch a whole bucket on/off, rename it, or empty it.
+		admin.PUT("/groups/:name/enabled", handler.SetGroupEnabled)
+		// POST, not PUT: a static "rename" segment cannot share the PUT tree with
+		// the ":name" wildcard above.
+		admin.POST("/groups/rename", handler.RenameGroup)
+		admin.DELETE("/groups/:name", handler.ClearGroup)
+		// Per-source search health (consecutive failures, last error).
+		admin.GET("/health", handler.SourceHealthList)
+		admin.POST("/health/:id/reset", handler.ResetSourceHealth)
 		admin.GET("/cache/stats", handler.CacheStats)
 		admin.DELETE("/cache", handler.ClearCache)
 	}

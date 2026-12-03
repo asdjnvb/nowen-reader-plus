@@ -148,6 +148,28 @@ export function clearAlternativesCache(input: {
   }
 }
 
+/**
+ * 换到另一个书源以后，之前学到的「最新章节」属于原来那个源，不该继续当成
+ * 这本书的现状展示：把章节字段清空，候选列表本身留着，下次打开面板重新读。
+ */
+export function clearAlternativesChapters(input: { bookId?: string; title?: string; author?: string }): void {
+  if (typeof window === "undefined") return;
+  const keys = [workCacheKey(input.title, input.author), bookCacheKey(input.bookId)].filter(Boolean);
+  keys.forEach((key) => {
+    try {
+      const raw = window.localStorage.getItem(key);
+      if (!raw) return;
+      const parsed = JSON.parse(raw) as Partial<CachedAlternatives>;
+      if (!Array.isArray(parsed.hits)) return;
+      parsed.hits = parsed.hits.map((hit) => ({ ...hit, latestChapter: undefined, chapterCount: undefined }));
+      parsed.chaptersAt = undefined;
+      window.localStorage.setItem(key, JSON.stringify(parsed));
+    } catch {
+      // Ignore: the panel refetches anyway when the cache is unreadable.
+    }
+  });
+}
+
 /** True when at least one hit still needs its latest chapter filled in. */
 export function needsChapterInfo(hits: SourceHit[]): boolean {
   return hits.some((hit) => !hit.latestChapter && (hit.book.type || "novel") !== "comic");

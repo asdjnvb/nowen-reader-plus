@@ -19,6 +19,12 @@ import (
 
 // SourceHandler exposes online book sources. All content calls go through the
 // source.Manager so caching, adult gating and image host policy stay enforced.
+// altCatalogNoTTL asks LoadAltCatalog for rows regardless of age: the persisted
+// chapter summaries do not expire by time. They are dropped when the book is
+// deleted or the user switches to another source, which is what makes them
+// wrong; a chapter count that grows is simply overwritten on the next load.
+const altCatalogNoTTL = 0
+
 // alternativesTTL keeps a "换源" lookup warm across panel opens. The list is
 // derived from the aggregated search the user already ran, so a cache hit costs
 // nothing at all; the TTL only bounds how stale that snapshot may be.
@@ -88,29 +94,202 @@ func (h *SourceHandler) SourceGroups(c *gin.Context) {
 		sourceError(c, err)
 		return
 	}
-	counts := map[string]int{}
-	ungrouped := 0
+	type groupInfo struct {
+		Name string `json:"name"`
+		// Count is what the search/discover dropdown shows: sources that can
+		// actually answer. Total/Disabled expose the rest, otherwise the
+		// "校验失败" bucket (all disabled) would vanish from the UI and could
+		// never be switched back on.
+		Count    int `json:"count"`
+		Total    int `json:"total"`
+		Disabled int `json:"disabled"`
+	}
+	byName := map[string]*groupInfo{}
+	ungrouped, ungroupedTotal := 0, 0
 	for _, instance := range instances {
-		if !instance.Enabled {
-			continue
-		}
 		group := strings.TrimSpace(instance.Group)
 		if group == "" {
-			ungrouped++
+			ungroupedTotal++
+			if instance.Enabled {
+				ungrouped++
+			}
 			continue
 		}
-		counts[group]++
+		info := byName[group]
+		if info == nil {
+			info = &groupInfo{Name: group}
+			byName[group] = info
+		}
+		info.Total++
+		if instance.Enabled {
+			info.Count++
+		} else {
+			info.Disabled++
+		}
 	}
-	type groupInfo struct {
-		Name  string `json:"name"`
-		Count int    `json:"count"`
-	}
-	groups := make([]groupInfo, 0, len(counts))
-	for name, count := range counts {
-		groups = append(groups, groupInfo{Name: name, Count: count})
+	groups := make([]groupInfo, 0, len(byName))
+	for _, info := range byName {
+		groups = append(groups, *info)
 	}
 	sort.Slice(groups, func(i, j int) bool { return groups[i].Name < groups[j].Name })
-	c.JSON(http.StatusOK, gin.H{"groups": groups, "ungrouped": ungrouped})
+	c.JSON(http.StatusOK, gin.H{"groups": groups, "ungrouped": ungrouped, "ungroupedTotal": ungroupedTotal})
+}
+
+// SetGroupEnabled switches every source in one group on or off at once, so a
+// broken bucket can be taken out of rotation without touching 80 rows.
+func (h *SourceHandler) SetGroupEnabled(c *gin.Context) {
+	name := strings.TrimSpace(c.Param("name"))
+	// "invalid" is an internal bucket name, never a user group.
+	if name == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "group name is required"})
+		return
+	}
+	var payload struct {
+		Enabled *bool `json:"enabled"`
+	}
+	if err := c.ShouldBindJSON(&payload); err != nil || payload.Enabled == nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "enabled is required"})
+		return
+	}
+	instances, err := source.ListInstances()
+	if err != nil {
+		sourceError(c, err)
+		return
+	}
+	updated := 0
+	for _, instance := range instances {
+		if strings.TrimSpace(instance.Group) != name {
+			continue
+		}
+		if instance.Enabled == *payload.Enabled {
+			continue
+		}
+		instance.Enabled = *payload.Enabled
+		if _, err := source.SaveInstance(instance); err != nil {
+			sourceError(c, err)
+			return
+		}
+		updated++
+	}
+	h.manager.ClearSearchCache()
+	c.JSON(http.StatusOK, gin.H{"updated": updated, "group": name, "enabled": *payload.Enabled})
+}
+
+// RenameGroup rewrites the group name on every source that carries it.
+func (h *SourceHandler) RenameGroup(c *gin.Context) {
+	var payload struct {
+		From string `json:"from"`
+		To   string `json:"to"`
+	}
+	if err := c.ShouldBindJSON(&payload); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request body"})
+		return
+	}
+	from := strings.TrimSpace(payload.From)
+	to := strings.TrimSpace(payload.To)
+	if from == "" || to == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "from and to are required"})
+		return
+	}
+	if from == to {
+		c.JSON(http.StatusOK, gin.H{"updated": 0, "group": to})
+		return
+	}
+	instances, err := source.ListInstances()
+	if err != nil {
+		sourceError(c, err)
+		return
+	}
+	updated := 0
+	for _, instance := range instances {
+		if strings.TrimSpace(instance.Group) != from {
+			continue
+		}
+		instance.Group = to
+		if _, err := source.SaveInstance(instance); err != nil {
+			sourceError(c, err)
+			return
+		}
+		updated++
+	}
+	h.manager.ClearSearchCache()
+	c.JSON(http.StatusOK, gin.H{"updated": updated, "group": to})
+}
+
+// ClearGroup empties a group: its sources stay, they just become ungrouped.
+func (h *SourceHandler) ClearGroup(c *gin.Context) {
+	name := strings.TrimSpace(c.Param("name"))
+	if name == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "group name is required"})
+		return
+	}
+	instances, err := source.ListInstances()
+	if err != nil {
+		sourceError(c, err)
+		return
+	}
+	updated := 0
+	for _, instance := range instances {
+		if strings.TrimSpace(instance.Group) != name {
+			continue
+		}
+		instance.Group = ""
+		if _, err := source.SaveInstance(instance); err != nil {
+			sourceError(c, err)
+			return
+		}
+		updated++
+	}
+	h.manager.ClearSearchCache()
+	c.JSON(http.StatusOK, gin.H{"updated": updated})
+}
+
+// SourceHealthList reports per-source search health: consecutive failures and
+// the last error, so the UI can show which sources are dragging every search.
+func (h *SourceHandler) SourceHealthList(c *gin.Context) {
+	instances, err := source.ListInstances()
+	if err != nil {
+		sourceError(c, err)
+		return
+	}
+	names := make(map[string]string, len(instances))
+	groups := make(map[string]string, len(instances))
+	enabled := make(map[string]bool, len(instances))
+	for _, instance := range instances {
+		names[instance.ID] = instance.Name
+		groups[instance.ID] = instance.Group
+		enabled[instance.ID] = instance.Enabled
+	}
+	type healthInfo struct {
+		source.SourceHealth
+		Name    string `json:"name"`
+		Group   string `json:"group,omitempty"`
+		Enabled bool   `json:"enabled"`
+		Parked  bool   `json:"parked"`
+	}
+	list := source.HealthList()
+	result := make([]healthInfo, 0, len(list))
+	for _, record := range list {
+		name, ok := names[record.InstanceID]
+		if !ok {
+			// The instance was deleted; its record is dead weight.
+			continue
+		}
+		result = append(result, healthInfo{
+			SourceHealth: record,
+			Name:         name,
+			Group:        groups[record.InstanceID],
+			Enabled:      enabled[record.InstanceID],
+			Parked:       source.ShouldSkipSource(record.InstanceID),
+		})
+	}
+	c.JSON(http.StatusOK, gin.H{"health": result})
+}
+
+// ResetSourceHealth clears one source's record so it rejoins the fan-out.
+func (h *SourceHandler) ResetSourceHealth(c *gin.Context) {
+	source.ResetSourceHealth(c.Param("id"))
+	c.JSON(http.StatusOK, gin.H{"success": true})
 }
 
 // SetInstanceGroup moves one source into a group (empty string clears it).
@@ -491,6 +670,9 @@ func (h *SourceHandler) clearAlternatives(key string) {
 	h.altMu.Lock()
 	delete(h.altCache, key)
 	h.altMu.Unlock()
+	// A refresh means "look again": drop the persisted chapter summaries too,
+	// otherwise the panel would keep showing the old latest chapter.
+	_ = store.ClearAltCatalog(key)
 }
 
 // loadAlternatives returns a still-fresh list for one work.
@@ -686,6 +868,9 @@ func (h *SourceHandler) AlternativeChapters(c *gin.Context) {
 		ChapterCount  int    `json:"chapterCount,omitempty"`
 	}
 	items := make([]chapterInfo, len(targets))
+	// Chapter summaries live in SQLite too: a restart used to throw them away
+	// and the panel paid for a dozen table-of-contents requests again.
+	persisted := store.LoadAltCatalog(key, altCatalogNoTTL)
 
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 12*time.Second)
 	defer cancel()
@@ -707,6 +892,11 @@ func (h *SourceHandler) AlternativeChapters(c *gin.Context) {
 		if meta, metaErr := store.LoadOnlineMeta(virtualID); metaErr == nil && meta != nil && meta.LatestChapter != "" {
 			items[i].LatestChapter = meta.LatestChapter
 			items[i].ChapterCount = meta.ChapterCount
+			continue
+		}
+		if saved, ok := persisted[hit.InstanceID]; ok {
+			items[i].LatestChapter = saved.LatestChapter
+			items[i].ChapterCount = saved.ChapterCount
 			continue
 		}
 		wg.Add(1)
@@ -748,6 +938,16 @@ func (h *SourceHandler) AlternativeChapters(c *gin.Context) {
 		h.altMu.Lock()
 		h.altCache[key] = alternativesCacheEntry{hits: merged, at: entry.at, origin: entry.origin}
 		h.altMu.Unlock()
+
+		records := make([]store.AltCatalogEntry, 0, len(learned))
+		for _, item := range learned {
+			records = append(records, store.AltCatalogEntry{
+				InstanceID:    item.InstanceID,
+				LatestChapter: item.LatestChapter,
+				ChapterCount:  item.ChapterCount,
+			})
+		}
+		_ = store.SaveAltCatalog(key, records)
 	}
 
 	c.JSON(http.StatusOK, gin.H{"items": items})
@@ -1157,6 +1357,25 @@ func (h *SourceHandler) CancelChapterCache(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"cancelled": cancelled})
 }
 
+// ResetAltCatalog drops the persisted "latest chapter per source" summary for
+// one work. The panel calls it when the user switches to another source: the
+// catalog is keyed by work, so the summary that was just learned belongs to the
+// source being left behind and must not be shown as the new one.
+func (h *SourceHandler) ResetAltCatalog(c *gin.Context) {
+	var payload struct {
+		Title  string `json:"title"`
+		Author string `json:"author"`
+	}
+	_ = c.ShouldBindJSON(&payload)
+	key := source.NormalizeBookKey(payload.Title, payload.Author)
+	if key == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "title is required"})
+		return
+	}
+	h.clearAlternatives(key)
+	c.JSON(http.StatusOK, gin.H{"success": true, "key": key})
+}
+
 // ClearChapterCache removes all cached chapter bodies for one book.
 func (h *SourceHandler) ClearChapterCache(c *gin.Context) {
 	id := c.Param("id")
@@ -1193,9 +1412,10 @@ func (h *SourceHandler) VerifySource(c *gin.Context) {
 	c.JSON(http.StatusOK, result)
 }
 
-// reclassifyAfterVerify moves failed sources into the shared "校验失败" bucket
-// and pulls recovered ones back out, so the user can isolate broken sources
-// without doing it by hand.
+// reclassifyAfterVerify moves failed sources into the shared "校验失败" bucket,
+// switches them off, and pulls recovered ones back out — a broken source must
+// stop costing every search the fan-out wait, and must not stay off forever
+// just because nobody remembered to switch it on again.
 func (h *SourceHandler) reclassifyAfterVerify(results []source.VerifyResult) {
 	changed := false
 	for _, result := range results {
@@ -1203,21 +1423,22 @@ func (h *SourceHandler) reclassifyAfterVerify(results []source.VerifyResult) {
 		if err != nil || !ok {
 			continue
 		}
+		previous := instance
 		if result.OK {
 			// Only auto-clear the bucket we own; a user-chosen group stays.
 			if instance.Group == source.FailedSourceGroup {
 				instance.Group = ""
-				if _, err := source.SaveInstance(instance); err == nil {
-					changed = true
-				}
+				instance.Enabled = true
 			}
+		} else {
+			instance.Group = source.FailedSourceGroup
+			instance.Enabled = false
+		}
+		if instance.Group == previous.Group && instance.Enabled == previous.Enabled {
 			continue
 		}
-		if instance.Group != source.FailedSourceGroup {
-			instance.Group = source.FailedSourceGroup
-			if _, err := source.SaveInstance(instance); err == nil {
-				changed = true
-			}
+		if _, err := source.SaveInstance(instance); err == nil {
+			changed = true
 		}
 	}
 	if changed {
@@ -1239,7 +1460,10 @@ func (h *SourceHandler) VerifySources(c *gin.Context) {
 			return
 		}
 		for _, instance := range instances {
-			if instance.Enabled {
+			// Broken sources are switched off by reclassifyAfterVerify, so a
+			// blanket "verify all" has to include them or they could never be
+			// found alive again.
+			if instance.Enabled || instance.Group == source.FailedSourceGroup {
 				ids = append(ids, instance.ID)
 			}
 		}

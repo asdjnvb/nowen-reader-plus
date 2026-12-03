@@ -553,6 +553,21 @@ var Migrations = []Migration{
 			 WHERE "status" = 'running';`,
 		}, "\n"),
 	},
+	{
+		Version:     53,
+		Description: "Persist switch-source chapter summaries per work and source",
+		SQL: strings.Join([]string{
+			`CREATE TABLE IF NOT EXISTS "OnlineAltCatalog" (
+				"bookKey" TEXT NOT NULL,
+				"instanceId" TEXT NOT NULL,
+				"latestChapter" TEXT NOT NULL DEFAULT '',
+				"chapterCount" INTEGER NOT NULL DEFAULT 0,
+				"cachedAt" TEXT NOT NULL DEFAULT '',
+				PRIMARY KEY ("bookKey", "instanceId")
+			);`,
+			`CREATE INDEX IF NOT EXISTS "OnlineAltCatalog_cached_idx" ON "OnlineAltCatalog"("cachedAt");`,
+		}, "\n"),
+	},
 }
 
 // ensureMigrationsTable creates the migrations tracking table.

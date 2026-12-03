@@ -23,7 +23,11 @@ export interface SourceInstance {
 
 export interface SourceGroupInfo {
   name: string;
+  /** 可用（enabled）的成员数，下拉框只显示这个数。 */
   count: number;
+  /** 成员总数；含被自动关闭的失效书源。 */
+  total?: number;
+  disabled?: number;
 }
 
 export interface ExploreCategory {
@@ -71,6 +75,8 @@ export interface SourceBookGroup {
   coverUrl?: string;
   type: "comic" | "novel";
   sources: SourceHit[];
+  /** 后端标记：标题与作者都不含关键词，属于站点模糊匹配的结果。 */
+  relevance?: "low";
 }
 
 export interface SourceSearchFailure {
@@ -141,9 +147,69 @@ export async function searchAllSources(
   return apiClient.get<AggregatedSearchResult>(`/api/sources/search?${params.toString()}`);
 }
 
+/** 切换书源后清掉服务端为这本书存下的「最新章节」摘要。 */
+export async function resetAltCatalog(title?: string, author?: string): Promise<void> {
+  if (!title) return;
+  try {
+    await apiClient.post("/api/sources/alternatives/reset-catalog", { title, author: author || "" });
+  } catch {
+    // 清缓存失败不该挡住换源这个动作本身。
+  }
+}
+
 /** 分组列表与每组成员数。 */
-export async function fetchSourceGroups(): Promise<{ groups: SourceGroupInfo[]; ungrouped: number }> {
-  return apiClient.get<{ groups: SourceGroupInfo[]; ungrouped: number }>("/api/sources/groups");
+export async function fetchSourceGroups(): Promise<{
+  groups: SourceGroupInfo[];
+  ungrouped: number;
+  ungroupedTotal?: number;
+}> {
+  return apiClient.get<{ groups: SourceGroupInfo[]; ungrouped: number; ungroupedTotal?: number }>(
+    "/api/sources/groups",
+  );
+}
+
+/** 整组启用/停用，用于一键关掉失效分组。 */
+export async function setGroupEnabled(name: string, enabled: boolean): Promise<{ updated: number }> {
+  return apiClient.put<{ updated: number }>(`/api/sources/groups/${encodeURIComponent(name)}/enabled`, {
+    enabled,
+  });
+}
+
+/** 重命名分组；成员一起跟着改名。 */
+export async function renameSourceGroup(from: string, to: string): Promise<{ updated: number }> {
+  return apiClient.post<{ updated: number }>("/api/sources/groups/rename", { from, to });
+}
+
+/** 清空分组：书源保留，只是变成未分组。 */
+export async function clearSourceGroup(name: string): Promise<{ updated: number }> {
+  return apiClient.delete<{ updated: number }>(`/api/sources/groups/${encodeURIComponent(name)}`);
+}
+
+export interface SourceHealthInfo {
+  instanceId: string;
+  name: string;
+  group?: string;
+  enabled: boolean;
+  success: number;
+  failure: number;
+  consecutiveFailures: number;
+  lastOkAt?: string;
+  lastFailAt?: string;
+  lastError?: string;
+  avgLatencyMs?: number;
+  /** 连续失败过多，已暂时排除在聚合搜索之外。 */
+  parked: boolean;
+}
+
+/** 每个书源的搜索健康度，失败最多的排在前面。 */
+export async function fetchSourceHealth(): Promise<SourceHealthInfo[]> {
+  const response = await apiClient.get<{ health: SourceHealthInfo[] }>("/api/sources/health");
+  return response.health || [];
+}
+
+/** 清掉某个书源的健康记录，让它重新参与搜索。 */
+export async function resetSourceHealth(id: string): Promise<void> {
+  await apiClient.post(`/api/sources/health/${encodeURIComponent(id)}/reset`, {});
 }
 
 /** 把某个书源移动到指定分组（空字符串表示取消分组）。 */

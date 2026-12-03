@@ -309,6 +309,17 @@ func (h *ComicHandler) DeleteComic(c *gin.Context) {
 	}
 
 	log.Printf("[API] DeleteComic success: id=%s (deletedCount=%d)", id, deletedCount)
+	// 在线书籍的缓存按作品存，删掉书以后留着只会变成孤儿数据：章节正文、
+	// 预取任务、以及换源面板用的"最新章节"摘要一起清掉。
+	for _, tid := range targetIDs {
+		if strings.HasPrefix(tid, "online:") {
+			_ = store.ClearOnlineChapters(tid)
+			_ = store.ClearCacheJob(tid)
+		}
+	}
+	if key := source.NormalizeBookKey(comicData.Title, comicData.Author); key != "" {
+		_ = store.ClearAltCatalog(key)
+	}
 	c.JSON(http.StatusOK, gin.H{"success": true, "deletedCount": deletedCount})
 }
 
