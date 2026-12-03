@@ -279,7 +279,10 @@ func cachedChapterResponse(instanceID string, payload *store.OnlineChapterPayloa
 	if !strings.Contains(strings.ToLower(mimeType), "html") {
 		mimeType = "text/plain"
 	}
-	return gin.H{"content": payload.Text, "title": title, "mimeType": mimeType, "cached": true}
+	// Chapters cached before the body cleaner existed still carry the duplicate
+	// heading, so clean on the way out as well as on the way in.
+	body := source.CleanChapterBody(payload.Text, payload.Title)
+	return gin.H{"content": body, "title": title, "mimeType": mimeType, "cached": true}
 }
 
 // serveOnlineChapter answers /api/comics/:id/chapter/:index for virtual IDs.
@@ -321,6 +324,11 @@ func serveOnlineChapter(c *gin.Context, id string, chapterIndex int) bool {
 	title := item.Title
 	if title == "" {
 		title = item.ID
+	}
+	// Drop the body's own copy of the heading before it is mirrored, so the
+	// reader shows the chapter title exactly once.
+	if len(content.Images) == 0 {
+		content.Text = source.CleanChapterBody(content.Text, title)
 	}
 	// Mirror the freshly read chapter so the next visit is a local read.
 	_ = store.SaveOnlineChapter(id, chapterIndex, store.OnlineChapterPayload{

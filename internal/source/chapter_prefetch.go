@@ -180,6 +180,11 @@ func cacheOneChapter(ctx context.Context, manager *Manager, instanceID, bookRef 
 	if title == "" {
 		title = item.ID
 	}
+	// A prefetched chapter must look exactly like a directly opened one: strip
+	// the heading copy and script junk the source put in the body.
+	if len(content.Images) == 0 {
+		content.Text = CleanChapterBody(content.Text, title)
+	}
 	return store.SaveOnlineChapter(VirtualID(instanceID, bookRef), index, store.OnlineChapterPayload{
 		Title:     title,
 		Text:      content.Text,
