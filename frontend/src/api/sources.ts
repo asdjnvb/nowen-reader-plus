@@ -38,6 +38,8 @@ export interface SourceBook {
   coverUrl?: string;
   type: "comic" | "novel";
   sourceId: string;
+  /** 该书是否已加入「在线书源」书库（由服务端按虚拟 ID 回填）。 */
+  inLibrary?: boolean;
 }
 
 export interface SourceCatalog {
@@ -97,6 +99,29 @@ export async function exploreSource(id: string, index: number, page = 1): Promis
     `/api/sources/instances/${encodeURIComponent(id)}/explore/${index}?${params.toString()}`,
   );
   return response.books || [];
+}
+
+/** 在线书源书库：加入/移出一本书。 */
+export interface OnlineLibraryPayload {
+  inLibrary: boolean;
+  title?: string;
+  author?: string;
+  description?: string;
+  coverUrl?: string;
+  type?: "comic" | "novel";
+}
+
+export async function setOnlineLibrary(virtualId: string, payload: OnlineLibraryPayload): Promise<boolean> {
+  const response = await apiClient.put<{ success: boolean; inLibrary: boolean }>(
+    `/api/sources/library/${encodeURIComponent(virtualId)}`,
+    payload,
+  );
+  return response.inLibrary;
+}
+
+export async function fetchOnlineLibraryCount(): Promise<number> {
+  const response = await apiClient.get<{ count: number }>("/api/sources/library/count");
+  return response.count || 0;
 }
 
 export async function importLegadoJSON(json: string): Promise<LegadoImportResult> {

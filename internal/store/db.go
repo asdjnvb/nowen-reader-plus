@@ -227,6 +227,7 @@ func createTables() error {
 			"md5Hash"        TEXT NOT NULL DEFAULT '',
 			"contentType"    TEXT NOT NULL DEFAULT '',
 			"comicType"      TEXT NOT NULL DEFAULT '',
+			"inLibrary"      BOOLEAN NOT NULL DEFAULT 0,
 			"externalRating"          REAL,
 			"externalRatingMax"       REAL NOT NULL DEFAULT 0,
 			"externalRatingSource"    TEXT NOT NULL DEFAULT '',

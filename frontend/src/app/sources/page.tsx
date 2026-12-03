@@ -1,13 +1,20 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { BookOpen, Globe2, Loader2, Search, ShieldAlert } from "lucide-react";
+import { BookOpen, Check, Globe2, Loader2, Plus, Search, ShieldAlert } from "lucide-react";
 import { PageContent, PageHeader } from "@/components/PageHeader";
 import { useToast } from "@/components/Toast";
 import { apiPath } from "@/lib/base-path";
 import { onlineComicId } from "@/lib/online-id";
-import { fetchSourceCatalog, searchSource, type SourceBook } from "@/api/sources";
+import { ONLINE_SHELF_ID, ONLINE_SHELF_NAME } from "@/lib/online-shelf";
+import {
+  fetchOnlineLibraryCount,
+  fetchSourceCatalog,
+  searchSource,
+  setOnlineLibrary,
+  type SourceBook,
+} from "@/api/sources";
 
 type InstanceView = { id: string; name: string; provider: string; adult?: boolean };
 
@@ -19,6 +26,9 @@ export default function OnlineSourcesPage() {
   const [books, setBooks] = useState<SourceBook[]>([]);
   const [loading, setLoading] = useState(false);
   const [catalogLoading, setCatalogLoading] = useState(true);
+  const [libraryIds, setLibraryIds] = useState<Set<string>>(() => new Set());
+  const [pendingIds, setPendingIds] = useState<Set<string>>(() => new Set());
+  const [shelfCount, setShelfCount] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -40,13 +50,32 @@ export default function OnlineSourcesPage() {
     };
   }, [toast]);
 
+  const refreshShelfCount = useCallback(() => {
+    fetchOnlineLibraryCount()
+      .then(setShelfCount)
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    refreshShelfCount();
+  }, [refreshShelfCount]);
+
   const handleSearch = useCallback(
     async (event?: React.FormEvent) => {
       event?.preventDefault();
       if (!instanceId || !query.trim()) return;
       setLoading(true);
       try {
-        setBooks(await searchSource(instanceId, query.trim(), 1));
+        const found = await searchSource(instanceId, query.trim(), 1);
+        setBooks(found);
+        // 服务端已回填 inLibrary，一次搜索即可同步按钮状态。
+        setLibraryIds(
+          new Set(
+            found
+              .filter((book) => book.inLibrary)
+              .map((book) => onlineComicId(instanceId, book.id)),
+          ),
+        );
       } catch (error) {
         toast.error(error instanceof Error ? error.message : "搜索失败");
       } finally {
@@ -56,12 +85,59 @@ export default function OnlineSourcesPage() {
     [instanceId, query, toast],
   );
 
-  const selected = instances.find((item) => item.id === instanceId);
+  const handleToggleLibrary = useCallback(
+    async (book: SourceBook) => {
+      const virtualId = onlineComicId(instanceId, book.id);
+      if (pendingIds.has(virtualId)) return;
+      const next = !libraryIds.has(virtualId);
+      setPendingIds((prev) => new Set(prev).add(virtualId));
+      try {
+        const result = await setOnlineLibrary(virtualId, {
+          inLibrary: next,
+          title: book.title,
+          author: book.author,
+          coverUrl: book.coverUrl,
+          type: book.type,
+        });
+        setLibraryIds((prev) => {
+          const updated = new Set(prev);
+          if (result) updated.add(virtualId);
+          else updated.delete(virtualId);
+          return updated;
+        });
+        setShelfCount((count) => Math.max(0, count + (result ? 1 : -1)));
+        toast.success(result ? "已加入「在线书源」书库" : "已从书库移除");
+      } catch (error) {
+        toast.error(error instanceof Error ? error.message : "操作失败，请重试");
+      } finally {
+        setPendingIds((prev) => {
+          const updated = new Set(prev);
+          updated.delete(virtualId);
+          return updated;
+        });
+      }
+    },
+    [instanceId, libraryIds, pendingIds, toast],
+  );
+
+  const selected = useMemo(() => instances.find((item) => item.id === instanceId), [instances, instanceId]);
 
   return (
     <>
-      <PageHeader title="在线书源" description="搜索在线书源并直接在原阅读器中阅读" />
+      <PageHeader title="在线书源" description="搜索在线书源，加入书库后即可在书库中继续阅读" />
       <PageContent>
+        <div className="mb-5 flex flex-wrap items-center gap-3 rounded-xl border border-border bg-card/60 px-4 py-3">
+          <span className="text-sm text-muted">
+            书库中的在线书共 <span className="font-semibold text-foreground">{shelfCount}</span> 本
+          </span>
+          <Link
+            href={`/books?lib=${ONLINE_SHELF_ID}`}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-border px-3 py-1.5 text-xs text-foreground transition hover:border-accent hover:text-accent"
+          >
+            <BookOpen className="h-3.5 w-3.5" /> 打开「{ONLINE_SHELF_NAME}」书库
+          </Link>
+        </div>
+
         {catalogLoading ? (
           <div className="flex items-center justify-center gap-2 py-16 text-muted">
             <Loader2 className="h-5 w-5 animate-spin" /> 正在加载书源…
@@ -126,42 +202,67 @@ export default function OnlineSourcesPage() {
                 {books.map((book) => {
                   const virtualId = onlineComicId(instanceId, book.id);
                   const href = book.type === "novel" ? `/novel/${virtualId}` : `/reader/${virtualId}`;
+                  const inLibrary = libraryIds.has(virtualId);
+                  const pending = pendingIds.has(virtualId);
                   const cover = book.coverUrl
                     ? apiPath(
                         `/api/sources/instances/${encodeURIComponent(instanceId)}/image?url=${encodeURIComponent(book.coverUrl)}`,
                       )
                     : "";
                   return (
-                    <Link
+                    <div
                       key={`${instanceId}:${book.id}`}
-                      href={href}
-                      className="group overflow-hidden rounded-xl border border-border bg-card transition hover:border-accent"
+                      className="group relative overflow-hidden rounded-xl border border-border bg-card transition hover:border-accent"
                     >
-                      <div className="relative aspect-[3/4] overflow-hidden bg-muted/30">
-                        {cover ? (
-                          // eslint-disable-next-line @next/next/no-img-element
-                          <img
-                            src={cover}
-                            alt={book.title}
-                            loading="lazy"
-                            className="h-full w-full object-cover"
-                          />
-                        ) : (
-                          <BookOpen className="m-auto h-10 w-10 text-muted" />
-                        )}
-                        <span className="absolute left-2 top-2 rounded-md bg-black/60 px-1.5 py-0.5 text-[10px] text-white">
-                          {book.type === "novel" ? "小说" : "漫画"}
-                        </span>
+                      <Link href={href} className="block">
+                        <div className="relative aspect-[3/4] overflow-hidden bg-muted/30">
+                          {cover ? (
+                            // eslint-disable-next-line @next/next/no-img-element
+                            <img
+                              src={cover}
+                              alt={book.title}
+                              loading="lazy"
+                              className="h-full w-full object-cover"
+                            />
+                          ) : (
+                            <BookOpen className="m-auto h-10 w-10 text-muted" />
+                          )}
+                          <span className="absolute left-2 top-2 rounded-md bg-black/60 px-1.5 py-0.5 text-[10px] text-white">
+                            {book.type === "novel" ? "小说" : "漫画"}
+                          </span>
+                        </div>
+                        <div className="p-2.5 pb-1">
+                          <p className="line-clamp-2 text-sm text-foreground group-hover:text-accent">
+                            {book.title}
+                          </p>
+                          {book.author && (
+                            <p className="mt-1 truncate text-xs text-muted">{book.author}</p>
+                          )}
+                        </div>
+                      </Link>
+                      <div className="px-2.5 pb-2.5 pt-1">
+                        <button
+                          type="button"
+                          disabled={pending}
+                          onClick={() => handleToggleLibrary(book)}
+                          aria-pressed={inLibrary}
+                          className={`inline-flex w-full items-center justify-center gap-1 rounded-lg border px-2 py-1.5 text-xs transition disabled:opacity-60 ${
+                            inLibrary
+                              ? "border-accent/40 bg-accent/10 text-accent hover:bg-accent/15"
+                              : "border-border text-muted hover:border-accent hover:text-accent"
+                          }`}
+                        >
+                          {pending ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : inLibrary ? (
+                            <Check className="h-3.5 w-3.5" />
+                          ) : (
+                            <Plus className="h-3.5 w-3.5" />
+                          )}
+                          {inLibrary ? "已在书库" : "加入书库"}
+                        </button>
                       </div>
-                      <div className="p-2.5">
-                        <p className="line-clamp-2 text-sm text-foreground group-hover:text-accent">
-                          {book.title}
-                        </p>
-                        {book.author && (
-                          <p className="mt-1 truncate text-xs text-muted">{book.author}</p>
-                        )}
-                      </div>
-                    </Link>
+                    </div>
                   );
                 })}
               </div>

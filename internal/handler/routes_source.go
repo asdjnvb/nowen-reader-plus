@@ -22,6 +22,8 @@ func registerSourceRoutes(api *gin.RouterGroup) {
 		read.GET("/instances/:id/books/:ref/manifest", handler.Manifest)
 		read.GET("/instances/:id/books/:ref/content/:item", handler.Content)
 		read.GET("/instances/:id/image", handler.Image)
+		read.GET("/library/count", handler.OnlineLibraryCount)
+		read.PUT("/library/:id", handler.SetOnlineLibrary)
 	}
 
 	// Source configuration is admin-only.

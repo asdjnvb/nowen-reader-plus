@@ -52,6 +52,8 @@ import { seriesIdFromShelfId } from "@/lib/series-id";
 import { useLibraryTags } from "@/hooks/useLibraryTags";
 import { emitTagsUpdated } from "@/lib/sync-event";
 import { readMetadataFilters, readTagFilters } from "@/lib/tag-navigation";
+import { ONLINE_SHELF_ID, isOnlineShelfId } from "@/lib/online-shelf";
+import { fetchOnlineLibraryCount } from "@/api/sources";
 
 const DEFAULT_PAGE_SIZE = 24;
 
@@ -204,6 +206,8 @@ export default function BooksPage({ favoritesView = false }: { favoritesView?: b
   const [accessibleLibraries, setAccessibleLibraries] = useState<Library[]>([]);
   const [accessibleLibrariesLoaded, setAccessibleLibrariesLoaded] = useState(false);
   const [directoryRefreshTick, setDirectoryRefreshTick] = useState(0);
+  // 在线书源书库（虚拟书库）中的书籍数量，用于渲染对应标签。
+  const [onlineShelfCount, setOnlineShelfCount] = useState(0);
 
   const hasManageableLibrary = useMemo(() => {
     return isAdmin || (accessibleLibraries?.some(lib => lib.canManage) ?? false);
@@ -233,10 +237,10 @@ export default function BooksPage({ favoritesView = false }: { favoritesView?: b
           setAccessibleLibrariesLoaded(true);
           setDirectoryRefreshTick((n) => n + 1);
           const validIds = new Set(libs.map((l) => l.id));
-          // 清理 selectedLibraryIds 中失效的 ID
+          // 清理 selectedLibraryIds 中失效的 ID（在线书源是虚拟书库，始终有效）
           setSelectedLibraryIds((prev) => {
             if (prev.length === 0) return prev;
-            const cleaned = prev.filter((id) => validIds.has(id));
+            const cleaned = prev.filter((id) => validIds.has(id) || isOnlineShelfId(id));
             if (cleaned.length !== prev.length) {
               localStorage.setItem("home:selectedLibraryIds", JSON.stringify(cleaned));
             }
@@ -267,9 +271,31 @@ export default function BooksPage({ favoritesView = false }: { favoritesView?: b
     };
   }, [user?.id]);
 
+  // 在线书源书库计数：用于决定是否展示虚拟书库标签。
+  useEffect(() => {
+    let disposed = false;
+    const loadCount = () => {
+      fetchOnlineLibraryCount()
+        .then((count) => {
+          if (!disposed) setOnlineShelfCount(count);
+        })
+        .catch(() => {});
+    };
+    loadCount();
+    const handleVisibility = () => {
+      if (document.visibilityState === "visible") loadCount();
+    };
+    window.addEventListener("focus", loadCount);
+    document.addEventListener("visibilitychange", handleVisibility);
+    return () => {
+      disposed = true;
+      window.removeEventListener("focus", loadCount);
+      document.removeEventListener("visibilitychange", handleVisibility);
+    };
+  }, [user?.id]);
+
   const handleLibraryTabsChange = useCallback((ids: string[]) => {
-    setSelectedLibraryIds(ids);
-    localStorage.setItem("home:selectedLibraryIds", JSON.stringify(ids));
+    setSelectedLibraryIds(ids);    localStorage.setItem("home:selectedLibraryIds", JSON.stringify(ids));
     setDirectoryPath("");
     sessionStorage.removeItem("homeFilter:dir");
     sessionStorage.removeItem("homeFilter:dirLibId");
@@ -463,6 +489,11 @@ export default function BooksPage({ favoritesView = false }: { favoritesView?: b
   const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
 
   // 单书库目录分类解析：显式选中单书库，或用户仅拥有 1 个可访问书库时自动启用目录分类视图
+  const onlineShelfActive = useMemo(
+    () => selectedLibraryIds.length === 1 && isOnlineShelfId(selectedLibraryIds[0]),
+    [selectedLibraryIds],
+  );
+
   const activeSingleLibrary = useMemo(() => {
     if (selectedLibraryIds.length === 1) {
       return accessibleLibraries.find((lib) => lib.id === selectedLibraryIds[0]) ?? null;
@@ -474,13 +505,14 @@ export default function BooksPage({ favoritesView = false }: { favoritesView?: b
   }, [accessibleLibraries, selectedLibraryIds]);
 
   const activeDirectoryLibraryId = useMemo(() => {
+    if (onlineShelfActive) return "";
     if (selectedLibraryIds.length === 1) return selectedLibraryIds[0];
     if (activeSingleLibrary) return activeSingleLibrary.id;
     if (selectedLibraryIds.length === 0 && !accessibleLibrariesLoaded && directoryPath && directoryLibraryHint) {
       return directoryLibraryHint;
     }
     return "";
-  }, [selectedLibraryIds, activeSingleLibrary, accessibleLibrariesLoaded, directoryPath, directoryLibraryHint]);
+  }, [onlineShelfActive, selectedLibraryIds, activeSingleLibrary, accessibleLibrariesLoaded, directoryPath, directoryLibraryHint]);
 
   const supportsDirectoryNav = useMemo(() => {
     if (!activeSingleLibrary) return false;
@@ -510,11 +542,12 @@ export default function BooksPage({ favoritesView = false }: { favoritesView?: b
 
   const effectiveDirectoryPath = activeDirectoryLibraryId ? directoryPath : "";
   const effectiveLibraryIds = useMemo(() => {
+    if (onlineShelfActive) return undefined;
     if (effectiveDirectoryPath && activeDirectoryLibraryId) {
       return [activeDirectoryLibraryId];
     }
     return selectedLibraryIds.length > 0 ? selectedLibraryIds : undefined;
-  }, [effectiveDirectoryPath, activeDirectoryLibraryId, selectedLibraryIds]);
+  }, [onlineShelfActive, effectiveDirectoryPath, activeDirectoryLibraryId, selectedLibraryIds]);
 
   const directoryQueryKey = JSON.stringify([user?.id, user?.role, activeDirectoryLibraryId, effectiveDirectoryPath]);
   const [directoryPagination, setDirectoryPagination] = useState<{ key: string; page: number } | null>(() => {
@@ -690,6 +723,7 @@ export default function BooksPage({ favoritesView = false }: { favoritesView?: b
     readingStatus: readingStatusFilter || undefined,
     uncategorized: uncategorized || undefined,
     untagged: untagged || undefined,
+    contentType: onlineShelfActive ? "online" : undefined,
     libraryIds: effectiveLibraryIds,
     directoryPath: effectiveDirectoryPath || undefined,
   });
@@ -1251,6 +1285,7 @@ export default function BooksPage({ favoritesView = false }: { favoritesView?: b
             libraries={accessibleLibraries}
             selectedIds={selectedLibraryIds}
             onChange={handleLibraryTabsChange}
+            onlineCount={onlineShelfCount}
           />
         ) : undefined}
       />
@@ -1807,9 +1842,11 @@ export default function BooksPage({ favoritesView = false }: { favoritesView?: b
                 <h2 className="text-base font-semibold text-foreground text-balance">
                   {favoritesOnly
                     ? "我的收藏"
-                    : activeDirectoryBreadcrumbs.length > 0
-                      ? `${t.directoryNav?.allWorks || "全部作品"} / ${activeDirectoryBreadcrumbs.map((c) => c.name).join(" / ")}`
-                      : t.directoryNav?.allWorks || "全部作品"}
+                    : onlineShelfActive
+                      ? "在线书源"
+                      : activeDirectoryBreadcrumbs.length > 0
+                        ? `${t.directoryNav?.allWorks || "全部作品"} / ${activeDirectoryBreadcrumbs.map((c) => c.name).join(" / ")}`
+                        : t.directoryNav?.allWorks || "全部作品"}
                 </h2>
                 <p className="text-[11px] text-muted mt-0.5">
                   {`${apiTotal} 项作品`}
@@ -1858,17 +1895,26 @@ export default function BooksPage({ favoritesView = false }: { favoritesView?: b
             ) : (
               <div className="flex flex-col items-center justify-center py-24 sm:py-32 text-center">
                 <div className="mb-4 flex h-20 w-20 items-center justify-center rounded-2xl bg-card">
-                  <span className="text-4xl">{favoritesOnly ? "❤️" : libraryIsEmpty ? "📚" : "🔍"}</span>
+                  <span className="text-4xl">{favoritesOnly ? "❤️" : onlineShelfActive ? "🌐" : libraryIsEmpty ? "📚" : "🔍"}</span>
                 </div>
                 <h3 className="mb-2 text-lg font-medium text-foreground/80">
-                  {favoritesOnly ? "暂无匹配的收藏" : libraryIsEmpty ? t.home.emptyLibrary : t.home.noMatchingComics}
+                  {favoritesOnly ? "暂无匹配的收藏" : onlineShelfActive ? "在线书源书库还是空的" : libraryIsEmpty ? t.home.emptyLibrary : t.home.noMatchingComics}
                 </h3>
                 <p className="max-w-sm text-sm text-muted mb-5">
-                  {hasActiveFilters ? t.home.noMatchingHint : favoritesOnly ? "收藏的作品会显示在这里。" : t.home.emptyLibraryHint}
+                  {onlineShelfActive
+                    ? "去「在线书源」搜索书籍，点击「加入书库」后就会出现在这里。"
+                    : hasActiveFilters ? t.home.noMatchingHint : favoritesOnly ? "收藏的作品会显示在这里。" : t.home.emptyLibraryHint}
                 </p>
                 {/* 引导性操作按钮 */}
                 <div className="flex flex-wrap items-center justify-center gap-3">
-                  {favoritesOnly && !hasActiveFilters ? (
+                  {onlineShelfActive && !searchQuery && !authorFilter ? (
+                    <button
+                      onClick={() => router.push("/sources")}
+                      className="flex items-center gap-2 rounded-lg bg-accent px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-accent-hover"
+                    >
+                      <BookOpen className="h-4 w-4" /> 去在线书源添加
+                    </button>
+                  ) : favoritesOnly && !hasActiveFilters ? (
                     <button
                       onClick={() => router.push("/books")}
                       className="flex items-center gap-2 rounded-lg bg-accent px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-accent-hover"

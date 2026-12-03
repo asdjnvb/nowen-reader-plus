@@ -57,7 +57,12 @@ func (h *ComicHandler) ListComics(c *gin.Context) {
 	sortBy := c.DefaultQuery("sortBy", "title")
 	sortOrder := c.DefaultQuery("sortOrder", "asc")
 	category := c.Query("category")
-	contentType := c.Query("contentType") // "comic" | "novel" | ""
+	contentType := c.Query("contentType") // "comic" | "novel" | "online" | ""
+	if contentType == "online" {
+		// The online shelf is not tied to a filesystem library, so library
+		// permission scoping does not apply to it.
+		scope = resolvedComicListScope{}
+	}
 	seriesView := c.Query("seriesView") == "true"
 	if seriesView {
 		if err := service.EnsureComicSeriesFresh(); err != nil {

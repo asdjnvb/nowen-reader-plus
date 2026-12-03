@@ -8,6 +8,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/nowen-reader/nowen-reader/internal/middleware"
 	"github.com/nowen-reader/nowen-reader/internal/source"
+	"github.com/nowen-reader/nowen-reader/internal/store"
 )
 
 // SourceHandler exposes online book sources. All content calls go through the
@@ -74,6 +75,35 @@ func (h *SourceHandler) ListProviders(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"providers": source.RegisteredProviders()})
 }
 
+type sourceBookResponse struct {
+	source.Book
+	InLibrary bool `json:"inLibrary"`
+}
+
+// enrichBooks adds each book's online-shelf membership so the source page can
+// render "加入书库" vs "已在书库" without a second round trip.
+func (h *SourceHandler) enrichBooks(instanceID string, books []source.Book) []sourceBookResponse {
+	ids := make([]string, 0, len(books))
+	for _, book := range books {
+		if book.ID == "" {
+			continue
+		}
+		ids = append(ids, source.VirtualID(instanceID, book.ID))
+	}
+	status, err := store.OnlineLibraryStatus(ids)
+	if err != nil {
+		status = map[string]bool{}
+	}
+	result := make([]sourceBookResponse, 0, len(books))
+	for _, book := range books {
+		result = append(result, sourceBookResponse{
+			Book:      book,
+			InLibrary: status[source.VirtualID(instanceID, book.ID)],
+		})
+	}
+	return result
+}
+
 func (h *SourceHandler) ListInstances(c *gin.Context) {
 	instances, err := source.ListInstances()
 	if err != nil {
@@ -136,7 +166,7 @@ func (h *SourceHandler) Search(c *gin.Context) {
 		sourceError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"books": books})
+	c.JSON(http.StatusOK, gin.H{"books": h.enrichBooks(c.Param("id"), books)})
 }
 
 func decodeRef(c *gin.Context, key string) (string, bool) {
@@ -291,7 +321,74 @@ func (h *SourceHandler) Explore(c *gin.Context) {
 		sourceError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"books": books})
+	c.JSON(http.StatusOK, gin.H{"books": h.enrichBooks(c.Param("id"), books)})
+}
+
+// OnlineLibraryCount returns the number of online books on the dedicated shelf.
+func (h *SourceHandler) OnlineLibraryCount(c *gin.Context) {
+	count, err := store.CountOnlineLibraryComics()
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to count online library"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"count": count})
+}
+
+// SetOnlineLibrary adds or removes an online book from the dedicated shelf.
+// The client sends the search-result metadata so adding does not require a
+// second upstream detail request (which may be slow or rate-limited).
+func (h *SourceHandler) SetOnlineLibrary(c *gin.Context) {
+	id := c.Param("id")
+	instanceID, _, ok := source.ParseVirtualID(id)
+	if !ok {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid online book id"})
+		return
+	}
+	var payload struct {
+		InLibrary   *bool  `json:"inLibrary"`
+		Title       string `json:"title"`
+		Author      string `json:"author"`
+		Description string `json:"description"`
+		CoverURL    string `json:"coverUrl"`
+		Type        string `json:"type"`
+	}
+	if err := c.ShouldBindJSON(&payload); err != nil || payload.InLibrary == nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "inLibrary is required"})
+		return
+	}
+	if _, _, err := h.manager.Resolve(instanceID); err != nil {
+		sourceError(c, err)
+		return
+	}
+
+	if *payload.InLibrary {
+		title := strings.TrimSpace(payload.Title)
+		if title == "" {
+			title = id
+		}
+		filename := title
+		if runes := []rune(filename); len(runes) > 120 {
+			filename = string(runes[:120])
+		}
+		bookType := strings.TrimSpace(payload.Type)
+		if bookType == "" {
+			bookType = "novel"
+		}
+		sourceName := instanceID
+		if instance, _, err := h.manager.Resolve(instanceID); err == nil {
+			sourceName = instance.Name
+		}
+		if err := store.UpsertOnlineComic(id, title, filename, payload.Author,
+			payload.Description, payload.CoverURL, bookType, sourceName, 0); err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to register online book"})
+			return
+		}
+	}
+	if err := store.SetOnlineComicInLibrary(id, *payload.InLibrary); err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "Online book not found"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "inLibrary": *payload.InLibrary})
 }
 
 func (h *SourceHandler) CacheStats(c *gin.Context) {

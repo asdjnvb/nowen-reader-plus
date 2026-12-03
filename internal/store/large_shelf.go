@@ -15,6 +15,11 @@ func GetAllComicsShelfSafe(opts ComicListOptions) (*ComicListResult, error) {
 	if !opts.SeriesView {
 		return GetAllComics(opts)
 	}
+	if opts.ContentType == "online" {
+		plain := opts
+		plain.SeriesView = false
+		return GetAllComics(plain)
+	}
 
 	bypass, err := canBypassSeriesCollapse(opts)
 	if err != nil {

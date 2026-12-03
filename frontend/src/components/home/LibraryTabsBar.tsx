@@ -1,13 +1,16 @@
 "use client";
 
 import { useState, useRef, useEffect, useCallback, type PointerEvent } from "react";
-import { Library, Book, BookOpen, Layers, Check, ChevronLeft, ChevronRight } from "lucide-react";
+import { Library, Book, BookOpen, Layers, Check, ChevronLeft, ChevronRight, Globe2 } from "lucide-react";
 import type { Library as LibraryType } from "@/api/libraries";
+import { ONLINE_SHELF_ID, ONLINE_SHELF_NAME } from "@/lib/online-shelf";
 
 interface LibraryTabsBarProps {
   libraries: LibraryType[];
   selectedIds: string[];
   onChange: (ids: string[]) => void;
+  /** 在线书源书库中的书籍数量；为 0 时不显示该虚拟书库标签。 */
+  onlineCount?: number;
 }
 
 const typeIcons: Record<string, typeof Library> = {
@@ -69,6 +72,7 @@ export function LibraryTabsBar({
   libraries,
   selectedIds,
   onChange,
+  onlineCount = 0,
 }: LibraryTabsBarProps) {
   const [multiMode, setMultiMode] = useState(selectedIds.length > 1);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -91,6 +95,12 @@ export function LibraryTabsBar({
   };
 
   const handleChipClick = (id: string) => {
+    if (id === ONLINE_SHELF_ID) {
+      // 在线书源是不可混选的外部书库，单独选中并退出多选。
+      setMultiMode(false);
+      onChange([id]);
+      return;
+    }
     if (multiMode) {
       const next = selectedIds.includes(id)
         ? selectedIds.filter((x) => x !== id)
@@ -176,7 +186,7 @@ export function LibraryTabsBar({
     }
   };
 
-  if (libraries.length === 0) return null;
+  if (libraries.length === 0 && onlineCount <= 0) return null;
 
   return (
     <div className="flex h-11 min-w-0 w-full items-center gap-2">
@@ -242,6 +252,17 @@ export function LibraryTabsBar({
             focusable={isAll}
             onClick={handleAllClick}
           />
+          {onlineCount > 0 && (
+            <LibraryChip
+              label={ONLINE_SHELF_NAME}
+              count={onlineCount}
+              icon={Globe2}
+              active={!multiMode && selectedIds.length === 1 && selectedIds[0] === ONLINE_SHELF_ID}
+              tabId={`library-tab-library-${ONLINE_SHELF_ID}`}
+              focusable={selectedIds[0] === ONLINE_SHELF_ID}
+              onClick={() => handleChipClick(ONLINE_SHELF_ID)}
+            />
+          )}
           {libraries.map((lib) => {
             const Icon = typeIcons[lib.type] ?? Library;
             const selected = selectedIds.includes(lib.id);

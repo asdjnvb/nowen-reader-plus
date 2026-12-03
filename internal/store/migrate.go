@@ -503,6 +503,15 @@ var Migrations = []Migration{
 			`DELETE FROM "ReadingSession" WHERE "endedAt" IS NULL AND "duration" = 0;`,
 		}, "\n"),
 	},
+	{
+		Version:     50,
+		Description: "Add online library shelf flag to Comic",
+		SQL: strings.Join([]string{
+			`ALTER TABLE "Comic" ADD COLUMN "inLibrary" BOOLEAN NOT NULL DEFAULT 0;`,
+			`CREATE INDEX IF NOT EXISTS "Comic_online_library_idx"
+			 ON "Comic"("inLibrary") WHERE "contentType" = 'online';`,
+		}, "\n"),
+	},
 }
 
 // ensureMigrationsTable creates the migrations tracking table.

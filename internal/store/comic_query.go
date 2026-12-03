@@ -174,10 +174,14 @@ func splitAuthorNames(value string) []string {
 // comicListFilter builds the shared FROM suffix and positional arguments.
 func comicListFilter(opts ComicListOptions) (joinClause, whereClause string, joinArgs, args []interface{}) {
 	// Shared by physical and logical shelves so filters retain identical semantics.
-	// Online books only have a shadow row for progress/bookmark foreign keys;
-	// they are browsed from the online source page and never shown on the shelf.
+	// Online books live in a separate shelf and are only listed when the caller
+	// explicitly asks for contentType=online and the book was added there.
 	var conditions []string
-	conditions = append(conditions, `COALESCE(c."contentType", '') != 'online'`)
+	if opts.ContentType == "online" {
+		conditions = append(conditions, `c."contentType" = 'online' AND c."inLibrary" = 1`)
+	} else {
+		conditions = append(conditions, `COALESCE(c."contentType", '') != 'online'`)
+	}
 	args = []interface{}{}
 
 	if strings.TrimSpace(opts.Search) != "" {
@@ -468,7 +472,7 @@ func GetAllComics(opts ComicListOptions) (*ComicListResult, error) {
 		       COALESCE(ucs."totalReadTime", 0) AS trt,
 		       c."author", c."publisher", c."year", c."description",
 		       c."language", c."genre", c."metadataSource",
-		       COALESCE(ucs."readingStatus", '') AS readingStatus, c."type", COALESCE(c."libraryId", ''), c."coverAspectRatio",
+		       COALESCE(ucs."readingStatus", '') AS readingStatus, c."type", COALESCE(c."libraryId", ''), c."coverAspectRatio", c."coverImageUrl",
 		       c."externalRating", c."externalRatingMax", c."externalRatingSource", c."externalRatingUpdatedAt"
 		FROM "Comic" c
 		%s %s %s %s
@@ -480,7 +484,7 @@ func GetAllComics(opts ComicListOptions) (*ComicListResult, error) {
 		       c."isFavorite", c."rating", c."sortOrder", c."totalReadTime",
 		       c."author", c."publisher", c."year", c."description",
 		       c."language", c."genre", c."metadataSource",
-		       c."readingStatus", c."type", COALESCE(c."libraryId", ''), c."coverAspectRatio",
+		       c."readingStatus", c."type", COALESCE(c."libraryId", ''), c."coverAspectRatio", c."coverImageUrl",
 		       c."externalRating", c."externalRatingMax", c."externalRatingSource", c."externalRatingUpdatedAt"
 		FROM "Comic" c
 		%s %s %s
@@ -517,7 +521,7 @@ func GetAllComics(opts ComicListOptions) (*ComicListResult, error) {
 			&isFavRaw, &rating, &c.SortOrder, &totalReadTime,
 			&c.Author, &c.Publisher, &year, &c.Description,
 			&c.Language, &c.Genre, &c.MetadataSource,
-			&c.ReadingStatus, &c.ComicType, &c.LibraryID, &c.CoverAspectRatio,
+			&c.ReadingStatus, &c.ComicType, &c.LibraryID, &c.CoverAspectRatio, &c.CoverImageURL,
 			&extRating, &extRatingMax, &extRatingSource, &extRatingUpdatedAtStr,
 		); err != nil {
 			return nil, fmt.Errorf("scan comic: %w", err)
@@ -556,7 +560,7 @@ func GetAllComics(opts ComicListOptions) (*ComicListResult, error) {
 				c.ExternalRatingUpdatedAt = s
 			}
 		}
-		c.CoverURL = BuildComicCoverURL(c.ID)
+		c.applyCoverURL()
 		c.Format = strings.ToUpper(ExtractFileFormat(c.Filename))
 		c.EditionLabel = ExtractEditionLabel(c.Filename)
 
@@ -775,7 +779,7 @@ func GetComicByID(id string) (*ComicListItem, error) {
 			c.ExternalRatingUpdatedAt = s
 		}
 	}
-	c.CoverURL = BuildComicCoverURL(c.ID)
+	c.applyCoverURL()
 
 	// Tags
 	c.Tags = []ComicTagInfo{}
@@ -829,7 +833,7 @@ func GetComicByIDForUser(comicID string, userID string) (*ComicListItem, error) 
 		       c."author", c."publisher", c."year", c."description",
 		       c."language", c."genre", c."metadataSource",
 		       COALESCE(ucs."readingStatus", '') AS readingStatus,
-		       c."type", COALESCE(c."libraryId", ''), c."coverAspectRatio",
+		       c."type", COALESCE(c."libraryId", ''), c."coverAspectRatio", c."coverImageUrl",
 		       c."externalRating", c."externalRatingMax", c."externalRatingSource", c."externalRatingUpdatedAt",
 		       COALESCE(c."format", ''), COALESCE(c."editionLabel", '')
 		FROM "Comic" c
@@ -856,7 +860,7 @@ func GetComicByIDForUser(comicID string, userID string) (*ComicListItem, error) 
 		&isFavRaw, &rating, &ci.SortOrder, &totalReadTime,
 		&ci.Author, &ci.Publisher, &year, &ci.Description,
 		&ci.Language, &ci.Genre, &ci.MetadataSource,
-		&ci.ReadingStatus, &ci.ComicType, &ci.LibraryID, &ci.CoverAspectRatio,
+		&ci.ReadingStatus, &ci.ComicType, &ci.LibraryID, &ci.CoverAspectRatio, &ci.CoverImageURL,
 		&extRating, &extRatingMax, &extRatingSource, &extRatingUpdatedAtStr,
 		&ci.Format, &ci.EditionLabel,
 	)
@@ -920,7 +924,7 @@ func GetComicByIDForUser(comicID string, userID string) (*ComicListItem, error) 
 	if totalReadTime.Valid {
 		ci.TotalReadTime = int(totalReadTime.Int64)
 	}
-	ci.CoverURL = BuildComicCoverURL(ci.ID)
+	ci.applyCoverURL()
 
 	// Tags
 	ci.Tags = []ComicTagInfo{}
