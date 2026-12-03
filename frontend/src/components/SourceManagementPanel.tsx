@@ -6,6 +6,7 @@ import {
   BookOpen,
   CheckCircle2,
   Database,
+  FileUp,
   Globe2,
   Layers3,
   Link2,
@@ -24,6 +25,9 @@ import {
   fetchSourceCacheStats,
   fetchSourceCatalog,
   fetchSourceInstances,
+  importLegadoFile,
+  importLegadoJSON,
+  importLegadoSubscription,
   searchSource,
   updateSourceInstance,
   type SourceBook,
@@ -35,46 +39,20 @@ import {
 import { useToast } from "@/components/Toast";
 import { useSiteSettings } from "@/hooks/useSiteSettings";
 
-interface OptionRow {
-  key: string;
-  value: string;
-}
-
 interface FormState {
   name: string;
-  provider: string;
   baseUrl: string;
   enabled: boolean;
   adult: boolean;
-  options: OptionRow[];
+  sourceJson: string;
 }
 
 const EMPTY_FORM: FormState = {
   name: "",
-  provider: "opds",
   baseUrl: "",
   enabled: true,
   adult: false,
-  options: [],
-};
-
-const OPTION_HINTS: Record<string, OptionRow[]> = {
-  opds: [
-    { key: "allowedHosts", value: "cdn.example.com, *.img.example.net" },
-  ],
-  generic: [
-    { key: "type", value: "novel 或 comic" },
-    { key: "searchUrl", value: "/search?q={query}&page={page}" },
-    { key: "searchItem", value: ".book-item" },
-    { key: "searchTitle", value: "a.title" },
-    { key: "searchLink", value: "a" },
-    { key: "searchCover", value: "img" },
-    { key: "detailTitle", value: "h1" },
-    { key: "detailAuthor", value: ".author" },
-    { key: "manifestItem", value: "li" },
-    { key: "contentText", value: "#content" },
-    { key: "imageAttr", value: "data-src" },
-  ],
+  sourceJson: "",
 };
 
 const CAPABILITY_LABELS: Record<string, string> = {
@@ -83,6 +61,7 @@ const CAPABILITY_LABELS: Record<string, string> = {
   manifest: "目录",
   content: "正文",
   image: "图片代理",
+  explore: "发现",
 };
 
 function Toggle({
@@ -148,6 +127,11 @@ export function SourceManagementPanel() {
   const [tested, setTested] = useState(false);
   const [testBusy, setTestBusy] = useState(false);
   const [testError, setTestError] = useState("");
+  const [importTab, setImportTab] = useState<"json" | "url" | "file">("json");
+  const [importJSON, setImportJSON] = useState("");
+  const [importURL, setImportURL] = useState("");
+  const [importFile, setImportFile] = useState<File | null>(null);
+  const [importBusy, setImportBusy] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -179,7 +163,7 @@ export function SourceManagementPanel() {
 
   const openNew = () => {
     setEditingId("");
-    setForm({ ...EMPTY_FORM, provider: providers[0]?.id || "opds", options: [] });
+    setForm({ ...EMPTY_FORM });
     setDeleteId(null);
     setTestId(null);
   };
@@ -188,11 +172,10 @@ export function SourceManagementPanel() {
     setEditingId(instance.id);
     setForm({
       name: instance.name,
-      provider: instance.provider,
       baseUrl: instance.baseUrl,
       enabled: instance.enabled,
       adult: Boolean(instance.adult),
-      options: Object.entries(instance.options || {}).map(([key, value]) => ({ key, value })),
+      sourceJson: instance.options?.legadoJson || "",
     });
     setDeleteId(null);
     setTestId(null);
@@ -207,13 +190,6 @@ export function SourceManagementPanel() {
     setForm((current) => ({ ...current, [key]: value }));
   };
 
-  const updateOption = (index: number, field: keyof OptionRow, value: string) => {
-    setForm((current) => {
-      const options = current.options.map((row, i) => (i === index ? { ...row, [field]: value } : row));
-      return { ...current, options };
-    });
-  };
-
   const handleSave = async () => {
     if (!form.name.trim() || !form.baseUrl.trim()) {
       toast.error("请填写书源名称和地址");
@@ -223,18 +199,23 @@ export function SourceManagementPanel() {
       toast.error("地址必须以 http:// 或 https:// 开头");
       return;
     }
-    const options: Record<string, string> = {};
-    form.options.forEach(({ key, value }) => {
-      const cleanKey = key.trim();
-      if (cleanKey) options[cleanKey] = value.trim();
-    });
+    if (!form.sourceJson.trim()) {
+      toast.error("请粘贴开源阅读 3.0 书源 JSON");
+      return;
+    }
+    try {
+      JSON.parse(form.sourceJson);
+    } catch {
+      toast.error("书源 JSON 格式不正确");
+      return;
+    }
     const payload: SourceInstancePayload = {
-      provider: form.provider,
+      provider: "legado",
       name: form.name.trim(),
       baseUrl: form.baseUrl.trim(),
       enabled: form.enabled,
       adult: form.adult,
-      options,
+      options: { legadoJson: form.sourceJson.trim() },
     };
     setSaving(true);
     try {
@@ -283,6 +264,29 @@ export function SourceManagementPanel() {
     }
   };
 
+  const handleImport = async () => {
+    setImportBusy(true);
+    try {
+      const result = importTab === "url"
+        ? await importLegadoSubscription(importURL.trim())
+        : importTab === "file"
+          ? await importLegadoFile(importFile as File)
+          : await importLegadoJSON(importJSON.trim());
+      const added = result.imported?.length || 0;
+      const skipped = result.skipped?.length || 0;
+      const failed = result.errors?.length || 0;
+      toast.success(`导入完成：新增 ${added}，跳过重复 ${skipped}，失败 ${failed}`);
+      setImportJSON("");
+      setImportURL("");
+      setImportFile(null);
+      await load();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "导入失败");
+    } finally {
+      setImportBusy(false);
+    }
+  };
+
   const runTest = async () => {
     if (!testId || !testQuery.trim()) {
       toast.error("请输入搜索关键词");
@@ -312,7 +316,6 @@ export function SourceManagementPanel() {
     setEditingId(null);
   };
 
-  const hints = OPTION_HINTS[form.provider] || [];
   const hasAdultInstance = instances.some((instance) => instance.adult);
 
   return (
@@ -323,9 +326,9 @@ export function SourceManagementPanel() {
             <Globe2 className="h-5 w-5" />
           </span>
           <div className="min-w-0">
-            <h3 className="text-sm font-semibold text-foreground">在线书源</h3>
+            <h3 className="text-sm font-semibold text-foreground">在线书源（开源阅读 3.0）</h3>
             <p className="mt-1 text-xs leading-5 text-muted">
-              通过 OPDS 目录或静态 HTML 规则在线搜索与阅读作品，内容会按需缓存。适配器不执行 JavaScript，动态渲染站点不可用。所有远程请求均受私网地址拦截与大小限制保护。
+              导入 Legado / 开源阅读 3.0 书源 JSON，在线搜索、发现与阅读，内容按需缓存。支持 CSS、XPath、JSONPath 与正则规则；不执行 JavaScript，动态渲染站点不可用。远程请求受私网拦截与大小限制保护。
             </p>
           </div>
         </div>
@@ -335,6 +338,71 @@ export function SourceManagementPanel() {
             <span>已配置成人向书源，但站点设置中的「启用成人向刮削源」尚未开启，这些书源目前无法访问。</span>
           </div>
         )}
+      </section>
+
+      <section className="rounded-lg border border-border bg-card p-5">
+        <div className="flex items-center gap-2">
+          <FileUp className="h-4 w-4 text-accent" />
+          <h3 className="text-sm font-semibold text-foreground">导入书源</h3>
+        </div>
+        <div className="mt-4 flex gap-2 border-b border-border/60">
+          {([
+            ["json", "粘贴 JSON"],
+            ["url", "订阅地址"],
+            ["file", "上传文件"],
+          ] as const).map(([tab, label]) => (
+            <button
+              key={tab}
+              type="button"
+              onClick={() => setImportTab(tab)}
+              className={`border-b-2 px-3 py-2 text-xs transition-colors ${
+                importTab === tab
+                  ? "border-accent text-accent"
+                  : "border-transparent text-muted hover:text-foreground"
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        <div className="mt-4">
+          {importTab === "json" && (
+            <textarea
+              value={importJSON}
+              onChange={(event) => setImportJSON(event.target.value)}
+              placeholder={'粘贴单个书源对象或书源数组 JSON，例如 {"bookSourceName":"...","bookSourceUrl":"...","searchUrl":"...", ...}'}
+              rows={5}
+              className="w-full rounded-lg border border-border bg-background px-3 py-2 font-mono text-xs text-foreground outline-none focus:border-accent"
+            />
+          )}
+          {importTab === "url" && (
+            <input
+              value={importURL}
+              onChange={(event) => setImportURL(event.target.value)}
+              placeholder="书源订阅地址（返回书源 JSON 列表）"
+              className="h-10 w-full rounded-lg border border-border bg-background px-3 text-sm text-foreground outline-none focus:border-accent"
+            />
+          )}
+          {importTab === "file" && (
+            <input
+              type="file"
+              accept=".json,application/json"
+              onChange={(event) => setImportFile(event.target.files?.[0] || null)}
+              className="w-full text-xs text-foreground file:mr-3 file:rounded-lg file:border-0 file:bg-accent file:px-3 file:py-2 file:text-white"
+            />
+          )}
+          <div className="mt-3 flex justify-end">
+            <button
+              type="button"
+              disabled={importBusy || (importTab === "json" ? !importJSON.trim() : importTab === "url" ? !importURL.trim() : !importFile)}
+              onClick={() => void handleImport()}
+              className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-accent px-4 text-sm font-medium text-white transition-colors hover:bg-accent/90 disabled:opacity-40"
+            >
+              {importBusy ? <RefreshCw className="h-4 w-4 animate-spin" /> : <FileUp className="h-4 w-4" />}
+              导入书源
+            </button>
+          </div>
+        </div>
       </section>
 
       <section className="rounded-lg border border-border bg-card p-5">
@@ -391,30 +459,16 @@ export function SourceManagementPanel() {
               <input
                 value={form.name}
                 onChange={(event) => updateForm("name", event.target.value)}
-                placeholder="例如：我的 OPDS 书源"
+                placeholder="例如：我的书源"
                 className="mt-2 h-10 w-full rounded-lg border border-border bg-background px-3 text-sm outline-none focus:border-accent"
               />
             </label>
             <label className="text-sm text-foreground">
-              适配器类型
-              <select
-                value={form.provider}
-                onChange={(event) => updateForm("provider", event.target.value)}
-                className="mt-2 h-10 w-full rounded-lg border border-border bg-background px-3 text-sm outline-none focus:border-accent"
-              >
-                {providers.map((provider) => (
-                  <option key={provider.id} value={provider.id}>
-                    {provider.name}（{provider.id}）
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="text-sm text-foreground sm:col-span-2">
-              根地址
+              书源地址（bookSourceUrl）
               <input
                 value={form.baseUrl}
                 onChange={(event) => updateForm("baseUrl", event.target.value)}
-                placeholder="https://example.com/opds"
+                placeholder="https://example.com"
                 className="mt-2 h-10 w-full rounded-lg border border-border bg-background px-3 text-sm outline-none focus:border-accent"
               />
             </label>
@@ -436,62 +490,17 @@ export function SourceManagementPanel() {
           </div>
 
           <div className="mt-5 border-t border-border/50 pt-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h4 className="text-sm font-medium text-foreground">适配器选项</h4>
-                <p className="mt-1 text-xs leading-5 text-muted">
-                  OPDS 通常只需填写 allowedHosts；通用 HTML 适配器需要配置选择器规则。
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setForm((current) => ({
-                  ...current,
-                  options: [...current.options, { key: "", value: "" }],
-                }))}
-                className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-border px-3 text-xs text-foreground transition-colors hover:bg-card-hover"
-              >
-                <Plus className="h-4 w-4" />
-                添加选项
-              </button>
-            </div>
-            {form.options.length === 0 ? (
-              <p className="mt-3 rounded-lg border border-dashed border-border px-4 py-5 text-center text-xs text-muted">
-                暂无额外选项
-              </p>
-            ) : (
-              <div className="mt-3 space-y-2">
-                {form.options.map((option, index) => (
-                  <div key={index} className="flex gap-2">
-                    <input
-                      value={option.key}
-                      onChange={(event) => updateOption(index, "key", event.target.value)}
-                      placeholder={hints[index % Math.max(hints.length, 1)]?.key || "选项名"}
-                      aria-label="选项名"
-                      className="h-9 w-1/3 rounded-lg border border-border bg-background px-3 text-xs outline-none focus:border-accent"
-                    />
-                    <input
-                      value={option.value}
-                      onChange={(event) => updateOption(index, "value", event.target.value)}
-                      placeholder={hints[index % Math.max(hints.length, 1)]?.value || "值"}
-                      aria-label="选项值"
-                      className="h-9 min-w-0 flex-1 rounded-lg border border-border bg-background px-3 text-xs outline-none focus:border-accent"
-                    />
-                    <button
-                      type="button"
-                      aria-label="移除选项"
-                      onClick={() => setForm((current) => ({
-                        ...current,
-                        options: current.options.filter((_, i) => i !== index),
-                      }))}
-                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-muted transition-colors hover:bg-card-hover hover:text-foreground"
-                    >
-                      <X className="h-4 w-4" />
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
+            <h4 className="text-sm font-medium text-foreground">书源 JSON</h4>
+            <p className="mt-1 text-xs leading-5 text-muted">
+              粘贴开源阅读 3.0 书源 JSON（含 searchUrl、ruleSearch、ruleToc、ruleContent 等字段）。
+            </p>
+            <textarea
+              value={form.sourceJson}
+              onChange={(event) => updateForm("sourceJson", event.target.value)}
+              placeholder={'{"bookSourceName":"...","bookSourceUrl":"...","bookSourceType":0,"enabled":true,"searchUrl":"...","ruleSearch":{...},"ruleToc":{...},"ruleContent":{...}}'}
+              rows={8}
+              className="mt-3 w-full rounded-lg border border-border bg-background px-3 py-2 font-mono text-xs text-foreground outline-none focus:border-accent"
+            />
           </div>
 
           <div className="mt-5 flex justify-end gap-2">
@@ -602,7 +611,7 @@ export function SourceManagementPanel() {
           <div className="rounded-lg border border-dashed border-border px-6 py-12 text-center">
             <Globe2 className="mx-auto h-8 w-8 text-muted" />
             <p className="mt-3 text-sm text-foreground">还没有配置书源</p>
-            <p className="mt-1 text-xs text-muted">点击“新增书源”添加一个 OPDS 目录或通用 HTML 规则。</p>
+            <p className="mt-1 text-xs text-muted">用上方「导入书源」批量导入，或点击「新增书源」粘贴单个开源阅读 3.0 书源。</p>
           </div>
         ) : (
           instances.map((instance) => {
@@ -611,7 +620,7 @@ export function SourceManagementPanel() {
               <div key={instance.id} className="rounded-lg border border-border bg-card p-4">
                 <div className="flex flex-wrap items-start gap-3">
                   <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-background text-accent">
-                    {instance.provider === "opds" ? <Link2 className="h-5 w-5" /> : <Layers3 className="h-5 w-5" />}
+                    <Link2 className="h-5 w-5" />
                   </span>
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">

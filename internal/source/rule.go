@@ -1,0 +1,577 @@
+package source
+
+// Legado rule engine. It parses the rule syntax used by 开源阅读 3.0 and
+// evaluates it against an HTML or JSON response. JavaScript rules are not
+// executed; a rule that requires JS simply yields no result.
+//
+// Supported forms:
+//   - JSOUP default: class.foo.0@tag.a@href, id.x@text, tag.div, children
+//   - CSS:           @css:.name>a@text   (via cascadia)
+//   - XPath:         @XPath://div/text() or //div/a/@href
+//   - JSONPath:      @json:$.data[*] or $.title
+//   - Regex all:     :pattern (capture groups become $1,$2 on list items)
+//   - Regex filter:  ##pattern##replacement (purify/only-one)
+//   - Connectors:    && (concat), || (first non-empty), %% (interleave)
+
+import (
+	"fmt"
+	"net/url"
+	"regexp"
+	"strconv"
+	"strings"
+
+	"github.com/andybalholm/cascadia"
+	"github.com/antchfx/htmlquery"
+	"github.com/tidwall/gjson"
+	"golang.org/x/net/html"
+)
+
+// ruleResult is the normalized output of a rule evaluation. A single rule can
+// produce several values (e.g. a book list); callers pick what they need.
+type ruleResult []string
+
+func (r ruleResult) first() string {
+	if len(r) > 0 {
+		return r[0]
+	}
+	return ""
+}
+
+func (r ruleResult) joined(sep string) string {
+	return strings.Join([]string(r), sep)
+}
+
+// parseRegexSuffix splits "base##pattern##replacement" into its parts. The
+// replacement may be omitted (second ##); a trailing ### marks "only one".
+func parseRegexSuffix(raw string) (base, pattern, replacement string, onlyOne bool) {
+	idx := strings.Index(raw, "##")
+	if idx < 0 {
+		return raw, "", "", false
+	}
+	base = raw[:idx]
+	rest := raw[idx+2:]
+	onlyOne = strings.HasSuffix(rest, "###")
+	if onlyOne {
+		rest = strings.TrimSuffix(rest, "###")
+	}
+	parts := strings.SplitN(rest, "##", 2)
+	pattern = parts[0]
+	if len(parts) == 2 {
+		replacement = parts[1]
+	}
+	return base, pattern, replacement, onlyOne
+}
+
+func applyRegexFilter(values ruleResult, pattern, replacement string, onlyOne bool) ruleResult {
+	if pattern == "" {
+		return values
+	}
+	re, err := regexp.Compile(pattern)
+	if err != nil {
+		return values
+	}
+	result := make(ruleResult, 0, len(values))
+	for _, value := range values {
+		if onlyOne {
+			match := re.FindStringSubmatch(value)
+			if match == nil {
+				continue
+			}
+			expanded := expandGroups(replacement, match)
+			result = append(result, expanded)
+			continue
+		}
+		result = append(result, re.ReplaceAllString(value, replacement))
+	}
+	return result
+}
+
+// expandGroups expands $1..$n from a regex match, with literal $ otherwise.
+func expandGroups(replacement string, match []string) string {
+	var b strings.Builder
+	for i := 0; i < len(replacement); i++ {
+		if replacement[i] != '$' || i+1 >= len(replacement) {
+			b.WriteByte(replacement[i])
+			continue
+		}
+		i++
+		if replacement[i] >= '0' && replacement[i] <= '9' {
+			index := int(replacement[i] - '0')
+			if index < len(match) {
+				b.WriteString(match[index])
+			}
+			continue
+		}
+		b.WriteByte('$')
+		b.WriteByte(replacement[i])
+	}
+	return b.String()
+}
+
+// splitConnector splits a rule on the first connector outside of ()/[] and
+// returns the connector and its parts. An empty connector means no split.
+func splitConnector(raw string) (connector string, parts []string) {
+	depth := 0
+	for i := 0; i < len(raw); i++ {
+		switch raw[i] {
+		case '(', '[':
+			depth++
+		case ')', ']':
+			if depth > 0 {
+				depth--
+			}
+		case '&':
+			if depth == 0 && i+1 < len(raw) && raw[i+1] == '&' {
+				return "&&", splitAll(raw, "&&")
+			}
+		case '|':
+			if depth == 0 && i+1 < len(raw) && raw[i+1] == '|' {
+				return "||", splitAll(raw, "||")
+			}
+		case '%':
+			if depth == 0 && i+1 < len(raw) && raw[i+1] == '%' {
+				return "%%", splitAll(raw, "%%")
+			}
+		}
+	}
+	return "", []string{raw}
+}
+
+func splitAll(raw, connector string) []string {
+	parts := strings.Split(raw, connector)
+	result := make([]string, 0, len(parts))
+	for _, part := range parts {
+		if trimmed := strings.TrimSpace(part); trimmed != "" {
+			result = append(result, trimmed)
+		}
+	}
+	return result
+}
+
+// evalContext holds the response being queried. Exactly one of doc/jsonSource
+// is normally populated; htmlRoot is the parsed node for CSS/XPath/JSOUP.
+type evalContext struct {
+	raw        string
+	htmlRoot   *html.Node
+	jsonSource string
+	baseURL    string
+}
+
+func newEvalContext(contentType, raw, baseURL string) *evalContext {
+	ctx := &evalContext{raw: raw, baseURL: baseURL}
+	trimmed := strings.TrimSpace(raw)
+	lowerType := strings.ToLower(contentType)
+	if strings.Contains(lowerType, "json") || (trimmed != "" && (trimmed[0] == '{' || trimmed[0] == '[')) {
+		ctx.jsonSource = raw
+		return ctx
+	}
+	if trimmed != "" && (strings.HasPrefix(strings.ToLower(trimmed), "<!doctype") || strings.HasPrefix(trimmed, "<")) {
+		if doc, err := html.Parse(strings.NewReader(raw)); err == nil {
+			ctx.htmlRoot = doc
+		}
+	}
+	return ctx
+}
+
+// queryRule evaluates a full Legado rule (including connectors and regex
+// filters) against the response context.
+func queryRule(raw string, ctx *evalContext) ruleResult {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || strings.HasPrefix(raw, "@js:") || strings.HasPrefix(raw, "{{") {
+		return nil // JavaScript is intentionally not executed
+	}
+	base, pattern, replacement, onlyOne := parseRegexSuffix(raw)
+	connector, parts := splitConnector(base)
+	var result ruleResult
+	switch connector {
+	case "&&":
+		for _, part := range parts {
+			result = append(result, queryRule(part, ctx)...)
+		}
+	case "||":
+		for _, part := range parts {
+			if candidate := queryRule(part, ctx); len(candidate) > 0 {
+				return applyRegexFilter(candidate, pattern, replacement, onlyOne)
+			}
+		}
+		return nil
+	case "%%":
+		lists := make([]ruleResult, 0, len(parts))
+		for _, part := range parts {
+			lists = append(lists, queryRule(part, ctx))
+		}
+		maxLen := 0
+		for _, list := range lists {
+			if len(list) > maxLen {
+				maxLen = len(list)
+			}
+		}
+		for i := 0; i < maxLen; i++ {
+			for _, list := range lists {
+				if i < len(list) {
+					result = append(result, list[i])
+				}
+			}
+		}
+	default:
+		result = querySingle(base, ctx)
+	}
+	return applyRegexFilter(result, pattern, replacement, onlyOne)
+}
+
+func querySingle(rule string, ctx *evalContext) ruleResult {
+	rule = strings.TrimSpace(rule)
+	if rule == "" {
+		return nil
+	}
+	lower := strings.ToLower(rule)
+	switch {
+	case strings.HasPrefix(lower, "@css:"):
+		return queryCSS(strings.TrimSpace(rule[len("@css:"):]), ctx)
+	case strings.HasPrefix(lower, "@xpath:"):
+		return queryXPath(strings.TrimSpace(rule[len("@xpath:"):]), ctx)
+	case strings.HasPrefix(rule, "//") || strings.HasPrefix(rule, ".//"):
+		return queryXPath(rule, ctx)
+	case strings.HasPrefix(lower, "@json:"):
+		return queryJSONPath(strings.TrimSpace(rule[len("@json:"):]), ctx)
+	case strings.HasPrefix(rule, "$.") || strings.HasPrefix(rule, "$[") || strings.HasPrefix(rule, "$.."):
+		return queryJSONPath(rule, ctx)
+	case strings.HasPrefix(rule, ":"):
+		return queryRegexAll(rule[1:], ctx)
+	default:
+		return queryDefault(rule, ctx)
+	}
+}
+
+func queryCSS(rule string, ctx *evalContext) ruleResult {
+	// A CSS rule can end with @text/@html/@href/... to pick content.
+	selector, getter := splitAttributeStep(rule)
+	if ctx.htmlRoot == nil {
+		return nil
+	}
+	compiled, err := cascadia.Compile(selector)
+	if err != nil || compiled == nil {
+		return nil
+	}
+	nodes := cascadia.QueryAll(ctx.htmlRoot, compiled)
+	result := make(ruleResult, 0, len(nodes))
+	for _, node := range nodes {
+		result = append(result, nodeContent(node, getter))
+	}
+	return result
+}
+
+// splitAttributeStep separates "selector@getter" from a CSS/XPath rule.
+func splitAttributeStep(rule string) (selector, getter string) {
+	idx := strings.LastIndex(rule, "@")
+	if idx <= 0 {
+		return rule, "html"
+	}
+	candidate := rule[idx+1:]
+	switch strings.ToLower(candidate) {
+	case "text", "textnodes", "owntext", "html", "all", "href", "src", "content", "value":
+		return rule[:idx], strings.ToLower(candidate)
+	default:
+		return rule, "html"
+	}
+}
+
+func queryXPath(rule string, ctx *evalContext) ruleResult {
+	if ctx.htmlRoot == nil {
+		return nil
+	}
+	// htmlquery accepts XPath 1.0 against an html.Node tree.
+	nodes, err := htmlquery.QueryAll(ctx.htmlRoot, rule)
+	if err != nil {
+		return nil
+	}
+	// An attribute selection (//a/@href) is returned as synthetic nodes whose
+	// Data is the attribute name and whose first child holds the value.
+	attributePath := regexp.MustCompile(`/@[A-Za-z_:][\w:.-]*$`).MatchString(rule)
+	result := make(ruleResult, 0, len(nodes))
+	for _, node := range nodes {
+		if attributePath {
+			value := ""
+			if child := node.FirstChild; child != nil {
+				value = child.Data
+			}
+			result = append(result, value)
+			continue
+		}
+		result = append(result, nodeContent(node, "html"))
+	}
+	return result
+}
+
+func queryJSONPath(rule string, ctx *evalContext) ruleResult {
+	if ctx.jsonSource == "" {
+		return nil
+	}
+	path := strings.TrimPrefix(rule, "@json:")
+	// Legado uses goessner JSONPath ($.a[*].b); gjson uses (#) for wildcard
+	// and does not accept a leading "$.". Normalize both forms.
+	path = strings.ReplaceAll(path, "[*]", ".#")
+	path = strings.ReplaceAll(path, ".*", ".#")
+	path = strings.TrimPrefix(path, "$.")
+	path = strings.TrimPrefix(path, "$")
+	path = strings.TrimPrefix(path, ".")
+	parsed := gjson.Parse(ctx.jsonSource)
+	value := parsed.Get(path)
+	if !value.Exists() {
+		return nil
+	}
+	result := ruleResult{}
+	if value.IsArray() {
+		for _, item := range value.Array() {
+			result = append(result, jsonValueString(item))
+		}
+		return result
+	}
+	result = append(result, jsonValueString(value))
+	return result
+}
+
+func jsonValueString(value gjson.Result) string {
+	switch {
+	case value.IsObject(), value.IsArray():
+		return value.Raw
+	case value.Type == gjson.True || value.Type == gjson.False:
+		return value.Raw
+	default:
+		return value.String()
+	}
+}
+
+func queryRegexAll(pattern string, ctx *evalContext) ruleResult {
+	re, err := regexp.Compile(pattern)
+	if err != nil {
+		return nil
+	}
+	matches := re.FindAllStringSubmatch(ctx.raw, -1)
+	result := make(ruleResult, 0, len(matches))
+	for _, match := range matches {
+		if len(match) > 1 {
+			// Sub-rules like $1/$2 resolve against the capture groups.
+			result = append(result, strings.Join(match[1:], ""))
+		} else if len(match) == 1 {
+			result = append(result, match[0])
+		}
+	}
+	return result
+}
+
+// queryDefault implements the JSOUP "default" rule syntax, e.g.
+// class.odd.0@tag.a@href or id.content@html.
+func queryDefault(rule string, ctx *evalContext) ruleResult {
+	steps := strings.Split(rule, "@")
+	// The final step may be a content getter (text/html/href/src/...).
+	getter := "html"
+	if len(steps) > 1 && isContentGetter(steps[len(steps)-1]) {
+		getter = strings.ToLower(steps[len(steps)-1])
+		steps = steps[:len(steps)-1]
+	}
+	if len(steps) == 0 {
+		return nil
+	}
+	// Start with the document root; walk each selector step.
+	nodes := []*html.Node{}
+	if ctx.htmlRoot != nil {
+		nodes = append(nodes, ctx.htmlRoot)
+	}
+	for _, step := range steps {
+		step = strings.TrimSpace(step)
+		if step == "" {
+			continue
+		}
+		selector, err := defaultStepSelector(step)
+		if err != nil {
+			return nil
+		}
+		next := []*html.Node{}
+		for _, node := range nodes {
+			next = append(next, cascadia.QueryAll(node, selector)...)
+		}
+		nodes = next
+		if len(nodes) == 0 {
+			return nil
+		}
+	}
+	result := make(ruleResult, 0, len(nodes))
+	for _, node := range nodes {
+		result = append(result, nodeContent(node, getter))
+	}
+	return result
+}
+
+func isContentGetter(step string) bool {
+	switch strings.ToLower(strings.TrimSpace(step)) {
+	case "text", "textnodes", "owntext", "html", "all", "href", "src", "content", "value":
+		return true
+	default:
+		return false
+	}
+}
+
+// defaultStepSelector converts a JSOUP default step into a CSS selector.
+// Supported: class.NAME[.INDEX], id.NAME[.INDEX], tag.NAME[.INDEX],
+// text.SUBSTRING[.INDEX], children[.INDEX], and plain "index" shorthands.
+func defaultStepSelector(step string) (cascadia.Selector, error) {
+	step = strings.TrimSpace(step)
+	// Array notation: [i], [!i], [start:end], or a bare index.
+	if index, ok := parseIndex(step); ok {
+		return cascadia.Compile(fmt.Sprintf("*:nth-child(%d)", index+1))
+	}
+	parts := strings.Split(step, ".")
+	kind := parts[0]
+	name := ""
+	if len(parts) > 1 {
+		name = parts[1]
+	}
+	index := -1
+	if len(parts) > 2 {
+		if parsed, err := strconv.Atoi(parts[2]); err == nil {
+			index = parsed
+		}
+	}
+	var selector string
+	switch strings.ToLower(kind) {
+	case "class":
+		selector = "." + name
+	case "id":
+		selector = "#" + name
+	case "tag":
+		selector = name
+	case "text":
+		// Match nodes containing the substring via :contains (cascadia supports it).
+		selector = fmt.Sprintf("*:contains(%s)", name)
+	case "children":
+		selector = ":root > *"
+	default:
+		// Bare selector: treat the whole step as CSS.
+		selector = step
+	}
+	if index >= 0 {
+		selector = fmt.Sprintf("%s:nth-of-type(%d)", selector, index+1)
+	}
+	compiled, err := cascadia.Compile(selector)
+	if err != nil || compiled == nil {
+		return nil, fmt.Errorf("invalid default rule step %q", step)
+	}
+	return compiled, nil
+}
+
+func parseIndex(step string) (int, bool) {
+	trimmed := strings.TrimSpace(step)
+	if trimmed == "" {
+		return 0, false
+	}
+	if strings.HasPrefix(trimmed, "[") && strings.HasSuffix(trimmed, "]") {
+		inner := strings.TrimSpace(trimmed[1 : len(trimmed)-1])
+		if strings.HasPrefix(inner, "!") {
+			return 0, false
+		}
+		if index, err := strconv.Atoi(inner); err == nil {
+			return index, true
+		}
+	}
+	if index, err := strconv.Atoi(trimmed); err == nil {
+		return index, true
+	}
+	return 0, false
+}
+
+func nodeContent(node *html.Node, getter string) string {
+	switch strings.ToLower(getter) {
+	case "text":
+		return strings.TrimSpace(textContent(node))
+	case "owntext":
+		var b strings.Builder
+		for child := node.FirstChild; child != nil; child = child.NextSibling {
+			if child.Type == html.TextNode {
+				b.WriteString(child.Data)
+			}
+		}
+		return strings.TrimSpace(b.String())
+	case "textnodes":
+		var parts []string
+		var walk func(*html.Node)
+		walk = func(n *html.Node) {
+			if n.Type == html.TextNode {
+				if trimmed := strings.TrimSpace(n.Data); trimmed != "" {
+					parts = append(parts, trimmed)
+				}
+			}
+			for child := n.FirstChild; child != nil; child = child.NextSibling {
+				walk(child)
+			}
+		}
+		walk(node)
+		return strings.Join(parts, "\n")
+	case "html", "all":
+		return renderNode(node)
+	case "href", "src", "content", "value":
+		attr := strings.ToLower(getter)
+		for _, a := range node.Attr {
+			if strings.EqualFold(a.Key, attr) {
+				return strings.TrimSpace(a.Val)
+			}
+		}
+		return ""
+	default:
+		return strings.TrimSpace(textContent(node))
+	}
+}
+
+func textContent(node *html.Node) string {
+	if node == nil {
+		return ""
+	}
+	if node.Type == html.TextNode {
+		return node.Data
+	}
+	var b strings.Builder
+	for child := node.FirstChild; child != nil; child = child.NextSibling {
+		b.WriteString(textContent(child))
+	}
+	return b.String()
+}
+
+func renderNode(node *html.Node) string {
+	if node == nil {
+		return ""
+	}
+	var b strings.Builder
+	if err := html.Render(&b, node); err != nil {
+		return ""
+	}
+	return b.String()
+}
+
+// resolveURL makes a relative reference absolute against the source base.
+func resolveURL(base, ref string) string {
+	ref = strings.TrimSpace(ref)
+	if ref == "" {
+		return ""
+	}
+	if strings.HasPrefix(ref, "http://") || strings.HasPrefix(ref, "https://") {
+		return ref
+	}
+	baseURL, err := url.Parse(base)
+	if err != nil {
+		return ref
+	}
+	refURL, err := url.Parse(ref)
+	if err != nil {
+		return ref
+	}
+	return baseURL.ResolveReference(refURL).String()
+}
+
+// fillTemplate replaces {{key}}/{{page}} placeholders used in search/explore URLs.
+func fillTemplate(raw, query string, page int) string {
+	replacer := strings.NewReplacer(
+		"{{key}}", url.QueryEscape(query),
+		"{{page}}", strconv.Itoa(page),
+	)
+	return replacer.Replace(raw)
+}

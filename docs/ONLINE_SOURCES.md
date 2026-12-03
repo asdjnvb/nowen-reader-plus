@@ -2,39 +2,39 @@
 
 在线书源让 Nowen Reader 直接阅读外部目录中的作品，而不需要先把文件下载到书库。后端实现位于 `internal/source/`，统一数据模型是 `Book → Manifest → Content`，因此在线内容可以交给既有的漫画/小说阅读器渲染，不必为每个站点另写一套阅读界面。
 
-管理员在「设置 → 在线书源」添加实例，用户在侧栏「在线书源」页搜索并点击书籍，即可直接进入阅读器。
+管理员在「设置 → 在线书源」导入开源阅读 3.0（Legado）书源，用户在侧栏「在线书源」页搜索、在「发现」页按榜单分类浏览，点击书籍即可直接进入阅读器。
 
-## 适配器类型
+## 书源格式（开源阅读 3.0 / Legado）
 
-管理员通过「设置 → 在线书源」或 `POST /api/sources/instances` 添加实例（配置保存在 `data/sources.json`）。每个实例选择一个 Provider 类型：
+唯一支持的书源类型是 `legado`，直接兼容 Legado 书源 JSON。实例配置保存在 `data/sources.json`，完整书源 JSON 存在实例的 `options.legadoJson` 中。核心字段：
 
-| ID | 名称 | 说明 |
-| --- | --- | --- |
-| `opds` | OPDS 目录 | 读取 Atom/OPDS 1.x/2.x feed。搜索通过 feed 中的 OpenSearch 描述或 `?q=` 完成；每个 Atom entry 是一章或一页。 |
-| `generic` | 通用 HTML 规则 | 用 CSS 选择器子集解析静态 HTML 页面；**不执行 JavaScript**，动态渲染站点不可用。 |
-
-### OPDS 实例
-
-填写名称与 OPDS 根地址即可。可选 options：
-
-| 键 | 说明 |
+| 字段 | 说明 |
 | --- | --- |
-| `allowedHosts` | 允许图片代理访问的额外域名，逗号分隔，支持 `*.example.com` 通配符。默认只允许实例自身域名。 |
+| `bookSourceName` / `bookSourceUrl` | 书源名称与根地址 |
+| `bookSourceType` | `0` 小说、`1` 漫画 |
+| `enabled` / `enabledExplore` | 是否启用搜索 / 发现 |
+| `searchUrl` | 搜索地址，支持 `{{key}}`、`{{page}}` 占位符 |
+| `exploreUrl` | 发现分类，JSON 数组 `[{"title":..,"url":..}]` 或每行 `标题,地址` |
+| `ruleSearch` | 搜索结果规则：`bookList` / `name` / `author` / `bookUrl` / `coverUrl` 等 |
+| `ruleBookInfo` | 详情页规则：`name` / `author` / `intro` / `coverUrl` / `tocUrl` 等 |
+| `ruleToc` | 目录规则：`chapterList` / `chapterName` / `chapterUrl` / `nextTocUrl` |
+| `ruleContent` | 正文规则：`content`（图片地址列表会被识别为漫画页） |
+| `header` / `bookSourceGroup` | 请求头、分组（含成人标记的分组会自动标为成人向） |
 
-### 通用 HTML 实例 options
+前端提供三种导入方式：订阅 URL（拉取书源列表）、粘贴 JSON（单个/数组/JSONL）、上传 `.json` 文件；按 `bookSourceUrl` 去重。也可在设置页手动粘贴单个书源 JSON 新增/编辑。
 
-选择器支持 `tag`、`.class`、`#id`、`[attr=value]` 及空格分隔的后代组合，例如 `.book-item a.title`。
+## 规则语法支持
 
-| 键 | 用途 |
-| --- | --- |
-| `type` | `novel`（默认）或 `comic` |
-| `searchUrl` | 搜索地址模板，可用 `{query}` / `{page}` 占位符 |
-| `searchItem` / `searchTitle` / `searchLink` / `searchCover` | 搜索结果条目、标题、链接、封面选择器 |
-| `detailTitle` / `detailAuthor` / `detailCover` / `detailDescription` | 详情页字段选择器 |
-| `manifestItem` / `manifestTitle` / `manifestLink` | 章节/页面列表选择器 |
-| `contentText` / `contentImage` | 正文或图片选择器 |
-| `imageAttr` | 图片地址属性，默认 `src`，常见值还有 `data-src` |
-| `allowedHosts` | 同 OPDS |
+规则引擎（`internal/source/rule.go`）支持：
+
+- **JSOUP default**：`class.odd.0@tag.a@text`、`id.content@html`、`tag.div`、`children`
+- **CSS**：`@css:.name>a@text`（基于 cascadia）
+- **XPath**：`@XPath://div/text()` 或直接 `//div/a/@href`
+- **JSONPath**：`@json:$.data.books[*].title` 或 `$.title`（`[*]` 会归一化为 gjson 的 `.#`）
+- **正则**：列表用 `:pattern`（捕获组 $1/$2），净化用 `##pattern##replacement`
+- **连接符**：`&&` 合并、`||` 取首个非空、`%%` 交错
+
+**不执行 JavaScript**（`@js:` 与 `{{}}` 中的 JS 会被忽略），因此依赖 JS 渲染或 JS 解密的书源不可用。未知字段在书源 JSON 中会被保留，便于往返编辑。
 
 ## API
 
@@ -48,7 +48,11 @@
 | POST | `/api/sources/instances` | 管理员：新增实例 |
 | PUT | `/api/sources/instances/:id` | 管理员：更新实例 |
 | DELETE | `/api/sources/instances/:id` | 管理员：删除实例 |
+| POST | `/api/sources/import` | 管理员：导入书源（`json` 或 `subscription` 二选一） |
+| POST | `/api/sources/import/file` | 管理员：上传书源 JSON 文件 |
 | GET | `/api/sources/instances/:id/search?q=&page=` | 搜索 |
+| GET | `/api/sources/instances/:id/explore` | 发现分类列表 |
+| GET | `/api/sources/instances/:id/explore/:index?page=` | 按分类索引取书 |
 | GET | `/api/sources/instances/:id/books/:ref` | 书籍详情 |
 | GET | `/api/sources/instances/:id/books/:ref/manifest` | 章节/页面清单 |
 | GET | `/api/sources/instances/:id/books/:ref/content/:item` | 章节正文或图片地址 |

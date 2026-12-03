@@ -86,6 +86,42 @@ func (m *Manager) Search(ctx context.Context, id, query string, page int) ([]Boo
 	return provider.Search(ctx, query, page)
 }
 
+// ExploreCategories returns the discover categories of a source, if supported.
+func (m *Manager) ExploreCategories(ctx context.Context, id string) ([]ExploreCategory, error) {
+	_, provider, err := m.Resolve(id)
+	if err != nil {
+		return nil, err
+	}
+	if !Supports(provider, CapExplore) {
+		return nil, fmt.Errorf("source does not support explore")
+	}
+	legado, ok := provider.(*LegadoProvider)
+	if !ok {
+		return nil, fmt.Errorf("source does not support explore")
+	}
+	return legado.ExploreCategories(), nil
+}
+
+// Explore lists books in a discover category by index.
+func (m *Manager) Explore(ctx context.Context, id string, categoryIndex, page int) ([]Book, error) {
+	_, provider, err := m.Resolve(id)
+	if err != nil {
+		return nil, err
+	}
+	if !Supports(provider, CapExplore) {
+		return nil, fmt.Errorf("source does not support explore")
+	}
+	legado, ok := provider.(*LegadoProvider)
+	if !ok {
+		return nil, fmt.Errorf("source does not support explore")
+	}
+	categoryURL, err := legado.categoryURL(categoryIndex)
+	if err != nil {
+		return nil, err
+	}
+	return legado.Explore(ctx, categoryURL, page)
+}
+
 func (m *Manager) Detail(ctx context.Context, id, ref string) (*Book, error) {
 	_, provider, err := m.Resolve(id)
 	if err != nil {

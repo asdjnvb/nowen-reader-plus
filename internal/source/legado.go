@@ -1,0 +1,340 @@
+package source
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/url"
+	"strconv"
+	"strings"
+)
+
+// LegadoProvider adapts a 开源阅读 3.0 (Legado) book source JSON to the
+// normalized Provider contract. JavaScript rules are not executed.
+type LegadoProvider struct {
+	instance Instance
+	source   LegadoSource
+	base     *url.URL
+}
+
+func newLegadoProvider(instance Instance) (Provider, error) {
+	raw := strings.TrimSpace(instance.Options["legadoJson"])
+	if raw == "" {
+		return nil, fmt.Errorf("legado source JSON is required in options.legadoJson")
+	}
+	var book LegadoSource
+	if err := json.Unmarshal([]byte(raw), &book); err != nil {
+		return nil, fmt.Errorf("invalid legado source JSON: %w", err)
+	}
+	if book.BookSourceURL == "" {
+		book.BookSourceURL = instance.BaseURL
+	}
+	base, err := url.Parse(strings.TrimRight(book.BookSourceURL, "/") + "/")
+	if err != nil {
+		return nil, fmt.Errorf("invalid bookSourceUrl: %w", err)
+	}
+	p := &LegadoProvider{instance: instance, source: book, base: base}
+	return p, nil
+}
+
+func (p *LegadoProvider) Descriptor() Descriptor {
+	caps := []string{CapDetail, CapManifest, CapContent, CapImage}
+	if strings.TrimSpace(p.source.SearchURL) != "" {
+		caps = append(caps, CapSearch)
+	}
+	if len(p.exploreCategories()) > 0 {
+		caps = append(caps, CapExplore)
+	}
+	return Descriptor{
+		ID:           "legado",
+		Name:         p.source.BookSourceName,
+		Version:      "3.0",
+		Capabilities: caps,
+		Adult:        p.instance.Adult,
+	}
+}
+
+func (p *LegadoProvider) resolve(raw string) string {
+	if raw == "" {
+		return ""
+	}
+	ref, err := url.Parse(raw)
+	if err != nil {
+		return raw
+	}
+	return p.base.ResolveReference(ref).String()
+}
+
+// itemContext builds a child evaluation context for one book-list item so
+// per-item rules (name/author/coverUrl) only see that item's HTML/JSON.
+func itemContext(parent *evalContext, item string) *evalContext {
+	return newEvalContext(guessContentType(parent, item), item, parent.baseURL)
+}
+
+func guessContentType(parent *evalContext, raw string) string {
+	if parent != nil && parent.jsonSource != "" {
+		return "application/json"
+	}
+	trimmed := strings.TrimSpace(raw)
+	if trimmed != "" && (trimmed[0] == '{' || trimmed[0] == '[') {
+		return "application/json"
+	}
+	if strings.HasPrefix(strings.ToLower(trimmed), "<!doctype") || strings.HasPrefix(trimmed, "<") {
+		return "text/html"
+	}
+	return "text/html"
+}
+
+// fetchAndContext fetches the URL (treating a URL-like rule as the address)
+// and returns the parsed evaluation context. Legado rules can also embed a
+// URL with a JSON request options suffix; only the leading URL is used.
+func (p *LegadoProvider) fetchAndContext(ctx context.Context, rawURL, referer string) (*evalContext, error) {
+	target := p.resolve(stripRequestOptions(rawURL))
+	data, contentType, err := Fetch(ctx, target, referer, DefaultMaxPageBytes)
+	if err != nil {
+		return nil, err
+	}
+	return newEvalContext(contentType, string(data), target), nil
+}
+
+// stripRequestOptions removes Legado's ",{...}" request-option suffix.
+func stripRequestOptions(raw string) string {
+	if idx := strings.Index(raw, ",{"); idx > 0 {
+		return raw[:idx]
+	}
+	return raw
+}
+
+func (p *LegadoProvider) searchURL(query string, page int) (string, error) {
+	raw := strings.TrimSpace(p.source.SearchURL)
+	if raw == "" {
+		return "", fmt.Errorf("source does not support search")
+	}
+	// A source may define several URLs separated by "||" or newlines.
+	for _, candidate := range strings.FieldsFunc(raw, func(r rune) bool { return r == '\n' || r == '|' }) {
+		candidate = strings.TrimSpace(candidate)
+		if candidate != "" {
+			return p.resolve(fillTemplate(candidate, query, page)), nil
+		}
+	}
+	return "", fmt.Errorf("no usable search URL")
+}
+
+func (p *LegadoProvider) parseBooks(listCtx *evalContext, listRule string, rules LegadoRuleSearch, page int) []Book {
+	items := queryRule(listRule, listCtx)
+	if len(items) == 0 {
+		// Some sources use an AllInOne regex that yields capture groups; the
+		// list rule itself may already carry the full match set.
+		items = ruleResult{listCtx.raw}
+	}
+	books := make([]Book, 0, len(items))
+	for _, item := range items {
+		child := itemContext(listCtx, item)
+		first := func(rules ...string) string {
+			for _, rule := range rules {
+				if strings.TrimSpace(rule) == "" {
+					continue
+				}
+				if value := queryRule(rule, child).first(); value != "" {
+					return value
+				}
+			}
+			return ""
+		}
+		title := first(rules.Name)
+		if title == "" {
+			continue
+		}
+		ref := first(rules.BookURL)
+		if ref == "" {
+			ref = first(rules.Name)
+		}
+		bookType := "novel"
+		if p.source.BookSourceType == 1 {
+			bookType = "comic"
+		}
+		book := Book{
+			Title:       strings.TrimSpace(title),
+			Author:      strings.TrimSpace(first(rules.Author)),
+			Description: strings.TrimSpace(first(rules.Intro)),
+			CoverURL:    p.resolve(first(rules.CoverURL)),
+			Type:        bookType,
+			SourceID:    p.instance.ID,
+		}
+		if resolved := p.resolve(ref); resolved != "" {
+			book.ID = resolved
+		} else {
+			book.ID = ref
+		}
+		books = append(books, book)
+	}
+	return books
+}
+
+func (p *LegadoProvider) Search(ctx context.Context, query string, page int) ([]Book, error) {
+	searchURL, err := p.searchURL(query, page)
+	if err != nil {
+		return nil, err
+	}
+	listCtx, err := p.fetchAndContext(ctx, searchURL, p.source.BookSourceURL)
+	if err != nil {
+		return nil, err
+	}
+	books := p.parseBooks(listCtx, p.source.RuleSearch.BookList, p.source.RuleSearch, page)
+	if len(books) == 0 {
+		return nil, fmt.Errorf("no books found")
+	}
+	return books, nil
+}
+
+func (p *LegadoProvider) Detail(ctx context.Context, ref string) (*Book, error) {
+	target := p.resolve(ref)
+	detailCtx, err := p.fetchAndContext(ctx, target, p.source.BookSourceURL)
+	if err != nil {
+		return nil, err
+	}
+	rules := p.source.RuleBookInfo
+	first := func(values ...string) string {
+		for _, rule := range values {
+			if strings.TrimSpace(rule) == "" {
+				continue
+			}
+			if value := queryRule(rule, detailCtx).first(); value != "" {
+				return value
+			}
+		}
+		return ""
+	}
+	bookType := "novel"
+	if p.source.BookSourceType == 1 {
+		bookType = "comic"
+	}
+	book := &Book{
+		ID:          target,
+		Title:       strings.TrimSpace(first(rules.Name, p.source.BookSourceName)),
+		Author:      strings.TrimSpace(first(rules.Author)),
+		Description: strings.TrimSpace(first(rules.Intro)),
+		CoverURL:    p.resolve(first(rules.CoverURL)),
+		Type:        bookType,
+		SourceID:    p.instance.ID,
+	}
+	if book.Title == "" {
+		book.Title = target
+	}
+	return book, nil
+}
+
+func (p *LegadoProvider) Manifest(ctx context.Context, ref string) (*Manifest, error) {
+	bookRef := p.resolve(ref)
+	// Legado's tocUrl rule may point at a separate catalog page; fall back to
+	// the book URL itself when absent.
+	tocURL := bookRef
+	if rule := strings.TrimSpace(p.source.RuleBookInfo.ToCURL); rule != "" {
+		detailCtx, err := p.fetchAndContext(ctx, bookRef, p.source.BookSourceURL)
+		if err == nil {
+			if resolved := queryRule(rule, detailCtx).first(); resolved != "" {
+				tocURL = p.resolve(resolved)
+			}
+		}
+	}
+	tocCtx, err := p.fetchAndContext(ctx, tocURL, bookRef)
+	if err != nil {
+		return nil, err
+	}
+	rules := p.source.RuleToc
+	items := queryRule(rules.ChapterList, tocCtx)
+	if len(items) == 0 {
+		return nil, fmt.Errorf("no chapters found")
+	}
+	manifest := &Manifest{Items: make([]ManifestItem, 0, len(items))}
+	for i, item := range items {
+		child := itemContext(tocCtx, item)
+		name := queryRule(rules.ChapterName, child).first()
+		if name == "" {
+			name = queryRule("@css:a@text", child).first()
+		}
+		if name == "" {
+			name = fmt.Sprintf("第%d章", i+1)
+		}
+		chapterRef := queryRule(rules.ChapterURL, child).first()
+		if chapterRef == "" {
+			chapterRef = queryRule("@css:a@href", child).first()
+		}
+		manifest.Items = append(manifest.Items, ManifestItem{
+			Seq:   i + 1,
+			ID:    strconv.Itoa(i),
+			Title: strings.TrimSpace(name),
+			Ref:   p.resolve(chapterRef),
+			Kind:  "chapter",
+		})
+	}
+	return manifest, nil
+}
+
+func (p *LegadoProvider) Content(ctx context.Context, bookRef, itemRef string) (*Content, error) {
+	target := p.resolve(itemRef)
+	contentCtx, err := p.fetchAndContext(ctx, target, p.resolve(bookRef))
+	if err != nil {
+		return nil, err
+	}
+	raw := strings.TrimSpace(p.source.RuleContent.Content)
+	if raw == "" {
+		raw = "all"
+	}
+	values := queryRule(raw, contentCtx)
+	if len(values) == 0 {
+		return nil, fmt.Errorf("no content found")
+	}
+	body := strings.Join(values, "\n")
+	// A comic source's content rule typically yields image URLs; detect them.
+	var images []string
+	for _, line := range strings.Split(body, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		if strings.HasPrefix(line, "<img") {
+			continue
+		}
+		if isImageURL(line) {
+			images = append(images, p.resolve(line))
+		}
+	}
+	if p.source.BookSourceType == 1 && len(images) > 0 {
+		return &Content{Images: images, MediaType: "text/html"}, nil
+	}
+	if len(images) > 0 && strings.TrimSpace(body) == strings.Join(images, "\n") {
+		return &Content{Images: images, MediaType: "text/html"}, nil
+	}
+	mediaType := "text/html"
+	if strings.Contains(strings.ToLower(contentCtx.raw), "<html") {
+		mediaType = "text/html"
+	}
+	return &Content{Text: body, MediaType: mediaType}, nil
+}
+
+func isImageURL(raw string) bool {
+	lower := strings.ToLower(raw)
+	for _, ext := range []string{".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp"} {
+		if strings.HasSuffix(lower, ext) {
+			return true
+		}
+	}
+	return strings.Contains(lower, "image/")
+}
+
+func (p *LegadoProvider) Image(ctx context.Context, rawURL, referer string) ([]byte, string, error) {
+	if referer == "" {
+		referer = p.source.BookSourceURL
+	}
+	return Fetch(ctx, p.resolve(rawURL), referer, DefaultMaxImageBytes)
+}
+
+func init() {
+	_ = RegisterFactory("legado", Descriptor{
+		ID:           "legado",
+		Name:         "开源阅读 3.0 书源",
+		Version:      "3.0",
+		Capabilities: []string{CapSearch, CapDetail, CapManifest, CapContent, CapImage, CapExplore},
+	}, newLegadoProvider)
+}

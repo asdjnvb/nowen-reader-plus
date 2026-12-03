@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -39,11 +40,12 @@ func TestSourceRoutesListAndManageInstances(t *testing.T) {
 	for _, provider := range list.Providers {
 		ids[provider.ID] = true
 	}
-	if !ids["opds"] || !ids["generic"] {
-		t.Fatalf("built-in providers missing: %+v", ids)
+	if !ids["legado"] {
+		t.Fatalf("built-in provider missing: %+v", ids)
 	}
 
-	body := `{"provider":"opds","name":"测试源","baseUrl":"https://example.com/opds","enabled":true}`
+	legadoJSON := `{"bookSourceName":"测试源","bookSourceUrl":"https://example.com","bookSourceType":0,"enabled":true}`
+	body := `{"provider":"legado","name":"测试源","baseUrl":"https://example.com","enabled":true,"options":{"legadoJson":` + strconv.Quote(legadoJSON) + `}}`
 	recorder = httptest.NewRecorder()
 	request := httptest.NewRequest(http.MethodPost, "/api/sources/instances", strings.NewReader(body))
 	request.Header.Set("Content-Type", "application/json")

@@ -12,6 +12,7 @@ const (
 	CapManifest = "manifest"
 	CapContent  = "content"
 	CapImage    = "image"
+	CapExplore  = "explore"
 )
 
 type Descriptor struct {

@@ -3,7 +3,7 @@
 import { useEffect, useState, useRef, useCallback } from "react";
 import Link from "next/link";
 import { useLocation } from "react-router-dom";
-import { LayoutDashboard, BookMarked, Settings, Layers, Tag, Heart, Globe2 } from "lucide-react";
+import { LayoutDashboard, BookMarked, Settings, Layers, Tag, Heart, Globe2, Compass } from "lucide-react";
 import { useTranslation } from "@/lib/i18n";
 import { useAuth } from "@/lib/auth-context";
 
@@ -62,6 +62,12 @@ export default function MobileBottomNav() {
       icon: Globe2,
       label: "书源",
       active: pathname === "/sources",
+    },
+    {
+      href: "/discover",
+      icon: Compass,
+      label: "发现",
+      active: pathname === "/discover",
     },
     // 合集——仅管理员可见
     ...(isAdmin ? [{

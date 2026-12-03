@@ -36,13 +36,18 @@ func sourceError(c *gin.Context, err error) {
 }
 
 func publicInstance(instance source.Instance) gin.H {
+	capabilities := []string{}
+	if provider, err := source.NewProvider(instance); err == nil {
+		capabilities = provider.Descriptor().Capabilities
+	}
 	return gin.H{
-		"id":       instance.ID,
-		"name":     instance.Name,
-		"provider": instance.Provider,
-		"baseUrl":  instance.BaseURL,
-		"enabled":  instance.Enabled,
-		"adult":    instance.Adult,
+		"id":           instance.ID,
+		"name":         instance.Name,
+		"provider":     instance.Provider,
+		"baseUrl":      instance.BaseURL,
+		"enabled":      instance.Enabled,
+		"adult":        instance.Adult,
+		"capabilities": capabilities,
 	}
 }
 
@@ -199,6 +204,94 @@ func (h *SourceHandler) Image(c *gin.Context) {
 	}
 	c.Header("Cache-Control", "public, max-age=86400")
 	c.Data(http.StatusOK, mediaType, data)
+}
+
+// ImportSources imports Legado book sources from pasted JSON, an uploaded
+// file, or a subscription URL (admin only, enforced by the route group).
+func (h *SourceHandler) ImportSources(c *gin.Context) {
+	var payload struct {
+		JSON         string `json:"json"`
+		Subscription string `json:"subscription"`
+	}
+	if err := c.ShouldBindJSON(&payload); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request body"})
+		return
+	}
+	var result source.ImportLegadoResult
+	var err error
+	switch {
+	case strings.TrimSpace(payload.Subscription) != "":
+		result, err = source.FetchLegadoSubscription(c.Request.Context(), strings.TrimSpace(payload.Subscription))
+	case strings.TrimSpace(payload.JSON) != "":
+		result, err = source.ImportLegadoJSON([]byte(payload.JSON))
+	default:
+		c.JSON(http.StatusBadRequest, gin.H{"error": "json or subscription is required"})
+		return
+	}
+	if err != nil {
+		sourceError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, result)
+}
+
+// UploadSources imports Legado book sources from a multipart .json file.
+func (h *SourceHandler) UploadSources(c *gin.Context) {
+	file, err := c.FormFile("file")
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "file is required"})
+		return
+	}
+	if file.Size > 8<<20 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "file too large (max 8MB)"})
+		return
+	}
+	opened, err := file.Open()
+	if err != nil {
+		sourceError(c, err)
+		return
+	}
+	defer opened.Close()
+	data := make([]byte, file.Size)
+	if _, err := opened.Read(data); err != nil {
+		sourceError(c, err)
+		return
+	}
+	result, err := source.ImportLegadoJSON(data)
+	if err != nil {
+		sourceError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, result)
+}
+
+// ExploreCategories lists a source's Legado discover categories.
+func (h *SourceHandler) ExploreCategories(c *gin.Context) {
+	categories, err := h.manager.ExploreCategories(c.Request.Context(), c.Param("id"))
+	if err != nil {
+		sourceError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"categories": categories})
+}
+
+// Explore lists books in a discover category by index.
+func (h *SourceHandler) Explore(c *gin.Context) {
+	index, err := strconv.Atoi(c.Param("index"))
+	if err != nil || index < 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid category index"})
+		return
+	}
+	page, err := strconv.Atoi(c.DefaultQuery("page", "1"))
+	if err != nil || page < 1 {
+		page = 1
+	}
+	books, err := h.manager.Explore(c.Request.Context(), c.Param("id"), index, page)
+	if err != nil {
+		sourceError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"books": books})
 }
 
 func (h *SourceHandler) CacheStats(c *gin.Context) {

@@ -15,7 +15,20 @@ export interface SourceInstance {
   baseUrl: string;
   enabled: boolean;
   adult?: boolean;
+  capabilities?: string[];
   options?: Record<string, string>;
+}
+
+export interface ExploreCategory {
+  title: string;
+  url: string;
+  style?: Record<string, unknown>;
+}
+
+export interface LegadoImportResult {
+  imported: SourceInstance[];
+  skipped: string[];
+  errors: string[];
 }
 
 export interface SourceBook {
@@ -69,6 +82,35 @@ export async function searchSource(id: string, query: string, page = 1): Promise
     `/api/sources/instances/${encodeURIComponent(id)}/search?${params.toString()}`,
   );
   return response.books || [];
+}
+
+export async function fetchExploreCategories(id: string): Promise<ExploreCategory[]> {
+  const response = await apiClient.get<{ categories: ExploreCategory[] }>(
+    `/api/sources/instances/${encodeURIComponent(id)}/explore`,
+  );
+  return response.categories || [];
+}
+
+export async function exploreSource(id: string, index: number, page = 1): Promise<SourceBook[]> {
+  const params = new URLSearchParams({ page: String(page) });
+  const response = await apiClient.get<{ books: SourceBook[] }>(
+    `/api/sources/instances/${encodeURIComponent(id)}/explore/${index}?${params.toString()}`,
+  );
+  return response.books || [];
+}
+
+export async function importLegadoJSON(json: string): Promise<LegadoImportResult> {
+  return apiClient.post<LegadoImportResult>("/api/sources/import", { json });
+}
+
+export async function importLegadoSubscription(url: string): Promise<LegadoImportResult> {
+  return apiClient.post<LegadoImportResult>("/api/sources/import", { subscription: url });
+}
+
+export async function importLegadoFile(file: File): Promise<LegadoImportResult> {
+  const form = new FormData();
+  form.append("file", file);
+  return apiClient.upload<LegadoImportResult>("/api/sources/import/file", form);
 }
 
 export interface SourceCacheStats {

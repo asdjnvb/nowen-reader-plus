@@ -11,7 +11,25 @@ import (
 	"github.com/nowen-reader/nowen-reader/internal/source"
 )
 
-// TestOnlineBookUsesNativeReader verifies that a virtual online book flows
+// legadoInstance saves a Legado (开源阅读 3.0) source instance pointing at a
+// local fixture server, using CSS rules the rule engine can parse.
+func legadoInstance(t *testing.T, name, baseURL, sourceJSON string) source.Instance {
+	t.Helper()
+	instance, err := source.SaveInstance(source.Instance{
+		Provider: "legado",
+		Name:     name,
+		BaseURL:  baseURL,
+		Enabled:  true,
+		Options:  map[string]string{"legadoJson": sourceJSON},
+	})
+	if err != nil {
+		t.Fatalf("save instance: %v", err)
+	}
+	t.Cleanup(func() { _ = source.DeleteInstance(instance.ID) })
+	return instance
+}
+
+// TestOnlineBookUsesNativeReader verifies that a virtual online novel flows
 // through the same /api/comics endpoints the local reader consumes, and that
 // progress lands in UserComicState through the existing update path.
 func TestOnlineBookUsesNativeReader(t *testing.T) {
@@ -20,32 +38,26 @@ func TestOnlineBookUsesNativeReader(t *testing.T) {
 
 	var server *httptest.Server
 	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/atom+xml")
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		switch {
-		case r.URL.Path == "/opds":
-			fmt.Fprintf(w, `<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom"><title>Root</title><link rel="search" type="application/atom+xml" href="%s/search?q={searchTerms}"/></feed>`, server.URL)
-		case strings.HasPrefix(r.URL.Path, "/search"):
-			fmt.Fprintf(w, `<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom"><title>Search</title><entry><title>在线小说</title><id>book-1</id><author><name>作者甲</name></author><link rel="alternate" href="%s/book/1"/></entry></feed>`, server.URL)
-		case r.URL.Path == "/book/1":
-			fmt.Fprint(w, `<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom"><title>在线小说</title><entry><title>在线小说</title><author><name>作者甲</name></author></entry><entry><title>第一章</title><id>ch-1</id><link rel="alternate" href="/chapter/1"/></entry><entry><title>第二章</title><id>ch-2</id><link rel="alternate" href="/chapter/2"/></entry></feed>`)
 		case strings.HasPrefix(r.URL.Path, "/chapter/"):
-			fmt.Fprint(w, `<html><body><p>在线章节正文</p></body></html>`)
+			fmt.Fprint(w, `<html><body><div id="content"><p>在线章节正文</p></div></body></html>`)
+		case r.URL.Path == "/book/1":
+			fmt.Fprint(w, `<html><body><h1 id="title">在线小说</h1><p id="author">作者甲</p>`+
+				`<a class="chap" href="/chapter/1">第一章</a><a class="chap" href="/chapter/2">第二章</a></body></html>`)
 		default:
 			http.NotFound(w, r)
 		}
 	}))
 	defer server.Close()
 
-	instance, err := source.SaveInstance(source.Instance{
-		Provider: "opds",
-		Name:     "测试在线源",
-		BaseURL:  server.URL + "/opds",
-		Enabled:  true,
-	})
-	if err != nil {
-		t.Fatalf("save instance: %v", err)
-	}
-	t.Cleanup(func() { _ = source.DeleteInstance(instance.ID) })
+	sourceJSON := fmt.Sprintf(`{
+		"bookSourceName":"测试在线源","bookSourceUrl":"%s","bookSourceType":0,"enabled":true,
+		"ruleBookInfo":{"name":"@css:#title@text","author":"@css:#author@text"},
+		"ruleToc":{"chapterList":"@css:.chap","chapterName":"@css:a@text","chapterUrl":"@css:a@href"},
+		"ruleContent":{"content":"@css:#content@html"}
+	}`, server.URL)
+	instance := legadoInstance(t, "测试在线源", server.URL, sourceJSON)
 
 	r := setupTestRouter(t)
 	cookie := registerAndLogin(t, r)
@@ -105,9 +117,8 @@ func TestOnlineBookUsesNativeReader(t *testing.T) {
 	}
 }
 
-// TestOnlineComicUsesNativePages verifies the image path: an OPDS comic feed is
-// mapped to /page/:i URLs and the raw image bytes are proxied through the
-// source image handler, while the shadow Comic/progress flow stays identical.
+// TestOnlineComicUsesNativePages verifies the image path: a Legado comic
+// source's content rule yields image URLs that are proxied as raw bytes.
 func TestOnlineComicUsesNativePages(t *testing.T) {
 	t.Setenv("NOWEN_ALLOW_PRIVATE_SOURCES", "1")
 	t.Setenv("DATA_DIR", t.TempDir())
@@ -115,37 +126,29 @@ func TestOnlineComicUsesNativePages(t *testing.T) {
 	var server *httptest.Server
 	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
-		case r.URL.Path == "/opds":
-			w.Header().Set("Content-Type", "application/atom+xml")
-			fmt.Fprintf(w, `<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom"><title>Root</title><link rel="search" type="application/atom+xml" href="%s/search?q={searchTerms}"/></feed>`, server.URL)
-		case strings.HasPrefix(r.URL.Path, "/search"):
-			w.Header().Set("Content-Type", "application/atom+xml")
-			fmt.Fprintf(w, `<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom"><title>Search</title><entry><title>在线漫画</title><category term="comic"/><link rel="alternate" href="%s/comic/1"/></entry></feed>`, server.URL)
-		case r.URL.Path == "/comic/1":
-			w.Header().Set("Content-Type", "application/atom+xml")
-			fmt.Fprintf(w, `<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom"><title>在线漫画</title>`+
-				`<entry><title>在线漫画</title><category term="comic"/></entry>`+
-				`<entry><title>第1页</title><id>p1</id><link rel="http://opds-spec.org/image" href="%s/page/1.jpg"/><content type="image/jpeg"/></entry>`+
-				`<entry><title>第2页</title><id>p2</id><link rel="http://opds-spec.org/image" href="%s/page/2.jpg"/><content type="image/jpeg"/></entry></feed>`, server.URL, server.URL)
 		case strings.HasPrefix(r.URL.Path, "/page/"):
 			w.Header().Set("Content-Type", "image/jpeg")
 			_, _ = w.Write([]byte{0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 'O', 'N', 'W', 'E', 'N'})
+		case strings.HasPrefix(r.URL.Path, "/chapter/"):
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			fmt.Fprintf(w, `<html><body><img class="pic" src="%s/page/1.jpg"/><img class="pic" src="%s/page/2.jpg"/></body></html>`, server.URL, server.URL)
+		case r.URL.Path == "/comic/1":
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			fmt.Fprint(w, `<html><body><h1 id="title">在线漫画</h1>`+
+				`<a class="chap" href="/chapter/1">第1话</a><a class="chap" href="/chapter/2">第2话</a></body></html>`)
 		default:
 			http.NotFound(w, r)
 		}
 	}))
 	defer server.Close()
 
-	instance, err := source.SaveInstance(source.Instance{
-		Provider: "opds",
-		Name:     "测试漫画源",
-		BaseURL:  server.URL + "/opds",
-		Enabled:  true,
-	})
-	if err != nil {
-		t.Fatalf("save instance: %v", err)
-	}
-	t.Cleanup(func() { _ = source.DeleteInstance(instance.ID) })
+	sourceJSON := fmt.Sprintf(`{
+		"bookSourceName":"测试漫画源","bookSourceUrl":"%s","bookSourceType":1,"enabled":true,
+		"ruleBookInfo":{"name":"@css:#title@text"},
+		"ruleToc":{"chapterList":"@css:.chap","chapterName":"@css:a@text","chapterUrl":"@css:a@href"},
+		"ruleContent":{"content":"@css:img.pic@src"}
+	}`, server.URL)
+	instance := legadoInstance(t, "测试漫画源", server.URL, sourceJSON)
 
 	r := setupTestRouter(t)
 	cookie := registerAndLogin(t, r)
@@ -174,7 +177,6 @@ func TestOnlineComicUsesNativePages(t *testing.T) {
 		t.Fatalf("unexpected page URL: %s", pages.Pages[0].URL)
 	}
 
-	// The proxy must return the raw JPEG bytes, not a JSON wrapper.
 	w = performAuthedRequest(r, http.MethodGet, "/api/comics/"+virtualID+"/page/0", nil, cookie)
 	if w.Code != http.StatusOK {
 		t.Fatalf("page image failed: %d %s", w.Code, w.Body.String())
