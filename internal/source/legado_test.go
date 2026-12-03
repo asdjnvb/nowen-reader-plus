@@ -216,9 +216,9 @@ func TestLegadoDetailGuessesTitleFromMetadata(t *testing.T) {
 func TestCleanDocumentTitle(t *testing.T) {
 	cases := map[string]string{
 		"《斗破苍穹》全文在线阅读_最新章节 - 红袖读书": "斗破苍穹",
-		"剑来最新章节_剑来全文阅读_速读谷":       "剑来最新章节",
-		"  凡人修仙传 | 某某小说网 ":        "凡人修仙传",
-		"":                        "",
+		"剑来最新章节_剑来全文阅读_速读谷":        "剑来最新章节",
+		"  凡人修仙传 | 某某小说网 ":         "凡人修仙传",
+		"":                         "",
 	}
 	for input, want := range cases {
 		if got := cleanDocumentTitle(input); got != want {

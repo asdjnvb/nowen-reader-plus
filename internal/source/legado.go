@@ -10,12 +10,17 @@ import (
 )
 
 // LegadoProvider adapts a 开源阅读 3.0 (Legado) book source JSON to the
-// normalized Provider contract. JavaScript rules are not executed.
+// normalized Provider contract. JavaScript rules are executed by a sandboxed
+// engine (see jsengine.go) that implements the java/source/book/cookie API the
+// sources expect.
 type LegadoProvider struct {
 	instance Instance
 	source   LegadoSource
 	base     *url.URL
 	headers  map[string]string
+	// jsStateHolder keeps the per-source variable and the cookie jar scripts
+	// read and write; it lives as long as the provider does.
+	jsStateHolder
 }
 
 // parseLegadoHeaders decodes Legado's header field, which is a JSON object
@@ -62,6 +67,7 @@ func newLegadoProvider(instance Instance) (Provider, error) {
 		return nil, fmt.Errorf("invalid bookSourceUrl: %w", err)
 	}
 	p := &LegadoProvider{instance: instance, source: book, base: base, headers: parseLegadoHeaders(book.Header)}
+	p.jsStateHolder = jsStateHolder{vars: map[string]string{}, cookies: map[string]map[string]string{}}
 	return p, nil
 }
 
@@ -96,7 +102,11 @@ func (p *LegadoProvider) resolve(raw string) string {
 // itemContext builds a child evaluation context for one book-list item so
 // per-item rules (name/author/coverUrl) only see that item's HTML/JSON.
 func itemContext(parent *evalContext, item string) *evalContext {
-	return newEvalContext(guessContentType(parent, item), item, parent.baseURL)
+	ctx := newEvalContext(guessContentType(parent, item), item, parent.baseURL)
+	if parent != nil {
+		ctx.host = parent.host
+	}
+	return ctx
 }
 
 func guessContentType(parent *evalContext, raw string) string {
@@ -135,7 +145,9 @@ func (p *LegadoProvider) fetchAndContextWith(ctx context.Context, rawURL, refere
 	if err != nil {
 		return nil, err
 	}
-	return newEvalContext(contentType, string(data), resolved), nil
+	parsed := newEvalContext(contentType, string(data), resolved)
+	parsed.host = &jsEnv{provider: p, request: ctx, page: page, book: map[string]string{"url": resolved}}
+	return parsed, nil
 }
 
 // stripRequestOptions removes Legado's ",{...}" request-option suffix.
@@ -146,17 +158,28 @@ func stripRequestOptions(raw string) string {
 
 // searchRequest resolves the search URL for this page, keeping the request
 // options (POST body/headers) the source declared after the URL.
-func (p *LegadoProvider) searchRequest(query string, page int) (string, RequestOptions, error) {
+func (p *LegadoProvider) searchRequest(ctx context.Context, query string, page int) (string, RequestOptions, error) {
 	raw := strings.TrimSpace(p.source.SearchURL)
 	if raw == "" {
 		return "", RequestOptions{}, fmt.Errorf("source does not support search")
 	}
 	// A source may define several URLs separated by "||" or newlines; the first
-	// usable one wins, exactly like Legado's sequential fallback.
-	for _, candidate := range strings.FieldsFunc(raw, func(r rune) bool { return r == '\n' || r == '|' }) {
+	// usable one wins, exactly like Legado's sequential fallback. A scripted
+	// searchUrl must not be split: "||" is a JavaScript operator there.
+	candidates := []string{raw}
+	if !containsJSRule(raw) {
+		candidates = strings.FieldsFunc(raw, func(r rune) bool { return r == '\n' || r == '|' })
+	}
+	for _, candidate := range candidates {
 		candidate = strings.TrimSpace(candidate)
 		if candidate == "" {
 			continue
+		}
+		if containsJSRule(candidate) {
+			candidate = p.expandURLRule(candidate, query, page, ctx, nil)
+			if strings.TrimSpace(candidate) == "" {
+				continue
+			}
 		}
 		target, opts := splitURLAndOptions(candidate)
 		target = p.resolve(fillTemplateWithBase(target, query, page, p.source.BookSourceURL))
@@ -166,6 +189,15 @@ func (p *LegadoProvider) searchRequest(query string, page int) (string, RequestO
 		return target, opts, nil
 	}
 	return "", RequestOptions{}, fmt.Errorf("no usable search URL")
+}
+
+// containsJSRule reports whether a rule string embeds JavaScript.
+func containsJSRule(raw string) bool {
+	if raw == "" {
+		return false
+	}
+	lowered := strings.ToLower(raw)
+	return strings.Contains(lowered, "@js:") || strings.Contains(lowered, "<js")
 }
 
 func (p *LegadoProvider) parseBooks(listCtx *evalContext, listRule string, rules LegadoRuleSearch, page int) []Book {
@@ -225,7 +257,7 @@ func (p *LegadoProvider) parseBooks(listCtx *evalContext, listRule string, rules
 }
 
 func (p *LegadoProvider) Search(ctx context.Context, query string, page int) ([]Book, error) {
-	searchURL, opts, err := p.searchRequest(query, page)
+	searchURL, opts, err := p.searchRequest(ctx, query, page)
 	if err != nil {
 		return nil, err
 	}
@@ -246,7 +278,9 @@ func (p *LegadoProvider) fetchWithOptions(ctx context.Context, target, referer s
 	if err != nil {
 		return nil, err
 	}
-	return newEvalContext(contentType, string(data), target), nil
+	parsed := newEvalContext(contentType, string(data), target)
+	parsed.host = &jsEnv{provider: p, request: ctx, book: map[string]string{"url": target}}
+	return parsed, nil
 }
 
 func (p *LegadoProvider) Detail(ctx context.Context, ref string) (*Book, error) {

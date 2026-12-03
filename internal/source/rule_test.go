@@ -94,10 +94,11 @@ func TestRuleConnector(t *testing.T) {
 	}
 }
 
-func TestRuleJSIsIgnored(t *testing.T) {
+func TestRuleJSRuns(t *testing.T) {
 	ctx := newEvalContext("text/html", sampleHTML, "https://example.com")
-	if got := queryRule("@js:1+1", ctx); len(got) != 0 {
-		t.Fatalf("JS rule should be ignored, got %v", got)
+	got := queryRule("@js:1+1", ctx)
+	if len(got) != 1 || got[0] != "2" {
+		t.Fatalf("JS rule should evaluate, got %v", got)
 	}
 }
 

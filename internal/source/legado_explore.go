@@ -7,7 +7,15 @@ import (
 )
 
 func (p *LegadoProvider) exploreCategories() []ExploreCategory {
-	categories, err := ParseExploreURL(p.source.ExploreURL)
+	raw := strings.TrimSpace(p.source.ExploreURL)
+	if containsJSRule(raw) {
+		// A scripted exploreUrl builds its category list at runtime; the script
+		// returns the JSON/text form ParseExploreURL already understands.
+		if expanded := p.expandURLRule(raw, "", 1, context.Background(), nil); expanded != "" {
+			raw = expanded
+		}
+	}
+	categories, err := ParseExploreURL(raw)
 	if err != nil {
 		return nil
 	}
@@ -34,6 +42,12 @@ func (p *LegadoProvider) Explore(ctx context.Context, categoryURL string, page i
 		candidate = strings.TrimSpace(candidate)
 		if candidate == "" {
 			continue
+		}
+		if containsJSRule(candidate) {
+			candidate = p.expandURLRule(candidate, "", page, ctx, nil)
+			if strings.TrimSpace(candidate) == "" {
+				continue
+			}
 		}
 		parsed, requestOptions := splitURLAndOptions(fillTemplateWithBase(candidate, "", page, p.source.BookSourceURL))
 		target = p.resolve(parsed)

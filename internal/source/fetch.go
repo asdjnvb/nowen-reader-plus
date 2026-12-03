@@ -89,11 +89,29 @@ type RequestOptions struct {
 	Headers map[string]string
 }
 
+// FetchResult is the full response, for callers (JS rules) that need the
+// status line or response headers as well as the body.
+type FetchResult struct {
+	Body        []byte
+	ContentType string
+	Status      int
+	Header      http.Header
+}
+
 // FetchWithOptions performs the request described by opts. A GET with no
 // options behaves exactly like FetchWithHeaders.
 func FetchWithOptions(ctx context.Context, rawURL, referer string, maxBytes int64, headers map[string]string, opts RequestOptions) ([]byte, string, error) {
-	if err := assertPublicHost(rawURL); err != nil {
+	result, err := FetchDetailed(ctx, rawURL, referer, maxBytes, headers, opts)
+	if err != nil {
 		return nil, "", err
+	}
+	return result.Body, result.ContentType, nil
+}
+
+// FetchDetailed is FetchWithOptions with the status and headers kept.
+func FetchDetailed(ctx context.Context, rawURL, referer string, maxBytes int64, headers map[string]string, opts RequestOptions) (*FetchResult, error) {
+	if err := assertPublicHost(rawURL); err != nil {
+		return nil, err
 	}
 	client := &http.Client{
 		Timeout: fetchTimeout,
@@ -112,7 +130,7 @@ func FetchWithOptions(ctx context.Context, rawURL, referer string, maxBytes int6
 	}
 	req, err := http.NewRequestWithContext(ctx, method, rawURL, body)
 	if err != nil {
-		return nil, "", err
+		return nil, err
 	}
 	req.Header.Set("User-Agent", "NowenReader/1.0 (+source adapter)")
 	if referer != "" {
@@ -135,20 +153,26 @@ func FetchWithOptions(ctx context.Context, rawURL, referer string, maxBytes int6
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, "", err
+		return nil, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, "", fmt.Errorf("HTTP %d", resp.StatusCode)
+		return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
 	if err != nil {
-		return nil, "", err
+		return nil, err
 	}
 	if int64(len(data)) > maxBytes {
-		return nil, "", fmt.Errorf("response exceeds %d bytes", maxBytes)
+		return nil, fmt.Errorf("response exceeds %d bytes", maxBytes)
 	}
 	// GBK/Big5 pages are converted here so every rule (and every extracted
 	// chapter) works on UTF-8 text.
-	return decodeBody(resp.Header.Get("Content-Type"), data), resp.Header.Get("Content-Type"), nil
+	contentType := resp.Header.Get("Content-Type")
+	return &FetchResult{
+		Body:        decodeBody(contentType, data),
+		ContentType: contentType,
+		Status:      resp.StatusCode,
+		Header:      resp.Header,
+	}, nil
 }

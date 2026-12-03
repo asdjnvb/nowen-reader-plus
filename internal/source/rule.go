@@ -41,6 +41,17 @@ func (r ruleResult) joined(sep string) string {
 	return strings.Join([]string(r), sep)
 }
 
+// nonEmpty drops the empty values a rule may produce, keeping order.
+func (r ruleResult) nonEmpty() ruleResult {
+	out := make(ruleResult, 0, len(r))
+	for _, value := range r {
+		if strings.TrimSpace(value) != "" {
+			out = append(out, value)
+		}
+	}
+	return out
+}
+
 // parseRegexSuffix splits "base##pattern##replacement" into its parts. The
 // replacement may be omitted (second ##); a trailing ### marks "only one".
 func parseRegexSuffix(raw string) (base, pattern, replacement string, onlyOne bool) {
@@ -155,6 +166,9 @@ type evalContext struct {
 	htmlRoot   *html.Node
 	jsonSource string
 	baseURL    string
+	// host carries the source and book a JavaScript rule may need. It is nil
+	// for plain parsing, in which case only script-free rules work.
+	host *jsEnv
 }
 
 func newEvalContext(contentType, raw, baseURL string) *evalContext {
@@ -180,8 +194,22 @@ func newEvalContext(contentType, raw, baseURL string) *evalContext {
 // filters) against the response context.
 func queryRule(raw string, ctx *evalContext) ruleResult {
 	raw = strings.TrimSpace(raw)
-	if raw == "" || strings.HasPrefix(raw, "@js:") || strings.HasPrefix(raw, "{{") {
-		return nil // JavaScript is intentionally not executed
+	if raw == "" {
+		return nil
+	}
+	// JavaScript segments first: their code may itself contain {{…}}, which is
+	// only expanded once the code has been isolated from the enclosing rule.
+	if rule, ok := splitJSRule(raw); ok {
+		return runJSRuleStep(ctx, rule)
+	}
+	// A rule made of {{…}} expressions (optionally mixed with literal text) is a
+	// template, not a selector — Legado sources use it for composed fields.
+	if strings.Contains(raw, "{{") {
+		expanded := strings.TrimSpace(expandTemplatesInJS(raw, ctx))
+		if expanded == "" {
+			return nil
+		}
+		return ruleResult{expanded}
 	}
 	base, pattern, replacement, onlyOne := parseRegexSuffix(raw)
 	connector, parts := splitConnector(base)
@@ -420,6 +448,40 @@ func queryDefault(rule string, ctx *evalContext) ruleResult {
 			}
 			continue
 		}
+		// "children" means the direct child elements of the current nodes, which a
+		// CSS selector cannot express for an arbitrary node.
+		if strings.EqualFold(step, "children") {
+			next := make([]*html.Node, 0, len(nodes))
+			for _, node := range nodes {
+				for child := node.FirstChild; child != nil; child = child.NextSibling {
+					if child.Type == html.ElementNode {
+						next = append(next, child)
+					}
+				}
+			}
+			nodes = next
+			if len(nodes) == 0 {
+				return nil
+			}
+			continue
+		}
+		// "children" means the direct child elements of the current nodes, which a
+		// CSS selector cannot express for an arbitrary node.
+		if strings.EqualFold(step, "children") {
+			next := make([]*html.Node, 0, len(nodes))
+			for _, node := range nodes {
+				for child := node.FirstChild; child != nil; child = child.NextSibling {
+					if child.Type == html.ElementNode {
+						next = append(next, child)
+					}
+				}
+			}
+			nodes = next
+			if len(nodes) == 0 {
+				return nil
+			}
+			continue
+		}
 		selector, err := defaultStepSelector(step)
 		if err != nil {
 			return nil
@@ -526,8 +588,6 @@ func defaultStepSelector(step string) (cascadia.Selector, error) {
 	case "text":
 		// Match nodes containing the substring via :contains (cascadia supports it).
 		selector = fmt.Sprintf("*:contains(%s)", name)
-	case "children":
-		selector = ":root > *"
 	default:
 		// Bare selector: treat the whole step as CSS.
 		selector = step

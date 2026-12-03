@@ -85,6 +85,7 @@ type LegadoSource struct {
 	RuleExplore       LegadoRuleSearch       `json:"ruleExplore,omitempty"`
 	RuleToc           LegadoRuleToc          `json:"ruleToc,omitempty"`
 	RuleContent       LegadoRuleContent      `json:"ruleContent,omitempty"`
+	JsLib             string                 `json:"jsLib,omitempty"`
 	Extra             map[string]interface{} `json:"-"`
 }
 
@@ -107,7 +108,7 @@ func (s *LegadoSource) UnmarshalJSON(data []byte) error {
 		"lastUpdateTime": true, "loginUrl": true, "weight": true,
 		"searchUrl": true, "exploreUrl": true, "header": true,
 		"ruleSearch": true, "ruleBookInfo": true, "ruleExplore": true,
-		"ruleToc": true, "ruleContent": true,
+		"ruleToc": true, "ruleContent": true, "jsLib": true,
 	}
 	s.Extra = map[string]interface{}{}
 	for key, value := range raw {

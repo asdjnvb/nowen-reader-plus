@@ -127,9 +127,6 @@ func (m *Manager) Verify(ctx context.Context, instanceID string) VerifyResult {
 		if instance.Adult {
 			notes = append(notes, "成人向书源，需要站点开关同时开启")
 		}
-		if raw := instance.Options["legadoJson"]; strings.Contains(raw, "@js:") {
-			notes = append(notes, "包含 @js: 规则，本站不执行 JavaScript，相关字段可能为空")
-		}
 		message := fmt.Sprintf("Provider %s · 能力 %s", instance.Provider, strings.Join(descriptor.Capabilities, "/"))
 		if len(notes) > 0 {
 			message += "；" + strings.Join(notes, "；")

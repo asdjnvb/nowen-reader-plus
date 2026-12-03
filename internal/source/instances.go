@@ -17,12 +17,12 @@ import (
 // Instance is an admin-configured source endpoint. The Provider field selects
 // a registered adapter factory; Options carry adapter-specific settings.
 type Instance struct {
-	ID       string            `json:"id"`
-	Provider string            `json:"provider"`
-	Name     string            `json:"name"`
-	BaseURL  string            `json:"baseUrl"`
-	Enabled  bool              `json:"enabled"`
-	Adult    bool              `json:"adult,omitempty"`
+	ID       string `json:"id"`
+	Provider string `json:"provider"`
+	Name     string `json:"name"`
+	BaseURL  string `json:"baseUrl"`
+	Enabled  bool   `json:"enabled"`
+	Adult    bool   `json:"adult,omitempty"`
 	// Group lets the user bucket sources (e.g. by genre or site family) so
 	// search and discover can target one bucket. Empty means "未分组".
 	Group   string            `json:"group,omitempty"`
