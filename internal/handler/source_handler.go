@@ -349,6 +349,11 @@ func (h *SourceHandler) SearchStream(c *gin.Context) {
 	})
 }
 
+// untitledBookName is what the shelf shows when neither the source nor the
+// cached snapshot knows the real name. It is deliberately not persisted as a
+// source title: the next successful fetch should replace it.
+const untitledBookName = "未命名作品"
+
 func bookFromOnlineMeta(instanceID, bookRef string, meta *store.OnlineMeta) *source.Book {
 	if meta == nil || strings.TrimSpace(meta.Title) == "" {
 		return nil
@@ -392,6 +397,16 @@ func (h *SourceHandler) OnlineBook(c *gin.Context) {
 		"meta":         meta,
 	}
 
+	// Older snapshots (and sources whose name rule missed) can carry the site's
+	// own name as the title. Opening such a book is the natural moment to
+	// replace it, so treat it as "no title cached" and re-read the page once.
+	if book != nil && (book.Title == untitledBookName || source.LooksLikeSiteName(book.Title, instanceName) || !source.PlausibleBookTitle(book.Title)) {
+		if meta != nil {
+			meta.Title = ""
+		}
+		book = nil
+	}
+
 	if refresh || book == nil {
 		// ?refresh=1 is the user's "re-fetch this book" button, so it must not
 		// replay the 30 minute snapshot it is trying to replace.
@@ -408,7 +423,17 @@ func (h *SourceHandler) OnlineBook(c *gin.Context) {
 			response["stale"] = true
 			response["warning"] = detailErr.Error()
 		} else {
+			// The provider can come back without a usable name (no rule, no
+			// metadata). In that case keep whatever title the snapshot already
+			// held instead of overwriting it with an empty string.
+			previousTitle := ""
+			if meta != nil {
+				previousTitle = meta.Title
+			}
 			book = fetched
+			if !source.PlausibleBookTitle(book.Title) || source.LooksLikeSiteName(book.Title, instanceName) {
+				book.Title = previousTitle
+			}
 			if meta == nil {
 				meta = &store.OnlineMeta{}
 			}
@@ -699,7 +724,7 @@ func (h *SourceHandler) cacheOnlineBook(ctx context.Context, id, instanceID, boo
 	meta := store.OnlineMeta{
 		InstanceID:  instanceID,
 		Ref:         bookRef,
-		Title:       strings.TrimSpace(payload.Title),
+		Title:       source.TrimTitleNoise(payload.Title),
 		Author:      strings.TrimSpace(payload.Author),
 		Description: strings.TrimSpace(payload.Description),
 		CoverURL:    strings.TrimSpace(payload.CoverURL),
@@ -727,7 +752,7 @@ func (h *SourceHandler) cacheOnlineBook(ctx context.Context, id, instanceID, boo
 		// back to the book URL or to their own site name. The search page
 		// already resolved the real title, so never let either clobber it.
 		if source.PlausibleBookTitle(book.Title) && !source.LooksLikeSiteName(book.Title, meta.InstanceName) {
-			meta.Title = strings.TrimSpace(book.Title)
+			meta.Title = source.TrimTitleNoise(book.Title)
 		}
 		if book.Author != "" {
 			meta.Author = book.Author
@@ -760,7 +785,7 @@ func (h *SourceHandler) cacheOnlineBook(ctx context.Context, id, instanceID, boo
 	if title == "" {
 		// Nothing usable was known about this work. Say so instead of showing
 		// the site's own name or a URL, both of which read as a real title.
-		title = "未命名作品"
+		title = untitledBookName
 	}
 	filename := title
 	if runes := []rune(filename); len(runes) > 120 {

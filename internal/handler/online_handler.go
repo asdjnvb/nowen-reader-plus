@@ -68,24 +68,32 @@ func ensureOnlineComic(c *gin.Context, id string) bool {
 	// Some sources fall back to either when their title rule misses, and both
 	// read as a real title on the shelf. Prefer the cached snapshot, which was
 	// filled from the search result that resolved the actual book name.
-	if !source.PlausibleBookTitle(book.Title) || source.LooksLikeSiteName(book.Title, sourceName) {
+	storedTitle := source.TrimTitleNoise(book.Title)
+	displayTitle := storedTitle
+	if !source.PlausibleBookTitle(storedTitle) || source.LooksLikeSiteName(storedTitle, sourceName) {
 		if meta != nil && source.PlausibleBookTitle(meta.Title) && !source.LooksLikeSiteName(meta.Title, sourceName) {
-			book.Title = meta.Title
+			storedTitle = source.TrimTitleNoise(meta.Title)
+			displayTitle = storedTitle
 		} else {
-			book.Title = "未命名作品"
+			// Nothing trustworthy is known. Leave the row's title untouched so
+			// the next successful fetch can fill it in, and show a neutral
+			// placeholder instead of the site name.
+			storedTitle = ""
+			displayTitle = "未命名作品"
 		}
 	}
-	filename := book.Title
+	book.Title = displayTitle
+	filename := storedTitle
 	if len([]rune(filename)) > 120 {
 		filename = string([]rune(filename)[:120])
 	}
-	if err := store.UpsertOnlineComic(id, book.Title, filename, book.Author, book.Description,
+	if err := store.UpsertOnlineComic(id, storedTitle, filename, book.Author, book.Description,
 		book.CoverURL, book.Type, sourceName, pageCount); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to register online book"})
 		return false
 	}
 	if pageCount > 0 {
-		_ = store.UpdateOnlineComicDetails(id, book.Title, book.Author, book.Description, book.CoverURL, pageCount)
+		_ = store.UpdateOnlineComicDetails(id, storedTitle, book.Author, book.Description, book.CoverURL, pageCount)
 	}
 	if fromCache {
 		// Keep the original cachedAt and mirrored cover; opening a book must
@@ -98,7 +106,7 @@ func ensureOnlineComic(c *gin.Context, id string) bool {
 		InstanceID:   instanceID,
 		InstanceName: sourceName,
 		Ref:          bookRef,
-		Title:        book.Title,
+		Title:        storedTitle,
 		Author:       book.Author,
 		Description:  book.Description,
 		CoverURL:     book.CoverURL,

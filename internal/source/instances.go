@@ -177,7 +177,13 @@ func persistInstancesLocked() error {
 	if err := os.WriteFile(tmp, data, 0o600); err != nil {
 		return err
 	}
-	return os.Rename(tmp, path)
+	if err := os.Rename(tmp, path); err != nil {
+		return err
+	}
+	// The set of names that count as "a site name, not a book title" is derived
+	// from this list, so it has to follow every edit.
+	InvalidateSiteNameCache()
+	return nil
 }
 
 // SaveInstance creates or updates an instance and persists the list.

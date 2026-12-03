@@ -159,7 +159,10 @@ type evalContext struct {
 
 func newEvalContext(contentType, raw, baseURL string) *evalContext {
 	ctx := &evalContext{raw: raw, baseURL: baseURL}
-	trimmed := strings.TrimSpace(raw)
+	// Some sites prefix their pages with a UTF-8 BOM. It is not whitespace, so
+	// a plain TrimSpace leaves it in front of "<!DOCTYPE"; the document then
+	// fails the "looks like HTML" check below and *every* rule returns empty.
+	trimmed := strings.TrimSpace(TrimTitleNoise(raw))
 	lowerType := strings.ToLower(contentType)
 	if strings.Contains(lowerType, "json") || (trimmed != "" && (trimmed[0] == '{' || trimmed[0] == '[')) {
 		ctx.jsonSource = raw

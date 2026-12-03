@@ -25,8 +25,8 @@ func UpsertOnlineComic(id, title, filename, author, description, coverURL, comic
 			"comicType", "metadataSource", "libraryId", "relativePath", "addedAt", "updatedAt"
 		) VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?, 'online', ?, ?, '', '', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
 		ON CONFLICT("id") DO UPDATE SET
-			"title" = excluded."title",
-			"filename" = excluded."filename",
+			"title" = CASE WHEN excluded."title" != '' THEN excluded."title" ELSE "Comic"."title" END,
+			"filename" = CASE WHEN excluded."filename" != '' THEN excluded."filename" ELSE "Comic"."filename" END,
 			"author" = excluded."author",
 			"description" = excluded."description",
 			"coverImageUrl" = excluded."coverImageUrl",

@@ -169,8 +169,13 @@ func (p *LegadoProvider) parseBooks(listCtx *evalContext, listRule string, rules
 			}
 			return ""
 		}
-		title := first(rules.Name)
+		title := TrimTitleNoise(first(rules.Name))
 		if title == "" {
+			continue
+		}
+		// A list entry whose name rule grabbed the site's own name ("海棠书屋")
+		// is not a book; keeping it would put the site name on the shelf.
+		if !PlausibleBookTitle(title) || LooksLikeSiteName(title, p.source.BookSourceName, p.instance.Name) {
 			continue
 		}
 		ref := first(rules.BookURL)
@@ -182,8 +187,8 @@ func (p *LegadoProvider) parseBooks(listCtx *evalContext, listRule string, rules
 			bookType = "comic"
 		}
 		book := Book{
-			Title:       strings.TrimSpace(title),
-			Author:      strings.TrimSpace(first(rules.Author)),
+			Title:       title,
+			Author:      stripAuthor(strings.TrimSpace(first(rules.Author))),
 			Description: strings.TrimSpace(first(rules.Intro)),
 			CoverURL:    p.resolve(first(rules.CoverURL)),
 			Type:        bookType,
@@ -237,11 +242,12 @@ func (p *LegadoProvider) Detail(ctx context.Context, ref string) (*Book, error) 
 	if p.source.BookSourceType == 1 {
 		bookType = "comic"
 	}
-	title := strings.TrimSpace(first(rules.Name))
+	title := TrimTitleNoise(first(rules.Name))
 	// A missing name rule usually still leaves the book name in the page's own
 	// metadata (og:title / og:novel:book_name / <title>). Try that before
 	// giving up, otherwise the caller has nothing to show.
 	if !PlausibleBookTitle(title) || LooksLikeSiteName(title, p.source.BookSourceName, p.instance.Name) {
+		title = ""
 		if guessed := guessDetailTitle(detailCtx); guessed != "" && !LooksLikeSiteName(guessed, p.source.BookSourceName, p.instance.Name) {
 			title = guessed
 		}
@@ -249,7 +255,7 @@ func (p *LegadoProvider) Detail(ctx context.Context, ref string) (*Book, error) 
 	book := &Book{
 		ID:          target,
 		Title:       title,
-		Author:      strings.TrimSpace(first(rules.Author)),
+		Author:      stripAuthor(strings.TrimSpace(first(rules.Author))),
 		Description: strings.TrimSpace(first(rules.Intro)),
 		CoverURL:    p.resolve(first(rules.CoverURL)),
 		Type:        bookType,
@@ -275,18 +281,18 @@ func guessDetailTitle(ctx *evalContext) string {
 		`@css:meta[name="og:novel:book_name"]@content`,
 		`@css:meta[name="og:title"]@content`,
 	} {
-		if value := strings.TrimSpace(queryRule(rule, ctx).first()); value != "" && PlausibleBookTitle(value) {
+		if value := TrimTitleNoise(queryRule(rule, ctx).first()); value != "" && PlausibleBookTitle(value) {
 			return value
 		}
 	}
-	raw := strings.TrimSpace(queryRule(`@css:title@text`, ctx).first())
+	raw := TrimTitleNoise(queryRule(`@css:title@text`, ctx).first())
 	return cleanDocumentTitle(raw)
 }
 
 // cleanDocumentTitle turns "《斗破苍穹》全文在线阅读_最新章节 - 红袖读书" into
 // "斗破苍穹": prefer the bracketed name, otherwise cut at the usual separators.
 func cleanDocumentTitle(title string) string {
-	title = strings.TrimSpace(title)
+	title = TrimTitleNoise(title)
 	if title == "" {
 		return ""
 	}
@@ -298,7 +304,7 @@ func cleanDocumentTitle(title string) string {
 		}
 	}
 	cut := title
-	for _, separator := range []string{"_", "|", "—", " - ", "，", ","} {
+	for _, separator := range []string{"_", "|", "—", " - ", "，", ",", "作者：", "作者:", " 作者"} {
 		if idx := strings.Index(cut, separator); idx > 0 {
 			cut = cut[:idx]
 		}

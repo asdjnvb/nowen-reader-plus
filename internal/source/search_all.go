@@ -170,53 +170,27 @@ func authorsCompatible(left, right string) bool {
 	return leftKey == rightKey
 }
 
-// plausibleBookTitle rejects list entries whose name rule fell back to a URL or
-// an empty string. Those rows would otherwise show up as their own "works" and
-// pollute the merged result.
+// plausibleBookTitle rejects list entries whose name rule fell back to a URL,
+// a bare domain or an empty string. Those rows would otherwise show up as their
+// own "works" and pollute the merged result.
 // PlausibleBookTitle reports whether a title looks like a real book name rather
-// than a URL. Detail pages of some sources fall back to the book URL when their
-// title rule cannot match, so callers must not let such a value overwrite the
-// title that search already resolved correctly.
+// than a web address. Detail pages of some sources fall back to the book URL
+// when their title rule cannot match, so callers must not let such a value
+// overwrite the title that search already resolved correctly.
 func PlausibleBookTitle(title string) bool {
 	return plausibleBookTitle(title)
 }
 
 func plausibleBookTitle(title string) bool {
-	trimmed := strings.TrimSpace(title)
+	trimmed := TrimTitleNoise(title)
 	if trimmed == "" {
 		return false
 	}
-	lowered := strings.ToLower(trimmed)
-	if strings.HasPrefix(lowered, "http://") || strings.HasPrefix(lowered, "https://") {
-		return false
-	}
-	if strings.Contains(trimmed, "://") {
-		return false
-	}
-	return true
+	return !LooksLikeWebAddress(trimmed)
 }
 
-// LooksLikeSiteName reports whether a candidate title is really the source's
-// own name. Several sites answer a detail request without a usable name rule
-// and the parser then falls back to bookSourceName, which is a perfectly
-// plausible-looking string. Callers must prefer the title the search page
-// already resolved (the real book name) over it.
-func LooksLikeSiteName(title string, names ...string) bool {
-	trimmed := strings.TrimSpace(title)
-	if trimmed == "" {
-		return false
-	}
-	for _, name := range names {
-		name = strings.TrimSpace(name)
-		if name == "" {
-			continue
-		}
-		if strings.EqualFold(trimmed, name) {
-			return true
-		}
-	}
-	return false
-}
+// LooksLikeSiteName lives in title_guard.go: it has to tolerate the zero-width
+// characters and generic suffixes that make a site name look like a book title.
 
 func sourceHitLabel(instance Instance) string {
 	if strings.TrimSpace(instance.Name) != "" {
@@ -326,10 +300,17 @@ func (a *searchAccumulator) addSource(instance Instance, books []Book, err error
 		if book.Type == "comic" {
 			continue
 		}
-		title := strings.TrimSpace(book.Title)
+		title := TrimTitleNoise(book.Title)
 		if !plausibleBookTitle(title) {
 			continue
 		}
+		// A "result" that is really the site's own name (its search rule missed
+		// and fell back to the site title) must not become a book: it would be
+		// stored on the shelf with the site name as the title.
+		if LooksLikeSiteName(title, instance.Name) {
+			continue
+		}
+		book.Title = title
 		titleKey := normalizeForKey(title)
 		if titleKey == "" {
 			continue
