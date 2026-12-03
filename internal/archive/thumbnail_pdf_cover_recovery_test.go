@@ -6,6 +6,7 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
@@ -127,6 +128,11 @@ func TestRunLegacyPDFTextCoverRecoveryMarkerAndSkip(t *testing.T) {
 func TestRunLegacyPDFTextCoverRecoveryNoMarkerOnReadError(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("permission test requires non-root user")
+	}
+	if runtime.GOOS == "windows" {
+		// Windows has no mode bit that stops a read: a 0o000 file is still
+		// readable there, so this test cannot force the error it asserts.
+		t.Skip("file modes do not restrict reads on Windows")
 	}
 
 	dir := t.TempDir()

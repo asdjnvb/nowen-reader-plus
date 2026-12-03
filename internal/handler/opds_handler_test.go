@@ -127,6 +127,11 @@ func TestOPDSPSEStreamsJPEGWithDownloadPermission(t *testing.T) {
 	viewer, viewerToken := createOPDSTestUserAndKey(t, "opds-pse-viewer", "opds-pse-viewer")
 
 	libraryDir := t.TempDir()
+	// Streaming a page leaves the CBZ open in the shared reader pool. Cleanups
+	// run last-added-first, so draining the pool here closes the handle before
+	// the temp dir above is removed (Windows otherwise refuses the removal with
+	// "the process cannot access the file").
+	t.Cleanup(service.InvalidateReaderPool)
 	library := &model.Library{
 		ID:            "opds-pse-lib",
 		Name:          "opds-pse-lib",

@@ -35,6 +35,11 @@ var pageIndexes = struct {
 	dirs map[string]*pageDiskIndex
 }{dirs: make(map[string]*pageDiskIndex)}
 
+// readerCacheDir names the page cache of one source file. The signature is
+// size+mtime, so replacing a book invalidates its cache only if the filesystem
+// records a new modification time: a same-size rewrite that also keeps the old
+// mtime (cp -p, some sync tools) keeps serving the previous pages. Timestamp
+// resolution is the filesystem's, not Go's — NTFS ticks at 100 ns, FAT at 2 s.
 func readerCacheDir(comicID, source string, info os.FileInfo) string {
 	signature := sha256.Sum256([]byte(fmt.Sprintf("reader-v1|%s|%d|%d", source, info.Size(), info.ModTime().UnixNano())))
 	return filepath.Join(config.GetPagesCacheDir(), comicID, "reader", fmt.Sprintf("%x", signature[:12]))

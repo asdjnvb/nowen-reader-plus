@@ -39,10 +39,19 @@ func TestPageCacheAtomicPublishRestartAndSourceVersion(t *testing.T) {
 	}
 	oldInfo, _ := os.Stat(source)
 	oldDir := readerCacheDir("book", source, oldInfo)
-	if err := os.Chtimes(source, oldInfo.ModTime().Add(time.Nanosecond), oldInfo.ModTime().Add(time.Nanosecond)); err != nil {
+	// The signature is size+mtime, so a same-size replacement must move the
+	// cache dir. It has to be moved by an amount the filesystem can actually
+	// store: NTFS ticks at 100 ns and FAT at 2 s, which is why the 1 ns bump
+	// this test used to apply round-tripped to an unchanged mtime on Windows
+	// and made the cache look stale.
+	bumped := oldInfo.ModTime().Add(time.Second)
+	if err := os.Chtimes(source, bumped, bumped); err != nil {
 		t.Fatal(err)
 	}
 	newInfo, _ := os.Stat(source)
+	if !newInfo.ModTime().After(oldInfo.ModTime()) {
+		t.Fatalf("filesystem kept the old mtime %v", oldInfo.ModTime())
+	}
 	if oldDir == readerCacheDir("book", source, newInfo) {
 		t.Fatal("same-size source replacement reused stale version")
 	}

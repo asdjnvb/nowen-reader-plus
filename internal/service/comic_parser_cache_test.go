@@ -149,6 +149,13 @@ func TestAcquirePooledReaderDeferredCloseOnEvictionAndInvalidation(t *testing.T)
 func TestAcquirePooledReaderConcurrentEvictionRace(t *testing.T) {
 	InvalidateReaderPool()
 
+	// The temp dir has to be created *before* the cleanup that closes readers:
+	// cleanups run last-added-first, so this way the pool is drained before the
+	// directory is removed. With the opposite order Windows refuses the removal
+	// with "the process cannot access the file because it is being used by
+	// another process".
+	dir := t.TempDir()
+
 	origMax := readerPoolMax
 	readerPoolMax = 4
 	t.Cleanup(func() {
@@ -156,7 +163,6 @@ func TestAcquirePooledReaderConcurrentEvictionRace(t *testing.T) {
 		readerPoolMax = origMax
 	})
 
-	dir := t.TempDir()
 	const fileCount = 12
 	files := make([]string, fileCount)
 	for i := 0; i < fileCount; i++ {
