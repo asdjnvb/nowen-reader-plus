@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { authorFilterHref, tagFilterHref } from "@/lib/tag-navigation";
+import { authorFilterHref, tagFilterHref, stripAuthorLabel } from "@/lib/tag-navigation";
 import {
   ArrowLeft,
   BookOpen,
@@ -12,7 +12,14 @@ import {
   CheckSquare,
   ChevronDown,
   ChevronUp,
+  Calendar,
+  Database,
+  Eye,
+  FileText,
+  Globe,
   Grid2X2,
+  Languages,
+  Layers,
   Layers3,
   List,
   Loader2,
@@ -25,10 +32,15 @@ import {
   Tag,
   Trash2,
   Unlock,
+  User,
   X,
 } from "lucide-react";
-import { deleteSeriesContent, fetchSeriesDetail, redetectSeries, setSeriesTags, setSeriesCategories, updateSeries, updateSeriesMetadata, updateSeriesStructure } from "@/api/series";
+import { deleteSeriesContent, fetchSeriesDetail, redetectSeries, setSeriesTags, setSeriesCategories, updateSeries, updateSeriesStructure } from "@/api/series";
 import { batchOperation, updateComicMetadata } from "@/api/comics";
+import type { ComicMetadataUpdate } from "@/api/comics";
+import { useAIStatus } from "@/hooks/useAIStatus";
+import { apiPath } from "@/lib/base-path";
+import { useLocale } from "@/lib/i18n";
 import { invalidateComicsCache } from "@/hooks/useComics";
 import WorkCategories from "@/components/WorkCategories";
 import DetailAmbientBackdrop from "@/components/DetailAmbientBackdrop";
@@ -90,12 +102,26 @@ export default function SeriesDetailPage() {
   });
   const [editing, setEditing] = useState(false);
   const [title, setTitle] = useState("");
-  const [metadataEditing, setMetadataEditing] = useState(false);
-  const [metaDraft, setMetaDraft] = useState({
-    title: "", author: "", description: "", year: "", publisher: "", language: "",
-    genre: "", status: "", coverUrl: "", externalRating: "", externalRatingMax: "",
-    externalRatingSource: "", metadataLocked: false,
-  });
+  const { locale } = useLocale();
+  const { aiConfigured } = useAIStatus();
+
+  // 系列元数据（取自第一部作品）的编辑 / 翻译 / AI 状态
+  const [editingMetadata, setEditingMetadata] = useState(false);
+  const [metaForm, setMetaForm] = useState<ComicMetadataUpdate>({});
+  const [metaSaving, setMetaSaving] = useState(false);
+  const [genreDraft, setGenreDraft] = useState("");
+  const [metadataTranslating, setMetadataTranslating] = useState(false);
+  const [translateEngine, setTranslateEngine] = useState("");
+  const [showEngineMenu, setShowEngineMenu] = useState(false);
+  const [translateEngines, setTranslateEngines] = useState<{ id: string; name: string; available: boolean; speed: string; quality: string }[]>([]);
+  const [lastTranslateEngine, setLastTranslateEngine] = useState("");
+  const [aiSummaryLoading, setAiSummaryLoading] = useState(false);
+  const [aiParseLoading, setAiParseLoading] = useState(false);
+  const [aiParsedResult, setAiParsedResult] = useState<Record<string, unknown> | null>(null);
+  const [aiCoverLoading, setAiCoverLoading] = useState(false);
+  const [aiCoverResult, setAiCoverResult] = useState<Record<string, unknown> | null>(null);
+  const [aiCompleteMetaLoading, setAiCompleteMetaLoading] = useState(false);
+  const [aiCategoryLoading, setAiCategoryLoading] = useState(false);
   const [manageStructure, setManageStructure] = useState(false);
   const [showScraper, setShowScraper] = useState(false);
   const [newTag, setNewTag] = useState("");
@@ -116,21 +142,6 @@ export default function SeriesDetailPage() {
       const data = await fetchSeriesDetail(id);
       setDetail(data);
       setTitle(data.series.title);
-      setMetaDraft({
-        title: data.series.title,
-        author: data.series.author || "",
-        description: data.series.description || "",
-        year: data.series.year ? String(data.series.year) : "",
-        publisher: data.series.publisher || "",
-        language: data.series.language || "",
-        genre: data.series.genre || "",
-        status: data.series.status || "",
-        coverUrl: data.series.coverUrl || "",
-        externalRating: data.series.externalRating != null ? String(data.series.externalRating) : "",
-        externalRatingMax: data.series.externalRatingMax != null ? String(data.series.externalRatingMax) : "",
-        externalRatingSource: data.series.externalRatingSource || "",
-        metadataLocked: !!data.series.metadataLocked,
-      });
       const draft: Record<string, { sectionId: string; sortIndex: number }> = {};
       [...data.unsectioned, ...data.sections.flatMap((section) => section.items)].forEach((item) => {
         draft[item.comic.id] = { sectionId: item.sectionId || "", sortIndex: item.sortIndex };
@@ -170,6 +181,260 @@ export default function SeriesDetailPage() {
     return firstUnread || allItems[0];
   }, [allItems]);
 
+  // 系列元数据统一取自第一部作品（按 sortIndex 排序后的第一个阅读单元）
+  const firstItem = allItems[0] || null;
+  const firstComic = firstItem?.comic || null;
+  const firstComicId = firstComic?.id || "";
+  const canManageMeta = !!detail?.series.canManage;
+
+  // 类型（标签）草稿：回车/逗号即把当前输入并入已选类型
+  const genreTokens = useMemo(
+    () => (metaForm.genre || "").split(/[,，]/).map((g) => g.trim()).filter(Boolean),
+    [metaForm.genre],
+  );
+
+  const startEditMetadata = () => {
+    if (!firstComic) return;
+    setMetaForm({
+      author: firstComic.author || "",
+      publisher: firstComic.publisher || "",
+      year: firstComic.year ?? undefined,
+      description: firstComic.description || "",
+      language: firstComic.language || "",
+      genre: firstComic.genre || "",
+    });
+    setGenreDraft("");
+    setEditingMetadata(true);
+  };
+
+  // 把草稿里的类型（可一次多个，逗号分隔）并入已选列表并去重
+  const commitGenreDraft = (raw?: string) => {
+    const parts = (raw ?? genreDraft).split(/[,，]/).map((g) => g.trim()).filter(Boolean);
+    if (parts.length === 0) return;
+    const next = [...genreTokens];
+    for (const part of parts) {
+      if (!next.includes(part)) next.push(part);
+    }
+    setMetaForm((prev) => ({ ...prev, genre: next.join(", ") }));
+    setGenreDraft("");
+  };
+
+  const removeGenreToken = (token: string) => {
+    setMetaForm((prev) => ({
+      ...prev,
+      genre: (prev.genre || "")
+        .split(/[,，]/)
+        .map((g) => g.trim())
+        .filter((g) => g && g !== token)
+        .join(", "),
+    }));
+  };
+
+  // 保存元数据（未回车提交的类型草稿会一并保存），写回第一部作品
+  const handleSaveMetadata = async () => {
+    if (!firstComicId) return;
+    let form = metaForm;
+    const pending = genreDraft.split(/[,，]/).map((g) => g.trim()).filter(Boolean);
+    if (pending.length > 0) {
+      const merged = [...genreTokens];
+      for (const part of pending) {
+        if (!merged.includes(part)) merged.push(part);
+      }
+      form = { ...metaForm, genre: merged.join(", ") };
+      setMetaForm(form);
+    }
+    setGenreDraft("");
+    setMetaSaving(true);
+    try {
+      const ok = await updateComicMetadata(firstComicId, form);
+      if (ok) {
+        await load();
+        setEditingMetadata(false);
+        toast.success("元数据已保存到第一部作品");
+      } else {
+        toast.error("保存元数据失败");
+      }
+    } finally {
+      setMetaSaving(false);
+    }
+  };
+
+  // 翻译元数据（作用于第一部作品）
+  const handleTranslateMetadata = async (engine?: string) => {
+    if (!firstComicId || metadataTranslating) return;
+    setMetadataTranslating(true);
+    setShowEngineMenu(false);
+    try {
+      const res = await fetch(apiPath(`/api/comics/${firstComicId}/translate-metadata`), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ targetLang: locale, engine: engine || translateEngine || "" }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data.engine) setLastTranslateEngine(data.engine);
+        await load();
+      } else {
+        toast.error("翻译元数据失败");
+      }
+    } catch {
+      toast.error("翻译元数据失败");
+    } finally {
+      setMetadataTranslating(false);
+    }
+  };
+
+  // AI 生成简介
+  const handleAiSummary = async () => {
+    if (!firstComicId || aiSummaryLoading) return;
+    setAiSummaryLoading(true);
+    try {
+      const res = await fetch(apiPath(`/api/comics/${firstComicId}/ai-summary`), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ targetLang: locale }),
+      });
+      if (res.ok) await load();
+      else toast.error("AI 生成简介失败");
+    } catch {
+      toast.error("AI 生成简介失败");
+    } finally {
+      setAiSummaryLoading(false);
+    }
+  };
+
+  // AI 解析文件名（先预览）
+  const handleAiParseFilename = async () => {
+    if (!firstComicId || aiParseLoading) return;
+    setAiParseLoading(true);
+    setAiParsedResult(null);
+    try {
+      const res = await fetch(apiPath(`/api/comics/${firstComicId}/ai-parse-filename`), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ apply: false }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setAiParsedResult(data.parsed || null);
+      } else {
+        toast.error("AI 解析文件名失败");
+      }
+    } catch {
+      toast.error("AI 解析文件名失败");
+    } finally {
+      setAiParseLoading(false);
+    }
+  };
+
+  const handleAiParseApply = async () => {
+    if (!firstComicId) return;
+    try {
+      const res = await fetch(apiPath(`/api/comics/${firstComicId}/ai-parse-filename`), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ apply: true }),
+      });
+      if (res.ok) {
+        setAiParsedResult(null);
+        await load();
+      } else {
+        toast.error("应用解析结果失败");
+      }
+    } catch {
+      toast.error("应用解析结果失败");
+    }
+  };
+
+  // AI 封面分析（先预览）
+  const handleAiAnalyzeCover = async () => {
+    if (!firstComicId || aiCoverLoading) return;
+    setAiCoverLoading(true);
+    setAiCoverResult(null);
+    try {
+      const res = await fetch(apiPath(`/api/comics/${firstComicId}/ai-analyze-cover`), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ targetLang: locale, apply: false }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setAiCoverResult(data.analysis || null);
+      } else {
+        toast.error("AI 封面分析失败");
+      }
+    } catch {
+      toast.error("AI 封面分析失败");
+    } finally {
+      setAiCoverLoading(false);
+    }
+  };
+
+  const handleAiCoverApply = async () => {
+    if (!firstComicId) return;
+    try {
+      const res = await fetch(apiPath(`/api/comics/${firstComicId}/ai-analyze-cover`), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ targetLang: locale, apply: true }),
+      });
+      if (res.ok) {
+        setAiCoverResult(null);
+        await load();
+      } else {
+        toast.error("应用封面分析失败");
+      }
+    } catch {
+      toast.error("应用封面分析失败");
+    }
+  };
+
+  // AI 元数据补全
+  const handleAiCompleteMetadata = async () => {
+    if (!firstComicId || aiCompleteMetaLoading) return;
+    setAiCompleteMetaLoading(true);
+    try {
+      const res = await fetch(apiPath(`/api/comics/${firstComicId}/ai-complete-metadata`), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ targetLang: locale, apply: true }),
+      });
+      if (res.ok) await load();
+      else toast.error("AI 元数据补全失败");
+    } catch {
+      toast.error("AI 元数据补全失败");
+    } finally {
+      setAiCompleteMetaLoading(false);
+    }
+  };
+
+  // AI 自动分类（作用于第一部作品）
+  const handleAiSuggestCategory = async () => {
+    if (!firstComicId || aiCategoryLoading) return;
+    setAiCategoryLoading(true);
+    try {
+      const res = await fetch(apiPath("/api/ai/suggest-category"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ comicId: firstComicId, targetLang: locale, apply: true }),
+      });
+      if (res.ok) await load();
+      else toast.error("AI 自动分类失败");
+    } catch {
+      toast.error("AI 自动分类失败");
+    } finally {
+      setAiCategoryLoading(false);
+    }
+  };
+
+  // 加载可用翻译引擎
+  useEffect(() => {
+    fetch(apiPath("/api/translate/engines"))
+      .then((r) => r.json())
+      .then((data) => { if (data.engines) setTranslateEngines(data.engines); })
+      .catch(() => {});
+  }, []);
+
   const moveDraft = (comicId: string, direction: -1 | 1) => {
     const ordered = [...visibleItems].sort((a, b) => (draftItems[a.comic.id]?.sortIndex ?? a.sortIndex) - (draftItems[b.comic.id]?.sortIndex ?? b.sortIndex));
     const index = ordered.findIndex((item) => item.comic.id === comicId);
@@ -191,80 +456,6 @@ export default function SeriesDetailPage() {
       await updateSeries(detail.series.id, { title: title.trim(), manualLocked: true });
       await load();
       setEditing(false);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const saveMetadata = async () => {
-    if (!detail || !metaDraft.title.trim()) return;
-    setBusy(true);
-    try {
-      const numberOrNull = (value: string) => {
-        const parsed = Number(value);
-        return value.trim() && Number.isFinite(parsed) ? parsed : null;
-      };
-      await updateSeriesMetadata(detail.series.id, {
-        title: metaDraft.title.trim(),
-        author: metaDraft.author.trim(),
-        description: metaDraft.description.trim(),
-        year: numberOrNull(metaDraft.year),
-        publisher: metaDraft.publisher.trim(),
-        language: metaDraft.language.trim(),
-        genre: metaDraft.genre.trim(),
-        status: metaDraft.status.trim(),
-        coverUrl: metaDraft.coverUrl.trim(),
-        externalRating: numberOrNull(metaDraft.externalRating),
-        externalRatingMax: numberOrNull(metaDraft.externalRatingMax),
-        externalRatingSource: metaDraft.externalRatingSource.trim(),
-        metadataLocked: metaDraft.metadataLocked,
-        manualLocked: true,
-      });
-      await load();
-      setMetadataEditing(false);
-      toast.success("系列信息已保存");
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "保存系列信息失败");
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const syncMetadataToVolumes = async () => {
-    if (!detail || allItems.length === 0) return;
-    const fields = [
-      metaDraft.author.trim() && "作者",
-      metaDraft.publisher.trim() && "出版社",
-      metaDraft.year.trim() && "年份",
-      metaDraft.description.trim() && "简介",
-      metaDraft.language.trim() && "语言",
-      metaDraft.genre.trim() && "类型",
-    ].filter(Boolean);
-    if (fields.length === 0) {
-      toast.error("请先填写要同步的字段");
-      return;
-    }
-    if (!window.confirm(`将 ${fields.join("、")} 同步到 ${allItems.length} 个阅读单元？已有值会被覆盖。`)) return;
-    setBusy(true);
-    let synced = 0;
-    try {
-      const numberOrNull = (value: string) => {
-        const parsed = Number(value);
-        return value.trim() && Number.isFinite(parsed) ? parsed : null;
-      };
-      const patch = {
-        author: metaDraft.author.trim() || undefined,
-        publisher: metaDraft.publisher.trim() || undefined,
-        year: numberOrNull(metaDraft.year) ?? undefined,
-        description: metaDraft.description.trim() || undefined,
-        language: metaDraft.language.trim() || undefined,
-        genre: metaDraft.genre.trim() || undefined,
-      };
-      for (const item of allItems) {
-        if (await updateComicMetadata(item.comic.id, patch)) synced += 1;
-      }
-      toast.success(`已同步 ${synced}/${allItems.length} 个阅读单元`);
-      await load();
     } finally {
       setBusy(false);
     }
@@ -429,6 +620,125 @@ export default function SeriesDetailPage() {
     }
   };
 
+  // 元数据操作按钮（编辑 / 翻译 / AI 系列）：全部作用于系列第一部作品
+  const metadataActions =
+    !editingMetadata && canManageMeta && firstComicId ? (
+      <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+        <button
+          onClick={startEditMetadata}
+          className="flex items-center gap-1 rounded-md border border-border/40 bg-card/50 px-1.5 py-0.5 text-[10px] font-medium text-muted transition-all hover:border-border hover:text-foreground"
+          title="编辑元数据"
+        >
+          <Pencil className="h-3 w-3" />
+          <span>编辑</span>
+        </button>
+        <div className="relative">
+          <div className="flex items-center gap-0">
+            <button
+              onClick={() => handleTranslateMetadata()}
+              disabled={metadataTranslating}
+              className="flex items-center gap-1 rounded-l-md border border-r-0 border-border/40 bg-card/50 px-1.5 py-0.5 text-[10px] font-medium text-muted transition-all hover:border-border hover:text-foreground disabled:pointer-events-none disabled:opacity-50"
+              title="翻译元数据"
+            >
+              <Languages className="h-3 w-3" />
+              <span>{metadataTranslating ? "翻译中..." : (lastTranslateEngine ? `翻译元数据 (${lastTranslateEngine})` : "翻译元数据")}</span>
+            </button>
+            <button
+              onClick={() => setShowEngineMenu(!showEngineMenu)}
+              disabled={metadataTranslating}
+              className="flex items-center rounded-r-md border border-border/40 bg-card/50 px-1 py-0.5 text-[10px] text-muted transition-all hover:border-border hover:text-foreground disabled:opacity-50"
+            >
+              <ChevronDown className="h-3 w-3" />
+            </button>
+          </div>
+          {showEngineMenu && (
+            <div className="absolute left-0 top-full z-50 mt-1 min-w-[180px] rounded-lg border border-border bg-card shadow-lg">
+              <div className="p-1.5">
+                <div className="px-2 py-1 text-[10px] font-medium uppercase tracking-wider text-muted">翻译引擎</div>
+                {translateEngines.map((eng) => (
+                  <button
+                    key={eng.id}
+                    onClick={() => { setTranslateEngine(eng.id); handleTranslateMetadata(eng.id); }}
+                    disabled={!eng.available}
+                    className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-[11px] text-foreground transition-colors hover:bg-card-hover disabled:pointer-events-none disabled:opacity-40"
+                  >
+                    <span className="flex-1 text-left">{eng.name}</span>
+                    <span className={`rounded px-1 py-0.5 text-[9px] ${eng.speed === "instant" ? "bg-green-500/15 text-green-400" : eng.speed === "fast" ? "bg-blue-500/15 text-blue-400" : "bg-yellow-500/15 text-yellow-400"}`}>
+                      {eng.speed === "instant" ? "极快" : eng.speed === "fast" ? "快" : "慢"}
+                    </span>
+                    {!eng.available && <span className="text-[9px] text-muted">未配置</span>}
+                  </button>
+                ))}
+                <div className="mt-1 border-t border-border/40 pt-1">
+                  <button
+                    onClick={() => handleTranslateMetadata("")}
+                    className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-[11px] text-muted transition-colors hover:bg-card-hover"
+                  >
+                    <span>自动选择最优引擎</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+        {aiConfigured && (
+          <button
+            onClick={handleAiSummary}
+            disabled={aiSummaryLoading}
+            className="flex items-center gap-1 rounded-md border border-purple-500/30 bg-purple-500/10 px-1.5 py-0.5 text-[10px] font-medium text-purple-400 transition-all hover:border-purple-500/50 hover:bg-purple-500/20 disabled:pointer-events-none disabled:opacity-50"
+            title="AI 简介"
+          >
+            {aiSummaryLoading ? <Loader2 className="h-3 w-3 animate-spin" /> : <Sparkles className="h-3 w-3" />}
+            <span>{aiSummaryLoading ? "生成中..." : "AI 简介"}</span>
+          </button>
+        )}
+        {aiConfigured && (
+          <button
+            onClick={handleAiParseFilename}
+            disabled={aiParseLoading}
+            className="flex items-center gap-1 rounded-md border border-purple-500/30 bg-purple-500/10 px-1.5 py-0.5 text-[10px] font-medium text-purple-400 transition-all hover:border-purple-500/50 hover:bg-purple-500/20 disabled:pointer-events-none disabled:opacity-50"
+            title="AI 解析文件名"
+          >
+            {aiParseLoading ? <Loader2 className="h-3 w-3 animate-spin" /> : <FileText className="h-3 w-3" />}
+            <span>{aiParseLoading ? "解析中..." : "AI 解析"}</span>
+          </button>
+        )}
+        {aiConfigured && (
+          <button
+            onClick={handleAiAnalyzeCover}
+            disabled={aiCoverLoading}
+            className="flex items-center gap-1 rounded-md border border-purple-500/30 bg-purple-500/10 px-1.5 py-0.5 text-[10px] font-medium text-purple-400 transition-all hover:border-purple-500/50 hover:bg-purple-500/20 disabled:pointer-events-none disabled:opacity-50"
+            title="AI 封面分析"
+          >
+            {aiCoverLoading ? <Loader2 className="h-3 w-3 animate-spin" /> : <Eye className="h-3 w-3" />}
+            <span>{aiCoverLoading ? "分析中..." : "AI 封面"}</span>
+          </button>
+        )}
+        {aiConfigured && (
+          <button
+            onClick={handleAiCompleteMetadata}
+            disabled={aiCompleteMetaLoading}
+            className="flex items-center gap-1 rounded-md border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-medium text-amber-400 transition-all hover:border-amber-500/50 hover:bg-amber-500/20 disabled:pointer-events-none disabled:opacity-50"
+            title="AI 元数据补全"
+          >
+            {aiCompleteMetaLoading ? <Loader2 className="h-3 w-3 animate-spin" /> : <Sparkles className="h-3 w-3" />}
+            <span>{aiCompleteMetaLoading ? "补全中..." : "AI 补全"}</span>
+          </button>
+        )}
+        {aiConfigured && (
+          <button
+            onClick={handleAiSuggestCategory}
+            disabled={aiCategoryLoading}
+            className="flex items-center gap-1 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-medium text-emerald-400 transition-all hover:border-emerald-500/50 hover:bg-emerald-500/20 disabled:pointer-events-none disabled:opacity-50"
+            title="AI 自动分类"
+          >
+            {aiCategoryLoading ? <Loader2 className="h-3 w-3 animate-spin" /> : <Layers className="h-3 w-3" />}
+            <span>{aiCategoryLoading ? "分析中..." : "AI 分类"}</span>
+          </button>
+        )}
+      </div>
+    ) : null;
+
   if (loading) {
     return <main className="flex min-h-screen items-center justify-center"><Loader2 className="h-8 w-8 animate-spin text-accent" /></main>;
   }
@@ -467,9 +777,29 @@ export default function SeriesDetailPage() {
       <div className="relative z-10 mx-auto max-w-6xl px-4 py-6 sm:px-6 sm:py-8">
         <section className="overflow-hidden rounded-3xl border border-border/50 bg-card/55 shadow-xl shadow-black/5">
           <div className="grid gap-6 p-5 sm:grid-cols-[180px_1fr] sm:p-7">
-            <div className="relative mx-auto aspect-[5/7] w-full max-w-[180px] overflow-hidden rounded-2xl bg-card shadow-lg">
-              {series.coverUrl ? <img src={series.coverUrl} alt={series.title} className="h-full w-full object-cover" /> : <div className="flex h-full items-center justify-center"><BookOpen className="h-12 w-12 text-muted/30" /></div>}
-              <div className="absolute inset-x-0 bottom-0 h-1.5 bg-black/30"><div className="h-full bg-accent" style={{ width: `${overallProgress}%` }} /></div>
+            <div className="mx-auto flex w-full max-w-[180px] flex-col gap-2">
+              <div className="relative aspect-[5/7] w-full overflow-hidden rounded-2xl bg-card shadow-lg">
+                {series.coverUrl ? <img src={series.coverUrl} alt={series.title} className="h-full w-full object-cover" /> : <div className="flex h-full items-center justify-center"><BookOpen className="h-12 w-12 text-muted/30" /></div>}
+                <div className="absolute inset-x-0 bottom-0 h-1.5 bg-black/30"><div className="h-full bg-accent" style={{ width: `${overallProgress}%` }} /></div>
+              </div>
+              {continueItem && (
+                <Link href={readerURL(continueItem)} className="flex h-10 w-full items-center justify-center gap-2 rounded-xl bg-accent px-3 text-sm font-medium text-white shadow-lg shadow-accent/20">
+                  <BookOpen className="h-4 w-4" />
+                  {itemProgress(continueItem) > 0 ? "继续阅读" : "开始阅读"}
+                </Link>
+              )}
+              {isAdmin && (
+                <button
+                  onClick={() => {
+                    setDeleteFilesOption(false);
+                    setDeleteConfirmMode("series");
+                  }}
+                  className="flex h-10 w-full items-center justify-center gap-2 rounded-xl border border-red-500/30 px-3 text-sm text-red-400 transition-colors hover:bg-red-500/10"
+                >
+                  <Trash2 className="h-4 w-4" />
+                  删除整部作品
+                </button>
+              )}
             </div>
 
             <div className="flex min-w-0 flex-col justify-center">
@@ -500,92 +830,230 @@ export default function SeriesDetailPage() {
               </div>
 
               <div className="mt-5 flex flex-wrap gap-2">
-                {continueItem && <Link href={readerURL(continueItem)} className="flex h-10 items-center gap-2 rounded-xl bg-accent px-4 text-sm font-medium text-white shadow-lg shadow-accent/20"><BookOpen className="h-4 w-4" />{itemProgress(continueItem) > 0 ? "继续阅读" : "开始阅读"}</Link>}
                 {series.canManage && <button onClick={() => setManageStructure((value) => !value)} className="flex h-10 items-center gap-2 rounded-xl border border-border px-4 text-sm text-foreground hover:bg-background"><Layers3 className="h-4 w-4" />调整结构</button>}
-                {series.canManage && <button onClick={() => setMetadataEditing((value) => !value)} className="flex h-10 items-center gap-2 rounded-xl border border-border px-4 text-sm text-foreground hover:bg-background"><Pencil className="h-4 w-4" />{metadataEditing ? "收起信息" : "编辑信息"}</button>}
                 {isAdmin && <button onClick={() => setShowScraper(true)} className="flex h-10 items-center gap-2 rounded-xl border border-border px-4 text-sm text-foreground hover:bg-background"><Sparkles className="h-4 w-4 text-purple-400" />刮削元数据</button>}
                 {series.canManage && <button onClick={toggleLock} disabled={busy} className="flex h-10 items-center gap-2 rounded-xl border border-border px-4 text-sm text-muted hover:text-foreground">{series.manualLocked ? <Unlock className="h-4 w-4" /> : <Lock className="h-4 w-4" />}{series.manualLocked ? "恢复自动" : "锁定结构"}</button>}
                 {series.canManage && <button onClick={handleRedetect} disabled={busy || series.manualLocked} className="flex h-10 items-center gap-2 rounded-xl border border-border px-4 text-sm text-muted hover:text-foreground disabled:opacity-40"><RefreshCw className={`h-4 w-4 ${busy ? "animate-spin" : ""}`} />重新识别</button>}
-                {isAdmin && (
-                  <button
-                    onClick={() => {
-                      setDeleteFilesOption(false);
-                      setDeleteConfirmMode("series");
-                    }}
-                    className="flex h-10 items-center gap-2 rounded-xl border border-red-500/30 px-4 text-sm text-red-400 transition-colors hover:bg-red-500/10"
-                  >
-                    <Trash2 className="h-4 w-4" />
-                    删除整部作品
-                  </button>
-                )}
               </div>
 
-              {metadataEditing && series.canManage ? (
-                <div className="mt-5 max-w-3xl space-y-3 border-t border-border/50 pt-5">
-                  <div className="flex items-center justify-between">
-                    <h2 className="text-xs font-medium text-muted">编辑系列信息</h2>
-                    {series.metadataLocked && <span className="text-[11px] text-amber-400">元数据已锁定</span>}
-                  </div>
-                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-                    {([
-                      ["title", "标题"], ["author", "作者"], ["publisher", "出版社"],
-                      ["year", "年份"], ["language", "语言"], ["genre", "类型"],
-                      ["status", "状态"], ["coverUrl", "封面 URL"],
-                      ["externalRating", "评分"], ["externalRatingMax", "满分"], ["externalRatingSource", "评分来源"],
-                    ] as const).map(([key, label]) => (
-                      <label key={key} className="block">
-                        <span className="mb-1 block text-[11px] text-muted">{label}</span>
-                        <input
-                          value={metaDraft[key]}
-                          onChange={(event: ChangeEvent<HTMLInputElement>) => setMetaDraft((prev) => ({ ...prev, [key]: event.target.value }))}
-                          className="w-full rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs text-foreground outline-none focus:border-accent"
-                        />
-                      </label>
-                    ))}
-                  </div>
-                  <label className="block">
-                    <span className="mb-1 block text-[11px] text-muted">简介</span>
-                    <textarea
-                      value={metaDraft.description}
-                      onChange={(event: ChangeEvent<HTMLTextAreaElement>) => setMetaDraft((prev) => ({ ...prev, description: event.target.value }))}
-                      rows={4}
-                      className="w-full rounded-lg border border-border bg-background px-2.5 py-2 text-xs leading-5 text-foreground outline-none focus:border-accent"
-                    />
-                  </label>
-                  <label className="flex items-center gap-2 text-xs text-muted">
-                    <input type="checkbox" checked={metaDraft.metadataLocked} onChange={(event: ChangeEvent<HTMLInputElement>) => setMetaDraft((prev) => ({ ...prev, metadataLocked: event.target.checked }))} />
-                    锁定元数据，避免扫描覆盖
-                  </label>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button onClick={saveMetadata} disabled={busy || !metaDraft.title.trim()} className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-accent px-3 text-xs font-medium text-white disabled:opacity-40"><Save className="h-3.5 w-3.5" />保存信息</button>
-                    <button onClick={syncMetadataToVolumes} disabled={busy || allItems.length === 0} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-border px-3 text-xs text-foreground hover:bg-background disabled:opacity-40"><RefreshCw className="h-3.5 w-3.5" />同步到 {allItems.length} 个卷</button>
-                    <span className="text-[11px] text-muted">手动保存后会自动锁定结构；同步仅覆盖作者/出版社/年份/简介/语言/类型。</span>
-                  </div>
+              <div className="mt-5 max-w-3xl border-t border-border/50 pt-5">
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="text-xs font-medium text-muted">元数据</h2>
+                  {firstComic && (
+                    <Link href={`/comic/${firstComic.id}`} className="text-[11px] text-muted/80 transition-colors hover:text-accent">
+                      取自第一部作品：{firstItem?.displayLabel || firstComic.title}
+                    </Link>
+                  )}
                 </div>
-              ) : (
-                (series.author || series.year || series.publisher || series.language || series.genre || series.description || series.externalRating != null) && (
-                  <div className="mt-5 max-w-3xl space-y-3 border-t border-border/50 pt-5">
-                    <div className="flex flex-wrap gap-x-4 gap-y-1 text-sm text-muted">
-                      {series.author && (
-                        <span>作者：
-                          {series.author.split(/[,，]/).map((name) => name.trim()).filter(Boolean).map((name) => (
-                            <Link key={name} href={authorFilterHref(name)} className="ml-1 text-foreground transition-colors hover:text-accent">{name}</Link>
+
+                {!firstComic ? (
+                  <div className="rounded-xl border border-border/30 p-6 text-center text-sm text-muted">
+                    该系列暂无阅读单元，无法读取元数据
+                  </div>
+                ) : editingMetadata ? (
+                  /* 元数据编辑表单（写回第一部作品） */
+                  <div className="space-y-3 rounded-xl bg-card p-4">
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <div>
+                        <label className="mb-1 block text-xs text-muted">作者</label>
+                        <input type="text" value={metaForm.author || ""} onChange={(e) => setMetaForm({ ...metaForm, author: e.target.value })} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); handleSaveMetadata(); } }} className="w-full rounded-lg bg-background px-3 py-1.5 text-sm text-foreground outline-none ring-1 ring-border/60 focus:ring-accent/50" />
+                      </div>
+                      <div>
+                        <label className="mb-1 block text-xs text-muted">出版社</label>
+                        <input type="text" value={metaForm.publisher || ""} onChange={(e) => setMetaForm({ ...metaForm, publisher: e.target.value })} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); handleSaveMetadata(); } }} className="w-full rounded-lg bg-background px-3 py-1.5 text-sm text-foreground outline-none ring-1 ring-border/60 focus:ring-accent/50" />
+                      </div>
+                      <div>
+                        <label className="mb-1 block text-xs text-muted">年份</label>
+                        <input type="number" value={metaForm.year ?? ""} onChange={(e) => setMetaForm({ ...metaForm, year: e.target.value ? Number(e.target.value) : undefined })} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); handleSaveMetadata(); } }} className="w-full rounded-lg bg-background px-3 py-1.5 text-sm text-foreground outline-none ring-1 ring-border/60 focus:ring-accent/50" />
+                      </div>
+                      <div>
+                        <label className="mb-1 block text-xs text-muted">语言</label>
+                        <input type="text" value={metaForm.language || ""} onChange={(e) => setMetaForm({ ...metaForm, language: e.target.value })} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); handleSaveMetadata(); } }} className="w-full rounded-lg bg-background px-3 py-1.5 text-sm text-foreground outline-none ring-1 ring-border/60 focus:ring-accent/50" />
+                      </div>
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-xs text-muted">类型</label>
+                      <input
+                        type="text"
+                        value={genreDraft}
+                        onChange={(e) => setGenreDraft(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" || e.key === "," || e.key === "，") {
+                            e.preventDefault();
+                            if (genreDraft.trim()) {
+                              commitGenreDraft();
+                            } else if (e.key === "Enter") {
+                              handleSaveMetadata();
+                            }
+                          }
+                        }}
+                        placeholder="Action, Fantasy, ..."
+                        className="w-full rounded-lg bg-background px-3 py-1.5 text-sm text-foreground outline-none ring-1 ring-border/60 focus:ring-accent/50"
+                      />
+                      {genreTokens.length > 0 && (
+                        <div className="mt-2 flex flex-wrap gap-1.5">
+                          {genreTokens.map((token) => (
+                            <span key={token} className="flex items-center gap-1 rounded bg-accent/10 px-1.5 py-0.5 text-xs text-accent">
+                              {token}
+                              <button type="button" onClick={() => removeGenreToken(token)} aria-label={`删除 ${token}`} className="rounded-full p-0.5 transition-colors hover:bg-white/10">
+                                <X className="h-3 w-3" />
+                              </button>
+                            </span>
                           ))}
-                        </span>
-                      )}
-                      {series.year && <span>年份：<span className="text-foreground">{series.year}</span></span>}
-                      {series.publisher && <span>出版：<span className="text-foreground">{series.publisher}</span></span>}
-                      {series.language && <span>语言：<span className="text-foreground">{series.language}</span></span>}
-                      {series.genre && <span>类型：<span className="text-foreground">{series.genre}</span></span>}
-                      {series.externalRating != null && (
-                        <span>评分：<span className="text-foreground">{series.externalRating}{series.externalRatingMax ? `/${series.externalRatingMax}` : ""}</span></span>
+                        </div>
                       )}
                     </div>
-                    {series.description && <p className="whitespace-pre-line text-sm leading-6 text-muted">{series.description}</p>}
+                    <div>
+                      <label className="mb-1 block text-xs text-muted">简介</label>
+                      <textarea value={metaForm.description || ""} onChange={(e) => setMetaForm({ ...metaForm, description: e.target.value })} rows={4} className="w-full resize-none rounded-lg bg-background px-3 py-1.5 text-sm text-foreground outline-none ring-1 ring-border/60 focus:ring-accent/50" />
+                    </div>
+                    <div className="flex justify-end gap-2 pt-1">
+                      <button onClick={() => setEditingMetadata(false)} className="rounded-lg bg-card px-3 py-1.5 text-xs font-medium text-muted transition-colors hover:text-foreground">取消</button>
+                      <button onClick={handleSaveMetadata} disabled={metaSaving} className="flex items-center gap-1.5 rounded-lg bg-accent px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-accent-hover disabled:opacity-50">
+                        <Save className="h-3.5 w-3.5" />
+                        {metaSaving ? "..." : "保存"}
+                      </button>
+                    </div>
                   </div>
-                )
-              )}
+                ) : (firstComic.author || firstComic.description || firstComic.publisher || firstComic.year || firstComic.genre) ? (
+                  /* 元数据只读展示 */
+                  <div className="space-y-2 rounded-xl bg-card p-4">
+                    {firstComic.author && (
+                      <div className="flex items-center gap-2 text-sm">
+                        <User className="h-4 w-4 text-muted" />
+                        <span className="text-muted">作者:</span>
+                        <span className="flex flex-wrap items-center gap-1 text-foreground">
+                          {firstComic.author.split(/[,，]/).map((name) => stripAuthorLabel(name)).filter(Boolean).map((name) => (
+                            <Link key={name} href={authorFilterHref(name)} className="rounded-sm transition-colors hover:text-accent focus-visible:outline-2 focus-visible:outline-offset-2">
+                              {name}
+                            </Link>
+                          ))}
+                        </span>
+                      </div>
+                    )}
+                    {firstComic.publisher && (
+                      <div className="flex items-center gap-2 text-sm">
+                        <Database className="h-4 w-4 text-muted" />
+                        <span className="text-muted">出版社:</span>
+                        <span className="text-foreground">{firstComic.publisher}</span>
+                      </div>
+                    )}
+                    {firstComic.year && (
+                      <div className="flex items-center gap-2 text-sm">
+                        <Calendar className="h-4 w-4 text-muted" />
+                        <span className="text-muted">年份:</span>
+                        <span className="text-foreground">{firstComic.year}</span>
+                      </div>
+                    )}
+                    {firstComic.language && (
+                      <div className="flex items-center gap-2 text-sm">
+                        <Globe className="h-4 w-4 text-muted" />
+                        <span className="text-muted">语言:</span>
+                        <span className="text-foreground">{firstComic.language}</span>
+                      </div>
+                    )}
+                    {firstComic.genre && (
+                      <div className="flex items-start gap-2 text-sm">
+                        <Tag className="mt-0.5 h-4 w-4 text-muted" />
+                        <span className="text-muted">类型:</span>
+                        <div className="flex flex-wrap gap-1">
+                          {firstComic.genre.split(/[,，]/).map((g: string) => g.trim()).filter(Boolean).map((g: string) => (
+                            <Link
+                              key={g}
+                              href={tagFilterHref(g)}
+                              title={g}
+                              className="rounded bg-accent/10 px-1.5 py-0.5 text-xs text-accent transition-opacity hover:opacity-75 focus-visible:outline-2 focus-visible:outline-offset-2"
+                            >
+                              {g}
+                            </Link>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                    {firstComic.description && (
+                      <div className="mt-3 text-sm leading-relaxed text-foreground/80">
+                        {firstComic.description}
+                      </div>
+                    )}
+                    <div className="mt-1 flex flex-wrap items-center gap-2">
+                      {firstComic.metadataSource ? (
+                        <span className="text-xs text-muted/60">
+                          {`数据来源: ${firstComic.metadataSource}`}
+                        </span>
+                      ) : null}
+                      {metadataActions}
+                    </div>
+                  </div>
+                ) : (
+                  /* 无元数据时显示提示 */
+                  <div className="rounded-xl border border-border/30 p-6 text-center text-sm text-muted">
+                    暂无元数据
+                    {canManageMeta && (
+                      <button onClick={startEditMetadata} className="ml-2 text-accent hover:underline">编辑</button>
+                    )}
+                  </div>
+                )}
+                {!editingMetadata && firstComic && !(firstComic.author || firstComic.description || firstComic.publisher || firstComic.year || firstComic.genre) && (
+                  <div className="mt-2 flex flex-wrap items-center justify-end gap-1.5 sm:gap-2">
+                    {metadataActions}
+                  </div>
+                )}
 
+                {/* AI 解析结果展示 */}
+                {aiParsedResult && (
+                  <div className="mt-3 rounded-xl border-purple-500/20 bg-card p-4">
+                    <div className="mb-3 flex items-center justify-between">
+                      <div className="flex items-center gap-2 text-sm font-medium text-purple-400">
+                        <FileText className="h-4 w-4" />
+                        AI 解析文件名
+                      </div>
+                      <div className="flex gap-2">
+                        <button onClick={handleAiParseApply} className="rounded-md bg-purple-500/20 px-3 py-1 text-xs font-medium text-purple-300 transition-colors hover:bg-purple-500/30">应用结果</button>
+                        <button onClick={() => setAiParsedResult(null)} className="rounded-md px-2 py-1 text-xs text-muted hover:text-foreground"><X className="h-3.5 w-3.5" /></button>
+                      </div>
+                    </div>
+                    <div className="grid gap-1.5 text-xs">
+                      {Object.entries(aiParsedResult).filter(([, v]) => v != null && v !== "").map(([key, value]) => (
+                        <div key={key} className="flex gap-2">
+                          <span className="w-20 shrink-0 text-muted sm:w-24">{key}:</span>
+                          <span className="text-foreground">{String(value)}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* AI 封面分析结果展示 */}
+                {aiCoverResult && (
+                  <div className="mt-3 rounded-xl border-purple-500/20 bg-card p-4">
+                    <div className="mb-3 flex items-center justify-between">
+                      <div className="flex items-center gap-2 text-sm font-medium text-purple-400">
+                        <Eye className="h-4 w-4" />
+                        AI 封面分析
+                      </div>
+                      <div className="flex gap-2">
+                        <button onClick={handleAiCoverApply} className="rounded-md bg-purple-500/20 px-3 py-1 text-xs font-medium text-purple-300 transition-colors hover:bg-purple-500/30">应用结果</button>
+                        <button onClick={() => setAiCoverResult(null)} className="rounded-md px-2 py-1 text-xs text-muted hover:text-foreground"><X className="h-3.5 w-3.5" /></button>
+                      </div>
+                    </div>
+                    <div className="grid gap-1.5 text-xs">
+                      {Object.entries(aiCoverResult).filter(([, v]) => v != null && v !== "" && !Array.isArray(v)).map(([key, value]) => (
+                        <div key={key} className="flex gap-2">
+                          <span className="w-20 shrink-0 text-muted sm:w-24">{key}:</span>
+                          <span className="text-foreground">{String(value)}</span>
+                        </div>
+                      ))}
+                    </div>
+                    {Array.isArray((aiCoverResult as Record<string, unknown>).tags) && ((aiCoverResult as Record<string, unknown>).tags as string[]).length > 0 && (
+                      <div className="mt-2 flex flex-wrap gap-1">
+                        {((aiCoverResult as Record<string, unknown>).tags as string[]).map((tag: string) => (
+                          <span key={tag} className="rounded bg-purple-500/15 px-1.5 py-0.5 text-[10px] text-purple-300">{tag}</span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
               <div className="mt-5 max-w-3xl border-t border-border/50 pt-5">
                 <WorkCategories key={series.id} categories={series.categories || []} canEdit={!!series.canManage} onSave={async (slugs) => {
                   const categories = await setSeriesCategories(series.id, slugs);
