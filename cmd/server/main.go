@@ -92,6 +92,9 @@ func main() {
 		}
 	}()
 
+	// 内嵌元数据回填：功能上线前入库的作品只跑一次，只补空字段、不改标题。
+	go service.BackfillEmbeddedMetadataOnce()
+
 	// Ensure FTS5 full-text search index is ready in background (non-blocking)
 	go func() {
 		if err := store.EnsureFTSIndexReady(); err != nil {
