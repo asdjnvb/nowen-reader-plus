@@ -184,6 +184,7 @@ export default function ComicDetailPage() {
   const [editingMetadata, setEditingMetadata] = useState(false);
   const [metaForm, setMetaForm] = useState<ComicMetadataUpdate>({});
   const [metaSaving, setMetaSaving] = useState(false);
+  const [writeBackToFile, setWriteBackToFile] = useState(false);
 
   // Auto-init categories on first load
   useEffect(() => {
@@ -265,6 +266,12 @@ export default function ComicDetailPage() {
     }));
   }, []);
 
+  // 只有 zip / cbz / epub 能把元数据写回原文件
+  const canWriteBack = useMemo(() => {
+    const name = (comic?.filename || "").toLowerCase();
+    return name.endsWith(".zip") || name.endsWith(".cbz") || name.endsWith(".epub");
+  }, [comic?.filename]);
+
   // 保存元数据（未回车提交的类型草稿会一并保存）
   const handleSaveMetadata = useCallback(async () => {
     let form = metaForm;
@@ -282,13 +289,27 @@ export default function ComicDetailPage() {
     try {
       const ok = await updateComicMetadata(comicId, form);
       if (ok) {
+        if (writeBackToFile && canWriteBack) {
+          try {
+            const res = await fetch(apiPath(`/api/comics/${comicId}/metadata/write-back`), { method: "POST" });
+            const data = await res.json().catch(() => ({}));
+            if (res.ok) {
+              toast.success(`已写入原文件${data?.file ? `：${data.file}` : ""}`);
+            } else {
+              toast.error(data?.error || "写入原文件失败");
+            }
+          } catch {
+            toast.error("写入原文件失败");
+          }
+        }
+        setWriteBackToFile(false);
         refetch();
         setEditingMetadata(false);
       }
     } finally {
       setMetaSaving(false);
     }
-  }, [comicId, genreDraft, genreTokens, metaForm, refetch]);
+  }, [canWriteBack, comicId, genreDraft, genreTokens, metaForm, refetch, toast, writeBackToFile]);
 
   const handleToggleFavorite = useCallback(async () => {
     try {
@@ -1392,7 +1413,19 @@ export default function ComicDetailPage() {
                     <label className="mb-1 block text-xs text-muted">{t.metadata?.description || "Description"}</label>
                     <textarea value={metaForm.description || ""} onChange={(e) => setMetaForm({ ...metaForm, description: e.target.value })} rows={4} className="w-full resize-none rounded-lg bg-background px-3 py-1.5 text-sm text-foreground outline-none ring-1 ring-border/60 focus:ring-accent/50" />
                   </div>
-                  <div className="flex justify-end gap-2 pt-1">
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                    <label className={`flex items-center gap-2 text-xs ${canWriteBack ? "cursor-pointer text-muted" : "cursor-not-allowed text-muted/50"}`}>
+                      <input
+                        type="checkbox"
+                        checked={writeBackToFile}
+                        disabled={!canWriteBack}
+                        onChange={(e) => setWriteBackToFile(e.target.checked)}
+                        className="h-3.5 w-3.5 rounded border-border accent-[var(--accent)]"
+                      />
+                      同时写入原文件
+                      <span className="text-[11px] text-muted/70">{canWriteBack ? "ComicInfo.xml / OPF" : "仅支持 zip / cbz / epub"}</span>
+                    </label>
+                    <div className="flex gap-2">
                     <button
                       onClick={() => setEditingMetadata(false)}
                       className="rounded-lg bg-card px-3 py-1.5 text-xs font-medium text-muted transition-colors hover:text-foreground"
@@ -1407,6 +1440,7 @@ export default function ComicDetailPage() {
                       <Save className="h-3.5 w-3.5" />
                       {metaSaving ? "..." : (t.comicDetail.saveMetadata || "Save")}
                     </button>
+                    </div>
                   </div>
                 </div>
               ) : (comic.author || comic.description || comic.publisher || comic.year || comic.genre) ? (
