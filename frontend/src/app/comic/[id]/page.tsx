@@ -1168,6 +1168,251 @@ export default function ComicDetailPage() {
               </div>
             </div>
 
+            {/* Metadata Info */}
+            <div>
+                  <div className="mb-3 flex flex-wrap items-center gap-1.5 sm:gap-2">
+                <h3 className="text-xs font-medium uppercase tracking-wider text-muted">
+                  {t.metadata?.metadataSource || "Metadata"}
+                </h3>
+                {!editingMetadata && canManage && (
+                  <>
+                    <button
+                      onClick={startEditMetadata}
+                      className="flex items-center gap-1 rounded-md border border-border/40 bg-card/50 px-1.5 py-0.5 text-[10px] font-medium text-muted transition-all hover:text-foreground hover:border-border"
+                      title={t.metadata?.editMetadata || "Edit"}
+                    >
+                      <Pencil className="h-3 w-3" />
+                      <span>{t.metadata?.editMetadata || "Edit"}</span>
+                    </button>
+                    <div className="relative">
+                      <div className="flex items-center gap-0">
+                        <button
+                          onClick={() => handleTranslateMetadata()}
+                          disabled={metadataTranslating}
+                          className="flex items-center gap-1 rounded-l-md border border-r-0 border-border/40 bg-card/50 px-1.5 py-0.5 text-[10px] font-medium text-muted transition-all hover:text-foreground hover:border-border disabled:opacity-50 disabled:pointer-events-none"
+                          title={t.metadata?.translateMetadata || "Translate Metadata"}
+                        >
+                          <Languages className="h-3 w-3" />
+                          <span>{metadataTranslating ? (t.metadata?.translatingMetadata || "Translating...") : (lastTranslateEngine ? `${t.metadata?.translateMetadata || "Translate"} (${lastTranslateEngine})` : (t.metadata?.translateMetadata || "Translate"))}</span>
+                        </button>
+                        <button
+                          onClick={() => setShowEngineMenu(!showEngineMenu)}
+                          disabled={metadataTranslating}
+                          className="flex items-center rounded-r-md border border-border/40 bg-card/50 px-1 py-0.5 text-[10px] text-muted transition-all hover:text-foreground hover:border-border disabled:opacity-50"
+                        >
+                          <ChevronDown className="h-3 w-3" />
+                        </button>
+                      </div>
+                      {showEngineMenu && (
+                        <div className="absolute top-full left-0 z-50 mt-1 min-w-[180px] rounded-lg border border-border bg-card shadow-lg">
+                          <div className="p-1.5">
+                            <div className="px-2 py-1 text-[10px] font-medium text-muted uppercase tracking-wider">翻译引擎</div>
+                            {translateEngines.map(eng => (
+                              <button
+                                key={eng.id}
+                                onClick={() => { setTranslateEngine(eng.id); handleTranslateMetadata(eng.id); }}
+                                disabled={!eng.available}
+                                className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-[11px] text-foreground transition-colors hover:bg-card-hover disabled:opacity-40 disabled:pointer-events-none"
+                              >
+                                <span className="flex-1 text-left">{eng.name}</span>
+                                <span className={`text-[9px] px-1 py-0.5 rounded ${eng.speed === 'instant' ? 'bg-green-500/15 text-green-400' : eng.speed === 'fast' ? 'bg-blue-500/15 text-blue-400' : 'bg-yellow-500/15 text-yellow-400'}`}>
+                                  {eng.speed === 'instant' ? '极快' : eng.speed === 'fast' ? '快' : '慢'}
+                                </span>
+                                {!eng.available && <span className="text-[9px] text-muted">未配置</span>}
+                              </button>
+                            ))}
+                            <div className="mt-1 border-t border-border/40 pt-1">
+                              <button
+                                onClick={() => handleTranslateMetadata("")} 
+                                className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-[11px] text-muted transition-colors hover:bg-card-hover"
+                              >
+                                <span>自动选择最优引擎</span>
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                    {aiConfigured && (
+                      <button
+                        onClick={handleAiSummary}
+                        disabled={aiSummaryLoading}
+                        className="flex items-center gap-1 rounded-md border border-purple-500/30 bg-purple-500/10 px-1.5 py-0.5 text-[10px] font-medium text-purple-400 transition-all hover:bg-purple-500/20 hover:border-purple-500/50 disabled:opacity-50 disabled:pointer-events-none"
+                        title={t.comicDetail.aiSummary || "AI Summary"}
+                      >
+                        {aiSummaryLoading ? <Loader2 className="h-3 w-3 animate-spin" /> : <Sparkles className="h-3 w-3" />}
+                        <span>{aiSummaryLoading ? (t.comicDetail.aiSummaryGenerating || "Generating...") : (t.comicDetail.aiSummary || "AI Summary")}</span>
+                      </button>
+                    )}
+                    {aiConfigured && (
+                      <button
+                        onClick={handleAiParseFilename}
+                        disabled={aiParseLoading}
+                        className="flex items-center gap-1 rounded-md border border-purple-500/30 bg-purple-500/10 px-1.5 py-0.5 text-[10px] font-medium text-purple-400 transition-all hover:bg-purple-500/20 hover:border-purple-500/50 disabled:opacity-50 disabled:pointer-events-none"
+                        title={t.comicDetail.aiParseFilename || "AI Parse Filename"}
+                      >
+                        {aiParseLoading ? <Loader2 className="h-3 w-3 animate-spin" /> : <FileText className="h-3 w-3" />}
+                        <span>{aiParseLoading ? (t.comicDetail.aiParseFilenameLoading || "Parsing...") : (t.comicDetail.aiParseFilename || "AI Parse")}</span>
+                      </button>
+                    )}
+                    {aiConfigured && (
+                      <button
+                        onClick={handleAiAnalyzeCover}
+                        disabled={aiCoverLoading}
+                        className="flex items-center gap-1 rounded-md border border-purple-500/30 bg-purple-500/10 px-1.5 py-0.5 text-[10px] font-medium text-purple-400 transition-all hover:bg-purple-500/20 hover:border-purple-500/50 disabled:opacity-50 disabled:pointer-events-none"
+                        title={t.comicDetail.aiAnalyzeCover || "AI Analyze Cover"}
+                      >
+                        {aiCoverLoading ? <Loader2 className="h-3 w-3 animate-spin" /> : <Eye className="h-3 w-3" />}
+                        <span>{aiCoverLoading ? (t.comicDetail.aiAnalyzeCoverLoading || "Analyzing...") : (t.comicDetail.aiAnalyzeCover || "AI Cover")}</span>
+                      </button>
+                    )}
+                    {aiConfigured && (
+                      <button
+                        onClick={handleAiCompleteMetadata}
+                        disabled={aiCompleteMetaLoading}
+                        className="flex items-center gap-1 rounded-md border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-medium text-amber-400 transition-all hover:bg-amber-500/20 hover:border-amber-500/50 disabled:opacity-50 disabled:pointer-events-none"
+                        title={t.comicDetail.aiCompleteMetadata || "AI 元数据补全"}
+                      >
+                        {aiCompleteMetaLoading ? <Loader2 className="h-3 w-3 animate-spin" /> : <Sparkles className="h-3 w-3" />}
+                        <span>{aiCompleteMetaLoading ? (t.comicDetail.aiCompleteMetadataLoading || "补全中...") : (t.comicDetail.aiCompleteMetadata || "AI 补全")}</span>
+                      </button>
+                    )}
+                    {aiConfigured && (
+                      <button
+                        onClick={handleAiSuggestCategory}
+                        disabled={aiCategoryLoading}
+                        className="flex items-center gap-1 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-medium text-emerald-400 transition-all hover:bg-emerald-500/20 hover:border-emerald-500/50 disabled:opacity-50 disabled:pointer-events-none"
+                        title={t.comicDetail.aiSuggestCategory || "AI 自动分类"}
+                      >
+                        {aiCategoryLoading ? <Loader2 className="h-3 w-3 animate-spin" /> : <Layers className="h-3 w-3" />}
+                        <span>{aiCategoryLoading ? (t.comicDetail.aiSuggestCategoryLoading || "分析中...") : (t.comicDetail.aiSuggestCategory || "AI 分类")}</span>
+                      </button>
+                    )}
+                  </>
+                )}
+              </div>
+
+              {editingMetadata ? (
+                /* 元数据编辑表单 */
+                <div className="space-y-3 rounded-xl bg-card p-4">
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <div>
+                      <label className="mb-1 block text-xs text-muted">{t.metadata?.author || "Author"}</label>
+                      <input type="text" value={metaForm.author || ""} onChange={(e) => setMetaForm({ ...metaForm, author: e.target.value })} className="w-full rounded-lg bg-background px-3 py-1.5 text-sm text-foreground outline-none ring-1 ring-border/60 focus:ring-accent/50" />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-xs text-muted">{t.metadata?.publisher || "Publisher"}</label>
+                      <input type="text" value={metaForm.publisher || ""} onChange={(e) => setMetaForm({ ...metaForm, publisher: e.target.value })} className="w-full rounded-lg bg-background px-3 py-1.5 text-sm text-foreground outline-none ring-1 ring-border/60 focus:ring-accent/50" />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-xs text-muted">{t.metadata?.year || "Year"}</label>
+                      <input type="number" value={metaForm.year ?? ""} onChange={(e) => setMetaForm({ ...metaForm, year: e.target.value ? Number(e.target.value) : undefined })} className="w-full rounded-lg bg-background px-3 py-1.5 text-sm text-foreground outline-none ring-1 ring-border/60 focus:ring-accent/50" />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-xs text-muted">{t.metadata?.language || "Language"}</label>
+                      <input type="text" value={metaForm.language || ""} onChange={(e) => setMetaForm({ ...metaForm, language: e.target.value })} className="w-full rounded-lg bg-background px-3 py-1.5 text-sm text-foreground outline-none ring-1 ring-border/60 focus:ring-accent/50" />
+                    </div>
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs text-muted">{t.metadata?.genre || "Genre"}</label>
+                    <input type="text" value={metaForm.genre || ""} onChange={(e) => setMetaForm({ ...metaForm, genre: e.target.value })} placeholder="Action, Fantasy, ..." className="w-full rounded-lg bg-background px-3 py-1.5 text-sm text-foreground outline-none ring-1 ring-border/60 focus:ring-accent/50" />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs text-muted">{t.metadata?.description || "Description"}</label>
+                    <textarea value={metaForm.description || ""} onChange={(e) => setMetaForm({ ...metaForm, description: e.target.value })} rows={4} className="w-full resize-none rounded-lg bg-background px-3 py-1.5 text-sm text-foreground outline-none ring-1 ring-border/60 focus:ring-accent/50" />
+                  </div>
+                  <div className="flex justify-end gap-2 pt-1">
+                    <button
+                      onClick={() => setEditingMetadata(false)}
+                      className="rounded-lg bg-card px-3 py-1.5 text-xs font-medium text-muted transition-colors hover:text-foreground"
+                    >
+                      {t.comicDetail.cancelEdit || "Cancel"}
+                    </button>
+                    <button
+                      onClick={handleSaveMetadata}
+                      disabled={metaSaving}
+                      className="flex items-center gap-1.5 rounded-lg bg-accent px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-accent-hover disabled:opacity-50"
+                    >
+                      <Save className="h-3.5 w-3.5" />
+                      {metaSaving ? "..." : (t.comicDetail.saveMetadata || "Save")}
+                    </button>
+                  </div>
+                </div>
+              ) : (comic.author || comic.description || comic.publisher || comic.year || comic.genre) ? (
+                /* 元数据只读展示 */
+                <div className="space-y-2 rounded-xl bg-card p-4">
+                  {comic.author && (
+                    <div className="flex items-center gap-2 text-sm">
+                      <User className="h-4 w-4 text-muted" />
+                      <span className="text-muted">{t.metadata?.author || "Author"}:</span>
+                      <span className="flex flex-wrap items-center gap-1 text-foreground">
+                        {comic.author.split(/[,，]/).map((name) => name.trim()).filter(Boolean).map((name) => (
+                          <Link key={name} href={authorFilterHref(name)} className="rounded-sm transition-colors hover:text-accent focus-visible:outline-2 focus-visible:outline-offset-2">
+                            {name}
+                          </Link>
+                        ))}
+                      </span>
+                    </div>
+                  )}
+                  {comic.publisher && (
+                    <div className="flex items-center gap-2 text-sm">
+                      <Database className="h-4 w-4 text-muted" />
+                      <span className="text-muted">{t.metadata?.publisher || "Publisher"}:</span>
+                      <span className="text-foreground">{comic.publisher}</span>
+                    </div>
+                  )}
+                  {comic.year && (
+                    <div className="flex items-center gap-2 text-sm">
+                      <Calendar className="h-4 w-4 text-muted" />
+                      <span className="text-muted">{t.metadata?.year || "Year"}:</span>
+                      <span className="text-foreground">{comic.year}</span>
+                    </div>
+                  )}
+                  {comic.language && (
+                    <div className="flex items-center gap-2 text-sm">
+                      <Globe className="h-4 w-4 text-muted" />
+                      <span className="text-muted">{t.metadata?.language || "Language"}:</span>
+                      <span className="text-foreground">{comic.language}</span>
+                    </div>
+                  )}
+                  {comic.genre && (
+                    <div className="flex items-start gap-2 text-sm">
+                      <Tag className="h-4 w-4 text-muted mt-0.5" />
+                      <span className="text-muted">{t.metadata?.genre || "Genre"}:</span>
+                      <div className="flex flex-wrap gap-1">
+                        {comic.genre.split(",").map((g: string) => (
+                          <span key={g} className="rounded bg-accent/10 px-1.5 py-0.5 text-xs text-accent">
+                            {g.trim()}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                  {comic.description && (
+                    <div className="mt-3 text-sm text-foreground/80 leading-relaxed">
+                      {comic.description}
+                    </div>
+                  )}
+                  {comic.metadataSource && (
+                    <div className="mt-1 text-xs text-muted/60">
+                      {t.metadata?.metadataSource || "Source"}: {comic.metadataSource}
+                    </div>
+                  )}
+                </div>
+              ) : (
+                /* 无元数据时显示提示 */
+                <div className="rounded-xl border border-border/30 p-6 text-center text-sm text-muted">
+                  {t.comicDetail.noMetadata || "No metadata"}
+                  <button
+                    onClick={startEditMetadata}
+                    className="ml-2 text-accent hover:underline"
+                  >
+                    {t.metadata?.editMetadata || "Edit"}
+                  </button>
+                </div>
+              )}
+            </div>
+
             {/* External Rating */}
             {comic.externalRating && comic.externalRatingMax && (
             <div>
@@ -1588,251 +1833,6 @@ export default function ComicDetailPage() {
             </div>
             )}
 
-
-            {/* Metadata Info */}
-            <div>
-                  <div className="mb-3 flex flex-wrap items-center gap-1.5 sm:gap-2">
-                <h3 className="text-xs font-medium uppercase tracking-wider text-muted">
-                  {t.metadata?.metadataSource || "Metadata"}
-                </h3>
-                {!editingMetadata && canManage && (
-                  <>
-                    <button
-                      onClick={startEditMetadata}
-                      className="flex items-center gap-1 rounded-md border border-border/40 bg-card/50 px-1.5 py-0.5 text-[10px] font-medium text-muted transition-all hover:text-foreground hover:border-border"
-                      title={t.metadata?.editMetadata || "Edit"}
-                    >
-                      <Pencil className="h-3 w-3" />
-                      <span>{t.metadata?.editMetadata || "Edit"}</span>
-                    </button>
-                    <div className="relative">
-                      <div className="flex items-center gap-0">
-                        <button
-                          onClick={() => handleTranslateMetadata()}
-                          disabled={metadataTranslating}
-                          className="flex items-center gap-1 rounded-l-md border border-r-0 border-border/40 bg-card/50 px-1.5 py-0.5 text-[10px] font-medium text-muted transition-all hover:text-foreground hover:border-border disabled:opacity-50 disabled:pointer-events-none"
-                          title={t.metadata?.translateMetadata || "Translate Metadata"}
-                        >
-                          <Languages className="h-3 w-3" />
-                          <span>{metadataTranslating ? (t.metadata?.translatingMetadata || "Translating...") : (lastTranslateEngine ? `${t.metadata?.translateMetadata || "Translate"} (${lastTranslateEngine})` : (t.metadata?.translateMetadata || "Translate"))}</span>
-                        </button>
-                        <button
-                          onClick={() => setShowEngineMenu(!showEngineMenu)}
-                          disabled={metadataTranslating}
-                          className="flex items-center rounded-r-md border border-border/40 bg-card/50 px-1 py-0.5 text-[10px] text-muted transition-all hover:text-foreground hover:border-border disabled:opacity-50"
-                        >
-                          <ChevronDown className="h-3 w-3" />
-                        </button>
-                      </div>
-                      {showEngineMenu && (
-                        <div className="absolute top-full left-0 z-50 mt-1 min-w-[180px] rounded-lg border border-border bg-card shadow-lg">
-                          <div className="p-1.5">
-                            <div className="px-2 py-1 text-[10px] font-medium text-muted uppercase tracking-wider">翻译引擎</div>
-                            {translateEngines.map(eng => (
-                              <button
-                                key={eng.id}
-                                onClick={() => { setTranslateEngine(eng.id); handleTranslateMetadata(eng.id); }}
-                                disabled={!eng.available}
-                                className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-[11px] text-foreground transition-colors hover:bg-card-hover disabled:opacity-40 disabled:pointer-events-none"
-                              >
-                                <span className="flex-1 text-left">{eng.name}</span>
-                                <span className={`text-[9px] px-1 py-0.5 rounded ${eng.speed === 'instant' ? 'bg-green-500/15 text-green-400' : eng.speed === 'fast' ? 'bg-blue-500/15 text-blue-400' : 'bg-yellow-500/15 text-yellow-400'}`}>
-                                  {eng.speed === 'instant' ? '极快' : eng.speed === 'fast' ? '快' : '慢'}
-                                </span>
-                                {!eng.available && <span className="text-[9px] text-muted">未配置</span>}
-                              </button>
-                            ))}
-                            <div className="mt-1 border-t border-border/40 pt-1">
-                              <button
-                                onClick={() => handleTranslateMetadata("")} 
-                                className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-[11px] text-muted transition-colors hover:bg-card-hover"
-                              >
-                                <span>自动选择最优引擎</span>
-                              </button>
-                            </div>
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                    {aiConfigured && (
-                      <button
-                        onClick={handleAiSummary}
-                        disabled={aiSummaryLoading}
-                        className="flex items-center gap-1 rounded-md border border-purple-500/30 bg-purple-500/10 px-1.5 py-0.5 text-[10px] font-medium text-purple-400 transition-all hover:bg-purple-500/20 hover:border-purple-500/50 disabled:opacity-50 disabled:pointer-events-none"
-                        title={t.comicDetail.aiSummary || "AI Summary"}
-                      >
-                        {aiSummaryLoading ? <Loader2 className="h-3 w-3 animate-spin" /> : <Sparkles className="h-3 w-3" />}
-                        <span>{aiSummaryLoading ? (t.comicDetail.aiSummaryGenerating || "Generating...") : (t.comicDetail.aiSummary || "AI Summary")}</span>
-                      </button>
-                    )}
-                    {aiConfigured && (
-                      <button
-                        onClick={handleAiParseFilename}
-                        disabled={aiParseLoading}
-                        className="flex items-center gap-1 rounded-md border border-purple-500/30 bg-purple-500/10 px-1.5 py-0.5 text-[10px] font-medium text-purple-400 transition-all hover:bg-purple-500/20 hover:border-purple-500/50 disabled:opacity-50 disabled:pointer-events-none"
-                        title={t.comicDetail.aiParseFilename || "AI Parse Filename"}
-                      >
-                        {aiParseLoading ? <Loader2 className="h-3 w-3 animate-spin" /> : <FileText className="h-3 w-3" />}
-                        <span>{aiParseLoading ? (t.comicDetail.aiParseFilenameLoading || "Parsing...") : (t.comicDetail.aiParseFilename || "AI Parse")}</span>
-                      </button>
-                    )}
-                    {aiConfigured && (
-                      <button
-                        onClick={handleAiAnalyzeCover}
-                        disabled={aiCoverLoading}
-                        className="flex items-center gap-1 rounded-md border border-purple-500/30 bg-purple-500/10 px-1.5 py-0.5 text-[10px] font-medium text-purple-400 transition-all hover:bg-purple-500/20 hover:border-purple-500/50 disabled:opacity-50 disabled:pointer-events-none"
-                        title={t.comicDetail.aiAnalyzeCover || "AI Analyze Cover"}
-                      >
-                        {aiCoverLoading ? <Loader2 className="h-3 w-3 animate-spin" /> : <Eye className="h-3 w-3" />}
-                        <span>{aiCoverLoading ? (t.comicDetail.aiAnalyzeCoverLoading || "Analyzing...") : (t.comicDetail.aiAnalyzeCover || "AI Cover")}</span>
-                      </button>
-                    )}
-                    {aiConfigured && (
-                      <button
-                        onClick={handleAiCompleteMetadata}
-                        disabled={aiCompleteMetaLoading}
-                        className="flex items-center gap-1 rounded-md border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-medium text-amber-400 transition-all hover:bg-amber-500/20 hover:border-amber-500/50 disabled:opacity-50 disabled:pointer-events-none"
-                        title={t.comicDetail.aiCompleteMetadata || "AI 元数据补全"}
-                      >
-                        {aiCompleteMetaLoading ? <Loader2 className="h-3 w-3 animate-spin" /> : <Sparkles className="h-3 w-3" />}
-                        <span>{aiCompleteMetaLoading ? (t.comicDetail.aiCompleteMetadataLoading || "补全中...") : (t.comicDetail.aiCompleteMetadata || "AI 补全")}</span>
-                      </button>
-                    )}
-                    {aiConfigured && (
-                      <button
-                        onClick={handleAiSuggestCategory}
-                        disabled={aiCategoryLoading}
-                        className="flex items-center gap-1 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-medium text-emerald-400 transition-all hover:bg-emerald-500/20 hover:border-emerald-500/50 disabled:opacity-50 disabled:pointer-events-none"
-                        title={t.comicDetail.aiSuggestCategory || "AI 自动分类"}
-                      >
-                        {aiCategoryLoading ? <Loader2 className="h-3 w-3 animate-spin" /> : <Layers className="h-3 w-3" />}
-                        <span>{aiCategoryLoading ? (t.comicDetail.aiSuggestCategoryLoading || "分析中...") : (t.comicDetail.aiSuggestCategory || "AI 分类")}</span>
-                      </button>
-                    )}
-                  </>
-                )}
-              </div>
-
-              {editingMetadata ? (
-                /* 元数据编辑表单 */
-                <div className="space-y-3 rounded-xl bg-card p-4">
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    <div>
-                      <label className="mb-1 block text-xs text-muted">{t.metadata?.author || "Author"}</label>
-                      <input type="text" value={metaForm.author || ""} onChange={(e) => setMetaForm({ ...metaForm, author: e.target.value })} className="w-full rounded-lg bg-background px-3 py-1.5 text-sm text-foreground outline-none ring-1 ring-border/60 focus:ring-accent/50" />
-                    </div>
-                    <div>
-                      <label className="mb-1 block text-xs text-muted">{t.metadata?.publisher || "Publisher"}</label>
-                      <input type="text" value={metaForm.publisher || ""} onChange={(e) => setMetaForm({ ...metaForm, publisher: e.target.value })} className="w-full rounded-lg bg-background px-3 py-1.5 text-sm text-foreground outline-none ring-1 ring-border/60 focus:ring-accent/50" />
-                    </div>
-                    <div>
-                      <label className="mb-1 block text-xs text-muted">{t.metadata?.year || "Year"}</label>
-                      <input type="number" value={metaForm.year ?? ""} onChange={(e) => setMetaForm({ ...metaForm, year: e.target.value ? Number(e.target.value) : undefined })} className="w-full rounded-lg bg-background px-3 py-1.5 text-sm text-foreground outline-none ring-1 ring-border/60 focus:ring-accent/50" />
-                    </div>
-                    <div>
-                      <label className="mb-1 block text-xs text-muted">{t.metadata?.language || "Language"}</label>
-                      <input type="text" value={metaForm.language || ""} onChange={(e) => setMetaForm({ ...metaForm, language: e.target.value })} className="w-full rounded-lg bg-background px-3 py-1.5 text-sm text-foreground outline-none ring-1 ring-border/60 focus:ring-accent/50" />
-                    </div>
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-xs text-muted">{t.metadata?.genre || "Genre"}</label>
-                    <input type="text" value={metaForm.genre || ""} onChange={(e) => setMetaForm({ ...metaForm, genre: e.target.value })} placeholder="Action, Fantasy, ..." className="w-full rounded-lg bg-background px-3 py-1.5 text-sm text-foreground outline-none ring-1 ring-border/60 focus:ring-accent/50" />
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-xs text-muted">{t.metadata?.description || "Description"}</label>
-                    <textarea value={metaForm.description || ""} onChange={(e) => setMetaForm({ ...metaForm, description: e.target.value })} rows={4} className="w-full resize-none rounded-lg bg-background px-3 py-1.5 text-sm text-foreground outline-none ring-1 ring-border/60 focus:ring-accent/50" />
-                  </div>
-                  <div className="flex justify-end gap-2 pt-1">
-                    <button
-                      onClick={() => setEditingMetadata(false)}
-                      className="rounded-lg bg-card px-3 py-1.5 text-xs font-medium text-muted transition-colors hover:text-foreground"
-                    >
-                      {t.comicDetail.cancelEdit || "Cancel"}
-                    </button>
-                    <button
-                      onClick={handleSaveMetadata}
-                      disabled={metaSaving}
-                      className="flex items-center gap-1.5 rounded-lg bg-accent px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-accent-hover disabled:opacity-50"
-                    >
-                      <Save className="h-3.5 w-3.5" />
-                      {metaSaving ? "..." : (t.comicDetail.saveMetadata || "Save")}
-                    </button>
-                  </div>
-                </div>
-              ) : (comic.author || comic.description || comic.publisher || comic.year || comic.genre) ? (
-                /* 元数据只读展示 */
-                <div className="space-y-2 rounded-xl bg-card p-4">
-                  {comic.author && (
-                    <div className="flex items-center gap-2 text-sm">
-                      <User className="h-4 w-4 text-muted" />
-                      <span className="text-muted">{t.metadata?.author || "Author"}:</span>
-                      <span className="flex flex-wrap items-center gap-1 text-foreground">
-                        {comic.author.split(/[,，]/).map((name) => name.trim()).filter(Boolean).map((name) => (
-                          <Link key={name} href={authorFilterHref(name)} className="rounded-sm transition-colors hover:text-accent focus-visible:outline-2 focus-visible:outline-offset-2">
-                            {name}
-                          </Link>
-                        ))}
-                      </span>
-                    </div>
-                  )}
-                  {comic.publisher && (
-                    <div className="flex items-center gap-2 text-sm">
-                      <Database className="h-4 w-4 text-muted" />
-                      <span className="text-muted">{t.metadata?.publisher || "Publisher"}:</span>
-                      <span className="text-foreground">{comic.publisher}</span>
-                    </div>
-                  )}
-                  {comic.year && (
-                    <div className="flex items-center gap-2 text-sm">
-                      <Calendar className="h-4 w-4 text-muted" />
-                      <span className="text-muted">{t.metadata?.year || "Year"}:</span>
-                      <span className="text-foreground">{comic.year}</span>
-                    </div>
-                  )}
-                  {comic.language && (
-                    <div className="flex items-center gap-2 text-sm">
-                      <Globe className="h-4 w-4 text-muted" />
-                      <span className="text-muted">{t.metadata?.language || "Language"}:</span>
-                      <span className="text-foreground">{comic.language}</span>
-                    </div>
-                  )}
-                  {comic.genre && (
-                    <div className="flex items-start gap-2 text-sm">
-                      <Tag className="h-4 w-4 text-muted mt-0.5" />
-                      <span className="text-muted">{t.metadata?.genre || "Genre"}:</span>
-                      <div className="flex flex-wrap gap-1">
-                        {comic.genre.split(",").map((g: string) => (
-                          <span key={g} className="rounded bg-accent/10 px-1.5 py-0.5 text-xs text-accent">
-                            {g.trim()}
-                          </span>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-                  {comic.description && (
-                    <div className="mt-3 text-sm text-foreground/80 leading-relaxed">
-                      {comic.description}
-                    </div>
-                  )}
-                  {comic.metadataSource && (
-                    <div className="mt-1 text-xs text-muted/60">
-                      {t.metadata?.metadataSource || "Source"}: {comic.metadataSource}
-                    </div>
-                  )}
-                </div>
-              ) : (
-                /* 无元数据时显示提示 */
-                <div className="rounded-xl border border-border/30 p-6 text-center text-sm text-muted">
-                  {t.comicDetail.noMetadata || "No metadata"}
-                  <button
-                    onClick={startEditMetadata}
-                    className="ml-2 text-accent hover:underline"
-                  >
-                    {t.metadata?.editMetadata || "Edit"}
-                  </button>
-                </div>
-              )}
-            </div>
 
             {/* AI 解析结果展示 */}
             {aiParsedResult && (
