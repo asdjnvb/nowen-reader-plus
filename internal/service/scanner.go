@@ -205,6 +205,68 @@ type diskFile struct {
 	LibraryID string // 书库ID
 }
 
+// newComicRow 与 store.BulkCreateComicsWithSource 的入参是同一个匿名结构，
+// 这样可以在入库前就地改写标题（换成文件里的元数据标题）。
+type newComicRow = struct {
+	ID       string
+	Filename string
+	Title    string
+	FileSize int64
+}
+
+// resolveFileInRoots 把相对路径还原成第一个真实存在的绝对路径。
+// 图片文件夹条目的 filename 以 "/" 结尾，直接跳过。
+func resolveFileInRoots(roots []string, relPath string) string {
+	if relPath == "" || strings.HasSuffix(relPath, "/") {
+		return ""
+	}
+	for _, root := range roots {
+		candidate := filepath.Join(root, filepath.FromSlash(relPath))
+		if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
+			return candidate
+		}
+	}
+	return ""
+}
+
+// enrichNewImportsWithEmbeddedMetadata 只对「本次新入库」的文件读取内嵌元数据：
+//   - 读到标题就把条目标题替换为元数据标题（漫画自动取元数据标题作为名字）
+//   - 返回 id → 元数据，入库后再落库（作者/出版社/简介/语言/年份/类型）
+//
+// 已有记录不会重复读取，扫描开销只跟新文件数量有关。
+func enrichNewImportsWithEmbeddedMetadata(items []newComicRow, libraryOf map[string]string, rootsOf func(libraryID string) []string) map[string]*ComicMetadata {
+	if len(items) == 0 {
+		return nil
+	}
+	result := make(map[string]*ComicMetadata, len(items))
+	for i := range items {
+		libraryID := libraryOf[items[i].ID]
+		if libraryID == "" {
+			continue
+		}
+		abs := resolveFileInRoots(rootsOf(libraryID), items[i].Filename)
+		if abs == "" {
+			continue
+		}
+		meta := ReadEmbeddedMetadata(abs)
+		if meta == nil {
+			continue
+		}
+		result[items[i].ID] = meta
+		if title := strings.TrimSpace(meta.Title); title != "" {
+			items[i].Title = title
+		}
+	}
+	return result
+}
+
+// persistImportedEmbeddedMetadata 把本次入库读到的内嵌元数据写进数据库。
+func persistImportedEmbeddedMetadata(embedded map[string]*ComicMetadata) {
+	for comicID, meta := range embedded {
+		applyEmbeddedMetadataToComic(comicID, meta)
+	}
+}
+
 // fileBelongsToRootPaths 检查文件是否物理存在于某个根目录下。
 // 用于防止重叠目录导致文件在书库间反复迁移。
 func fileBelongsToRootPaths(filename string, rootPaths []string, rootPathSet map[string]bool) bool {
@@ -587,6 +649,13 @@ func quickSync() (added, removed int) {
 			fileLibraryMap[f.ID] = f.LibraryID
 		}
 
+		// 新入库文件先读内嵌元数据（ComicInfo.xml / epub OPF），标题以元数据为准
+		embeddedMeta := enrichNewImportsWithEmbeddedMetadata(toAdd, fileLibraryMap, func(libraryID string) []string {
+			if lib, ok := libraryByID[libraryID]; ok {
+				return libraryRootPaths(lib)
+			}
+			return nil
+		})
 		for i := 0; i < len(toAdd); i += dbBatchSize {
 			end := i + dbBatchSize
 			if end > len(toAdd) {
@@ -595,6 +664,7 @@ func quickSync() (added, removed int) {
 			if err := store.BulkCreateComicsWithSource(toAdd[i:end], fileSourceMap, fileLibraryMap); err != nil {
 			}
 		}
+		persistImportedEmbeddedMetadata(embeddedMeta)
 	}
 
 	// 修正已有记录的类型和归属：严格按来源目录决定类型和 libraryId
@@ -1662,6 +1732,9 @@ func SyncLibraryByID(libraryID string) (added, removed int, err error) {
 			fileSourceMap[id] = f.Source
 			fileLibraryMap[id] = f.LibraryID
 		}
+		embeddedMeta := enrichNewImportsWithEmbeddedMetadata(toAdd, fileLibraryMap, func(string) []string {
+			return rootPaths
+		})
 		for i := 0; i < len(toAdd); i += dbBatchSize {
 			end := i + dbBatchSize
 			if end > len(toAdd) {
@@ -1671,6 +1744,7 @@ func SyncLibraryByID(libraryID string) (added, removed int, err error) {
 				return 0, 0, fmt.Errorf("failed to insert comics: %w", err)
 			}
 		}
+		persistImportedEmbeddedMetadata(embeddedMeta)
 	}
 
 	// 移动已在其他书库中的文件到当前书库
