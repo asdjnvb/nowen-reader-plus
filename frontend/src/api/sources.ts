@@ -157,6 +157,11 @@ export async function resetAltCatalog(title?: string, author?: string): Promise<
   }
 }
 
+/** 先建一个空分组：分组本身由成员推出来，空的只能显式声明。 */
+export async function createSourceGroup(name: string): Promise<{ name: string }> {
+  return apiClient.post<{ name: string }>("/api/sources/groups", { name });
+}
+
 /** 分组列表与每组成员数。 */
 export async function fetchSourceGroups(): Promise<{
   groups: SourceGroupInfo[];
@@ -482,6 +487,8 @@ export interface VerifyStep {
   name: string;
   ok: boolean;
   skipped?: boolean;
+  /** 跑通了但没证明什么（例如搜索无结果），不算失败。 */
+  warning?: boolean;
   message?: string;
   samples?: string[];
   durationMs: number;

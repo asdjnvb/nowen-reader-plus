@@ -50,7 +50,8 @@ func registerSourceRoutes(api *gin.RouterGroup) {
 		admin.POST("/import/file", handler.UploadSources)
 		admin.POST("/instances/:id/verify", handler.VerifySource)
 		admin.POST("/verify", handler.VerifySources)
-		// Group maintenance: switch a whole bucket on/off, rename it, or empty it.
+		// Group maintenance: create, switch a whole bucket on/off, rename, delete.
+		admin.POST("/groups", handler.CreateGroup)
 		admin.PUT("/groups/:name/enabled", handler.SetGroupEnabled)
 		// POST, not PUT: a static "rename" segment cannot share the PUT tree with
 		// the ":name" wildcard above.

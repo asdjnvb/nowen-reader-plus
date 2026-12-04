@@ -127,12 +127,45 @@ func (h *SourceHandler) SourceGroups(c *gin.Context) {
 			info.Disabled++
 		}
 	}
+	// 用户手动建的空分组没有成员，靠实例是推不出来的，这里补进列表，
+	// 否则「新建分组」之后它会立刻消失。
+	for _, name := range source.ListDeclaredGroups() {
+		if _, ok := byName[name]; !ok {
+			byName[name] = &groupInfo{Name: name}
+		}
+	}
 	groups := make([]groupInfo, 0, len(byName))
 	for _, info := range byName {
 		groups = append(groups, *info)
 	}
 	sort.Slice(groups, func(i, j int) bool { return groups[i].Name < groups[j].Name })
 	c.JSON(http.StatusOK, gin.H{"groups": groups, "ungrouped": ungrouped, "ungroupedTotal": ungroupedTotal})
+}
+
+// CreateGroup declares a group before it has any members. Groups are otherwise
+// derived from the sources that point at them, so an empty one could not exist.
+func (h *SourceHandler) CreateGroup(c *gin.Context) {
+	var payload struct {
+		Name string `json:"name"`
+	}
+	if err := c.ShouldBindJSON(&payload); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "请求格式不正确"})
+		return
+	}
+	name := strings.TrimSpace(payload.Name)
+	if name == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "分组名称不能为空"})
+		return
+	}
+	if len([]rune(name)) > 20 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "分组名称最多 20 个字"})
+		return
+	}
+	if err := source.AddDeclaredGroup(name); err != nil {
+		sourceError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"name": name})
 }
 
 // SetGroupEnabled switches every source in one group on or off at once, so a
@@ -239,6 +272,10 @@ func (h *SourceHandler) ClearGroup(c *gin.Context) {
 			return
 		}
 		updated++
+	}
+	if err := source.RemoveDeclaredGroup(name); err != nil {
+		sourceError(c, err)
+		return
 	}
 	h.manager.ClearSearchCache()
 	c.JSON(http.StatusOK, gin.H{"updated": updated})

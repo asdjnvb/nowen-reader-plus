@@ -23,10 +23,15 @@ var verifyKeywords = []string{"剑", "修仙", "都市", "总裁"}
 
 // VerifyStep is one stage of the verification chain.
 type VerifyStep struct {
-	Key        string   `json:"key"`
-	Name       string   `json:"name"`
-	OK         bool     `json:"ok"`
-	Skipped    bool     `json:"skipped,omitempty"`
+	Key     string `json:"key"`
+	Name    string `json:"name"`
+	OK      bool   `json:"ok"`
+	Skipped bool   `json:"skipped,omitempty"`
+	// Warning marks a step that ran but proved nothing: the site answered and
+	// the rules executed, they just matched no books. That is a content hint,
+	// not proof the source is broken, so it must not fail the whole check —
+	// otherwise one 校验全部 run disables every niche source in the library.
+	Warning    bool     `json:"warning,omitempty"`
 	Message    string   `json:"message,omitempty"`
 	Samples    []string `json:"samples,omitempty"`
 	DurationMs int64    `json:"durationMs"`
@@ -56,7 +61,7 @@ func (r *VerifyResult) finalize() VerifyResult {
 			continue
 		}
 		core++
-		if step.OK {
+		if step.OK || step.Warning {
 			passed++
 		} else {
 			failed = true
@@ -207,6 +212,8 @@ func (m *Manager) Verify(ctx context.Context, instanceID string) VerifyResult {
 		searchStep.Message = lastErr.Error()
 		if isNoResultError(lastErr) {
 			searchStep.Message = "搜索规则可执行，但测试关键词均无结果（可能是站点内容或规则范围问题）"
+			// 站点可达、规则也跑通了，只是没命中这几个通用词：记警告，不判死。
+			searchStep.Warning = true
 		}
 	}
 	searchStep.DurationMs = time.Since(searchStart).Milliseconds()

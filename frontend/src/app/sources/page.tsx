@@ -23,7 +23,9 @@ import { useToast } from "@/components/Toast";
 import { apiPath } from "@/lib/base-path";
 import { onlineComicId } from "@/lib/online-id";
 import { ONLINE_SHELF_ID, ONLINE_SHELF_NAME } from "@/lib/online-shelf";
+import { loadSourceCatalogCache, saveSourceCatalogCache } from "@/lib/source-catalog-cache";
 import { UNGROUPED_FILTER, loadGroupPref, matchesGroupFilter, saveGroupPref } from "@/lib/source-group-pref";
+import { deriveGroupInfo } from "@/lib/source-groups";
 import {
   loadSearchSnapshot,
   saveSearchSnapshot,
@@ -122,9 +124,27 @@ export default function OnlineSourcesPage() {
 
   useEffect(() => {
     let cancelled = false;
+    // 先用上次的快照把列表铺出来，页面不再为每次冷启动空等一个转圈；
+    // 请求回来再对齐（书源增删改在这个页面之外发生，快照可能过时）。
+    const cached = loadSourceCatalogCache();
+    if (cached && cached.instances.length > 0) {
+      const enabled = cached.instances.filter((item) => item.enabled);
+      setInstances(enabled);
+      setCatalogLoading(false);
+      const derived = deriveGroupInfo(enabled);
+      setSourceGroups(derived.groups);
+      setUngroupedCount(derived.ungrouped);
+      setGroupTotal(derived.total);
+    }
     fetchSourceCatalog()
       .then((catalog) => {
-        if (!cancelled) setInstances(catalog.instances.filter((item) => item.enabled));
+        if (cancelled) return;
+        setInstances(catalog.instances.filter((item) => item.enabled));
+        saveSourceCatalogCache({
+          instances: catalog.instances.map((item) => ({ ...item, options: undefined })),
+          providers: catalog.providers || [],
+          stats: cached?.stats ?? null,
+        });
       })
       .catch(() => {
         if (!cancelled) toast.error("无法加载在线书源列表");
