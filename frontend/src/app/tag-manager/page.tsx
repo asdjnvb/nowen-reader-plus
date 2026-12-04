@@ -207,6 +207,23 @@ async function apiCreateCategory(name: string, icon: string): Promise<{ ok: bool
   }
 }
 
+async function apiRestoreDefaultCategories(lang: string): Promise<{ ok: boolean; error?: string }> {
+  try {
+    const res = await fetch(apiPath("/api/categories"), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ lang, force: true }),
+    });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      return { ok: false, error: data.error || `HTTP ${res.status}` };
+    }
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: String(e) };
+  }
+}
+
 async function apiReorderCategories(orders: { slug: string; sortOrder: number }[]): Promise<{ ok: boolean; error?: string }> {
   try {
     const res = await fetch(apiPath("/api/categories/reorder"), {
@@ -796,6 +813,25 @@ export default function TagManagerPage() {
     });
   };
 
+  const handleRestoreDefaultCategories = () => {
+    setConfirmAction({
+      title: "恢复默认分类",
+      message: "将补回 24 个预置分类。已存在的分类和你自建的分类不会被删除或改名。",
+      onConfirm: async () => {
+        setConfirmAction(null);
+        setBatchLoading(true);
+        const result = await apiRestoreDefaultCategories(locale);
+        setBatchLoading(false);
+        if (result.ok) {
+          showToast("已恢复默认分类", "success");
+          await loadData();
+        } else {
+          showToast(result.error || "操作失败", "error");
+        }
+      },
+    });
+  };
+
   const handleBatchDeleteCategories = async () => {
     if (selectedCategories.size === 0) return;
     setConfirmAction({
@@ -1109,6 +1145,16 @@ export default function TagManagerPage() {
               >
                 <Plus className="h-3.5 w-3.5" />
                 <span className="hidden sm:inline">新建</span>
+              </button>
+            )}
+            {activeTab === "categories" && isAdmin && (
+              <button
+                onClick={handleRestoreDefaultCategories}
+                className="flex h-9 items-center gap-1.5 rounded-lg border border-border/50 bg-card px-3 text-xs text-muted transition-colors hover:text-foreground hover:border-border"
+                title="把 24 个预置分类补回来（不会删除你自建的分类）"
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">恢复默认</span>
               </button>
             )}
           </div>

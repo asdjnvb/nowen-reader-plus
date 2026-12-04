@@ -665,6 +665,15 @@ func createTables() error {
 		`CREATE UNIQUE INDEX IF NOT EXISTS "BookEditionItem_comicId_key" ON "BookEditionItem"("comicId")`,
 		`CREATE INDEX IF NOT EXISTS "BookEditionItem_group_priority_idx" ON "BookEditionItem"("groupId", "formatPriority", "sortIndex")`,
 		`CREATE INDEX IF NOT EXISTS "BookEditionItem_libraryId_idx" ON "BookEditionItem"("libraryId")`,
+
+		// ============================================================
+		// AppSetting (应用级键值配置，用于记录一次性初始化标记等)
+		// ============================================================
+		`CREATE TABLE IF NOT EXISTS "AppSetting" (
+			"key"       TEXT NOT NULL PRIMARY KEY,
+			"value"     TEXT NOT NULL DEFAULT '',
+			"updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+		)`,
 	}
 
 	for _, stmt := range statements {

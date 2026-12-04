@@ -41,17 +41,18 @@ func (h *CategoryHandler) ListCategories(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"categories": cats})
 }
 
-// POST /api/categories — Initialize predefined categories
+// POST /api/categories — 初始化预定义分类（默认只播种一次，force=true 时强制补回默认分类）
 func (h *CategoryHandler) InitCategories(c *gin.Context) {
 	var body struct {
-		Lang string `json:"lang"`
+		Lang  string `json:"lang"`
+		Force bool   `json:"force"`
 	}
 	_ = c.ShouldBindJSON(&body)
 	if body.Lang == "" {
 		body.Lang = "zh"
 	}
 
-	if err := store.InitCategories(body.Lang); err != nil {
+	if err := store.InitCategories(body.Lang, body.Force); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to init categories"})
 		return
 	}

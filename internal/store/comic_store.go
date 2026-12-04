@@ -705,23 +705,54 @@ var PredefinedCategories = []PredefinedCategory{
 	{Slug: "gourmet", Icon: "🍜", NameZH: "美食", NameEN: "Gourmet"},
 }
 
-// InitCategories 初始化所有预定义分类（upsert）。
-func InitCategories(lang string) error {
+// InitCategories 初始化预定义分类（upsert）。
+//
+// 默认只播种一次：首次调用（或库里已有分类但还没有播种标记）时写入 24 个预定义分类，
+// 然后打上 "categories.seeded" 标记。之后即便用户把分类全部删光，也不会再自动补回默认分类
+// ——避免出现「删掉默认分类后又被重置为默认」的情况。
+// force=true 用于用户在界面上显式点击「恢复默认分类」。
+func InitCategories(lang string, force bool) error {
+	if !force {
+		seeded, err := GetAppSetting(appSettingCategoriesSeeded)
+		if err != nil {
+			return err
+		}
+		if seeded == "1" {
+			return nil
+		}
+		var count int
+		if err := db.QueryRow(`SELECT COUNT(*) FROM "Category"`).Scan(&count); err != nil {
+			return err
+		}
+		if count > 0 {
+			// 老库升级：已有分类说明用户已经初始化过，只补标记，不写入任何默认值
+			_ = SetAppSetting(appSettingCategoriesSeeded, "1")
+			return nil
+		}
+	}
+
+	// force 只补缺失的：已存在的分类保留用户改过的名字/图标/排序，绝不覆盖
+	const insertSQL = `INSERT INTO "Category" ("name", "slug", "icon", "sortOrder") VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING`
+	const upsertSQL = `INSERT INTO "Category" ("name", "slug", "icon", "sortOrder") VALUES (?, ?, ?, ?) ON CONFLICT("slug") DO UPDATE SET "icon" = ?, "sortOrder" = ?`
+
 	isZH := strings.HasPrefix(lang, "zh")
 	for i, cat := range PredefinedCategories {
 		name := cat.NameEN
 		if isZH {
 			name = cat.NameZH
 		}
-		_, err := db.Exec(`
-			INSERT INTO "Category" ("name", "slug", "icon", "sortOrder")
-			VALUES (?, ?, ?, ?)
-			ON CONFLICT("slug") DO UPDATE SET "icon" = ?, "sortOrder" = ?
-		`, name, cat.Slug, cat.Icon, i, cat.Icon, i)
+		var err error
+		if force {
+			_, err = db.Exec(insertSQL, name, cat.Slug, cat.Icon, i)
+		} else {
+			_, err = db.Exec(upsertSQL, name, cat.Slug, cat.Icon, i, cat.Icon, i)
+		}
 		if err != nil {
 			return err
 		}
 	}
+
+	_ = SetAppSetting(appSettingCategoriesSeeded, "1")
 	return nil
 }
 

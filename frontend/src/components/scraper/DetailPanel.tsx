@@ -49,7 +49,7 @@ export function DetailPanel({
   const t = useTranslation();
   const { locale } = useLocale();
   const { aiConfigured } = useAIStatus();
-  const { categories: allCategories, refetch: refetchCategories, initCategories } = useCategories();
+  const { categories: allCategories, loaded: categoriesLoaded, refetch: refetchCategories, initCategories } = useCategories();
 
   const [editingTitle, setEditingTitle] = useState(false);
   const [titleInput, setTitleInput] = useState(item.title);
@@ -108,10 +108,11 @@ export function DetailPanel({
   useEffect(() => { setLocalRating(item.rating || 0); }, [item.rating]);
   useEffect(() => { setLocalFavorite(item.isFavorite || false); }, [item.isFavorite]);
 
-  // 初始化分类
+  // 初始化分类：必须等分类列表真正加载完、且确实为空时才播种，
+  // 否则首屏 allCategories 还是初始的 []，每次打开面板都会把默认分类补回去。
   useEffect(() => {
-    if (allCategories.length === 0) initCategories(locale);
-  }, [allCategories.length, initCategories, locale]);
+    if (categoriesLoaded && allCategories.length === 0) initCategories(locale);
+  }, [categoriesLoaded, allCategories.length, initCategories, locale]);
 
   // 加载翻译引擎
   useEffect(() => {

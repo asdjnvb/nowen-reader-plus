@@ -393,7 +393,7 @@ func TestCategoryOperations(t *testing.T) {
 	}
 
 	// Init predefined categories
-	if err := InitCategories("zh"); err != nil {
+	if err := InitCategories("zh", false); err != nil {
 		t.Fatalf("InitCategories failed: %v", err)
 	}
 
@@ -599,7 +599,7 @@ func TestBatchOperations(t *testing.T) {
 	}
 
 	// Batch set category
-	if err := InitCategories("en"); err != nil {
+	if err := InitCategories("en", true); err != nil {
 		t.Fatalf("InitCategories failed: %v", err)
 	}
 	if err := BatchSetCategory(ids, []string{"action"}); err != nil {

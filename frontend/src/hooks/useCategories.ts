@@ -41,13 +41,13 @@ export function useCategories() {
     }
   }, []);
 
-  // 初始化分类
-  const initCategories = useCallback(async (lang: string = "zh") => {
+  // 初始化分类（后端默认只播种一次；force=true 才会把默认分类补回来）
+  const initCategories = useCallback(async (lang: string = "zh", force: boolean = false) => {
     try {
       const res = await fetch(apiPath("/api/categories"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ lang }),
+        body: JSON.stringify({ lang, force }),
       });
       if (res.ok) {
         const data = await res.json();
