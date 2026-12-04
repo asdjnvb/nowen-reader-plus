@@ -2,10 +2,10 @@
  * Helpers for turning metadata into shelf filter links.
  *
  * Repeated tags parameters preserve punctuation such as colons, ampersands and
- * plus signs. Author/category use their own query keys so they can be combined
- * with tags without collisions.
+ * plus signs. Author/category/genre use their own query keys so they can be
+ * combined with tags without collisions.
  */
-export type MetadataFilterKind = "tags" | "author" | "category";
+export type MetadataFilterKind = "tags" | "author" | "category" | "genre";
 
 export function metadataFilterHref(
   kind: MetadataFilterKind,
@@ -34,10 +34,24 @@ export function categoryFilterHref(slug: string, basePath = "/books"): string {
   return metadataFilterHref("category", slug, basePath);
 }
 
+export function genreFilterHref(name: string, basePath = "/books"): string {
+  return metadataFilterHref("genre", name, basePath);
+}
+
+/**
+ * Some scraped metadata stores the author with its label baked in
+ * (e.g. "作者：天蚕土豆"). Strip that prefix so the shelf filter and the
+ * displayed name both use the bare author name.
+ */
+export function stripAuthorLabel(value: string): string {
+  return value.replace(/^\s*(?:作者|作\s*者|artist|author)\s*[:：]\s*/i, "").trim();
+}
+
 export interface MetadataFilters {
   tags: string[] | null;
   author: string | null;
   category: string | null;
+  genre: string | null;
 }
 
 /** Read metadata filters from a location search string. */
@@ -51,6 +65,7 @@ export function readMetadataFilters(search: string): MetadataFilters {
     tags,
     author: params.get("author")?.trim() || null,
     category: params.get("category")?.trim() || null,
+    genre: params.get("genre")?.trim() || null,
   };
 }
 

@@ -61,7 +61,8 @@ func buildComicSearchCondition(search string) (string, []interface{}) {
 type ComicListOptions struct {
 	comicIDs              []string // internal page hydration; never supplied by a client
 	Search                string
-	Author                string // 作者过滤（支持逗号分隔的多个作者）
+	Author                string   // 作者过滤（支持逗号分隔的多个作者）
+	Genre                 string   // 类型过滤（支持逗号分隔的多个类型）
 	Tags                  []string
 	FavoritesOnly         bool
 	SortBy                string // "title" | "addedAt" | "lastReadAt" | "rating" | "custom"
@@ -159,9 +160,33 @@ type ComicListResult struct {
 // 列表查询
 // ============================================================
 
+// stripAuthorLabel removes a baked-in label such as "作者：" / "Author:" from an
+// author value. Some scraped metadata stores the label together with the name.
+func stripAuthorLabel(value string) string {
+	trimmed := strings.TrimSpace(value)
+	for _, prefix := range []string{"作者：", "作者:", "作 者：", "作 者:", "作者 ：", "作者 :", "artist:", "artist：", "author:", "author："} {
+		if len(trimmed) > len(prefix) && strings.EqualFold(trimmed[:len(prefix)], prefix) {
+			return strings.TrimSpace(trimmed[len(prefix):])
+		}
+	}
+	return trimmed
+}
+
 // splitAuthorNames splits a user-supplied author filter into individual names.
-// Both ASCII commas and the Chinese enumeration comma are accepted.
+// Both ASCII commas and the Chinese enumeration comma are accepted. Labels such
+// as "作者：" are stripped so links built from display values still match.
 func splitAuthorNames(value string) []string {
+	var result []string
+	for _, part := range strings.FieldsFunc(value, func(r rune) bool { return r == ',' || r == '，' }) {
+		if name := stripAuthorLabel(part); name != "" {
+			result = append(result, name)
+		}
+	}
+	return result
+}
+
+// splitGenreNames splits a genre filter into individual names.
+func splitGenreNames(value string) []string {
 	var result []string
 	for _, part := range strings.FieldsFunc(value, func(r rune) bool { return r == ',' || r == '，' }) {
 		if name := strings.TrimSpace(part); name != "" {
@@ -205,6 +230,8 @@ func comicListFilter(opts ComicListOptions) (joinClause, whereClause string, joi
 	// Author filtering: exact match on any comma-separated author token.
 	// Author fields may themselves contain multiple names separated by commas
 	// (or Chinese enumeration comma), so match each token as a whole value.
+	// Some values carry a baked-in label ("作者：天蚕土豆"), so a substring match
+	// is accepted as well.
 	if names := splitAuthorNames(opts.Author); len(names) > 0 {
 		var authorParts []string
 		for _, name := range names {
@@ -213,11 +240,28 @@ func comicListFilter(opts ComicListOptions) (joinClause, whereClause string, joi
 				`LOWER(c."author") LIKE ?`,
 				`LOWER(c."author") LIKE ?`,
 				`LOWER(c."author") LIKE ?`,
+				`LOWER(c."author") LIKE ? ESCAPE '\'`,
 			)
 			lower := strings.ToLower(name)
-			args = append(args, lower, lower+",%", "%,"+lower+",%", "%,"+lower)
+			args = append(args, lower, lower+",%", "%,"+lower+",%", "%,"+lower, "%"+escapeLikePattern(lower)+"%")
 		}
 		conditions = append(conditions, `(`+strings.Join(authorParts, " OR ")+`)`)
+	}
+
+	// Genre filtering: match any comma-separated genre token.
+	if names := splitGenreNames(opts.Genre); len(names) > 0 {
+		var genreParts []string
+		for _, name := range names {
+			genreParts = append(genreParts,
+				`LOWER(c."genre") = ?`,
+				`LOWER(c."genre") LIKE ? ESCAPE '\'`,
+				`LOWER(c."genre") LIKE ? ESCAPE '\'`,
+				`LOWER(c."genre") LIKE ? ESCAPE '\'`,
+			)
+			lower := escapeLikePattern(strings.ToLower(name))
+			args = append(args, strings.ToLower(name), lower+",%", "%,"+lower+",%", "%,"+lower)
+		}
+		conditions = append(conditions, `(`+strings.Join(genreParts, " OR ")+`)`)
 	}
 
 	// Tag filtering: find comics that have ANY of the specified tags

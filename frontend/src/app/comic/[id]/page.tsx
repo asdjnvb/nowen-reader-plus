@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useCallback, useEffect, useRef } from "react";
+import { useState, useCallback, useEffect, useMemo, useRef } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Image from "next/image";
 import LazyImage from "@/components/LazyImage";
@@ -11,9 +11,6 @@ import {
   setReadingStatus,
   toggleComicFavorite,
   updateComicRating,
-  addComicTags,
-  removeComicTag,
-  clearAllComicTags,
   deleteComicById,
   useCategories,
   addComicCategories,
@@ -49,7 +46,6 @@ import {
   Pencil,
   Check,
   Save,
-  Brain,
   Sparkles,
   FileText,
   Loader2,
@@ -63,8 +59,6 @@ import { MetadataSearch } from "@/components/MetadataSearch";
 import { SimilarComics } from "@/components/Recommendations";
 import { useAIStatus } from "@/hooks/useAIStatus";
 import { fetchGroupedComicMap, fetchGroupDetail } from "@/api/groups";
-import { getComicTagsWithSource } from "@/api/comics";
-import type { ComicTagWithSource } from "@/api/comics";
 import type { ComicGroupDetail, GroupComicItem } from "@/hooks/useComicTypes";
 import { invalidateSwCache } from "@/lib/pwa";
 import { invalidateComicsCache } from "@/hooks/useComicList";
@@ -72,14 +66,12 @@ import { useSyncEvent } from "@/hooks/useSyncEvent";
 import PdfRendererBanner from "@/components/PdfRendererBanner";
 import {
   emitMetadataUpdated,
-  emitTagsUpdated,
   emitCategoriesUpdated,
   emitScrapeApplied,
 } from "@/lib/sync-event";
 import { formatFileSize, getReaderUrl, getDetailUrl, isNovelComic } from "@/lib/comic-utils";
 import { apiPath } from "@/lib/base-path";
-import { getTagColorStyle } from "@/lib/tag-color";
-import { tagFilterHref, authorFilterHref, categoryFilterHref } from "@/lib/tag-navigation";
+import { tagFilterHref, authorFilterHref, categoryFilterHref, genreFilterHref, stripAuthorLabel } from "@/lib/tag-navigation";
 
 export default function ComicDetailPage() {
   const params = useParams();
@@ -148,13 +140,6 @@ export default function ComicDetailPage() {
     return () => { cancelled = true; };
   }, [comicId]);
 
-  // 加载标签来源信息
-  useEffect(() => {
-    if (!comicId || !comic?.tags?.length) return;
-    getComicTagsWithSource(comicId).then(setTagsWithSource);
-  }, [comicId, comic?.tags]);
-
-  const [newTag, setNewTag] = useState("");
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [deleteFilesOption, setDeleteFilesOption] = useState(false);
   const [showCategoryPicker, setShowCategoryPicker] = useState(false);
@@ -183,10 +168,6 @@ export default function ComicDetailPage() {
   const [aiSummaryLoading, setAiSummaryLoading] = useState(false);
   const [aiParseLoading, setAiParseLoading] = useState(false);
   const [aiParsedResult, setAiParsedResult] = useState<Record<string, unknown> | null>(null);
-  const [aiSuggestLoading, setAiSuggestLoading] = useState(false);
-  const [aiSuggestedTags, setAiSuggestedTags] = useState<string[]>([]);
-  const [aiSelectedTags, setAiSelectedTags] = useState<Set<string>>(new Set());
-  const [tagsWithSource, setTagsWithSource] = useState<ComicTagWithSource[]>([]);
   const [aiCoverLoading, setAiCoverLoading] = useState(false);
   const [aiCoverResult, setAiCoverResult] = useState<Record<string, unknown> | null>(null);
   const [aiCompleteMetaLoading, setAiCompleteMetaLoading] = useState(false);
@@ -234,6 +215,13 @@ export default function ComicDetailPage() {
     }
   }, [titleInput, comic?.title, comicId, refetch]);
 
+  // 类型（标签）草稿：回车/逗号即把当前输入并入已选类型
+  const [genreDraft, setGenreDraft] = useState("");
+  const genreTokens = useMemo(
+    () => (metaForm.genre || "").split(/[,，]/).map((g) => g.trim()).filter(Boolean),
+    [metaForm.genre],
+  );
+
   // 开始编辑元数据
   const startEditMetadata = useCallback(() => {
     if (comic) {
@@ -245,15 +233,53 @@ export default function ComicDetailPage() {
         language: comic.language || "",
         genre: comic.genre || "",
       });
+      setGenreDraft("");
       setEditingMetadata(true);
     }
   }, [comic]);
 
-  // 保存元数据
+  // 把草稿里的类型（可一次多个，逗号分隔）并入已选列表并去重
+  const commitGenreDraft = useCallback(
+    (raw?: string) => {
+      const parts = (raw ?? genreDraft).split(/[,，]/).map((g) => g.trim()).filter(Boolean);
+      if (parts.length === 0) return;
+      const next = [...genreTokens];
+      for (const part of parts) {
+        if (!next.includes(part)) next.push(part);
+      }
+      setMetaForm((prev) => ({ ...prev, genre: next.join(", ") }));
+      setGenreDraft("");
+    },
+    [genreDraft, genreTokens],
+  );
+
+  const removeGenreToken = useCallback((token: string) => {
+    setMetaForm((prev) => ({
+      ...prev,
+      genre: (prev.genre || "")
+        .split(/[,，]/)
+        .map((g) => g.trim())
+        .filter((g) => g && g !== token)
+        .join(", "),
+    }));
+  }, []);
+
+  // 保存元数据（未回车提交的类型草稿会一并保存）
   const handleSaveMetadata = useCallback(async () => {
+    let form = metaForm;
+    const pending = genreDraft.split(/[,，]/).map((g) => g.trim()).filter(Boolean);
+    if (pending.length > 0) {
+      const merged = [...genreTokens];
+      for (const part of pending) {
+        if (!merged.includes(part)) merged.push(part);
+      }
+      form = { ...metaForm, genre: merged.join(", ") };
+      setMetaForm(form);
+    }
+    setGenreDraft("");
     setMetaSaving(true);
     try {
-      const ok = await updateComicMetadata(comicId, metaForm);
+      const ok = await updateComicMetadata(comicId, form);
       if (ok) {
         refetch();
         setEditingMetadata(false);
@@ -261,7 +287,7 @@ export default function ComicDetailPage() {
     } finally {
       setMetaSaving(false);
     }
-  }, [comicId, metaForm, refetch]);
+  }, [comicId, genreDraft, genreTokens, metaForm, refetch]);
 
   const handleToggleFavorite = useCallback(async () => {
     try {
@@ -310,23 +336,6 @@ export default function ComicDetailPage() {
     [comicId, refetch, toast, t]
   );
 
-  const handleAddTag = useCallback(async () => {
-    if (!newTag.trim()) return;
-    await addComicTags(comicId, [newTag.trim()]);
-    setNewTag("");
-    refetch();
-    emitTagsUpdated(comicId, "detail", { action: "add", tag: newTag.trim() });
-  }, [comicId, newTag, refetch]);
-
-  const handleRemoveTag = useCallback(
-    async (tagName: string) => {
-      await removeComicTag(comicId, tagName);
-      refetch();
-      emitTagsUpdated(comicId, "detail", { action: "remove", tag: tagName });
-    },
-    [comicId, refetch]
-  );
-
   const handleAddCategory = useCallback(async (slug: string) => {
     await addComicCategories(comicId, [slug]);
     setShowCategoryPicker(false);
@@ -341,15 +350,6 @@ export default function ComicDetailPage() {
     refetchCategories();
     emitCategoriesUpdated(comicId, "detail", { action: "remove", slug });
   }, [comicId, refetch, refetchCategories]);
-
-  // 一键清除所有标签
-  const handleClearAllTags = useCallback(async () => {
-    if (!comic?.tags || comic.tags.length === 0) return;
-    if (!window.confirm(t.comicDetail.clearAllTagsConfirm)) return;
-    await clearAllComicTags(comicId);
-    refetch();
-    emitTagsUpdated(comicId, "detail", { action: "clear_all" });
-  }, [comic?.tags, comicId, refetch, t.comicDetail.clearAllTagsConfirm]);
 
   // 一键清除所有分类
   const handleClearAllCategories = useCallback(async () => {
@@ -671,40 +671,6 @@ export default function ComicDetailPage() {
       setAiCategoryLoading(false);
     }
   }, [aiCategoryLoading, comicId, locale, refetch]);
-
-  // AI 建议标签
-  const handleAiSuggestTags = useCallback(async () => {
-    if (aiSuggestLoading) return;
-    setAiSuggestLoading(true);
-    setAiSuggestedTags([]);
-    setAiSelectedTags(new Set());
-    try {
-      const res = await fetch(apiPath(`/api/comics/${comicId}/ai-suggest-tags`), {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ targetLang: locale, apply: false }),
-      });
-      if (res.ok) {
-        const data = await res.json();
-        const tags = data.suggestedTags || [];
-        setAiSuggestedTags(tags);
-        setAiSelectedTags(new Set(tags));
-      }
-    } catch {
-      // ignore
-    } finally {
-      setAiSuggestLoading(false);
-    }
-  }, [aiSuggestLoading, comicId, locale]);
-
-  // 添加 AI 建议的标签
-  const handleAddAiTags = useCallback(async (tags: string[]) => {
-    if (tags.length === 0) return;
-    await addComicTags(comicId, tags);
-    setAiSuggestedTags([]);
-    setAiSelectedTags(new Set());
-    refetch();
-  }, [comicId, refetch]);
 
   // AI 封面分析
   const handleAiAnalyzeCover = useCallback(async () => {
@@ -1296,24 +1262,60 @@ export default function ComicDetailPage() {
                   <div className="grid gap-3 sm:grid-cols-2">
                     <div>
                       <label className="mb-1 block text-xs text-muted">{t.metadata?.author || "Author"}</label>
-                      <input type="text" value={metaForm.author || ""} onChange={(e) => setMetaForm({ ...metaForm, author: e.target.value })} className="w-full rounded-lg bg-background px-3 py-1.5 text-sm text-foreground outline-none ring-1 ring-border/60 focus:ring-accent/50" />
+                      <input type="text" value={metaForm.author || ""} onChange={(e) => setMetaForm({ ...metaForm, author: e.target.value })} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); handleSaveMetadata(); } }} className="w-full rounded-lg bg-background px-3 py-1.5 text-sm text-foreground outline-none ring-1 ring-border/60 focus:ring-accent/50" />
                     </div>
                     <div>
                       <label className="mb-1 block text-xs text-muted">{t.metadata?.publisher || "Publisher"}</label>
-                      <input type="text" value={metaForm.publisher || ""} onChange={(e) => setMetaForm({ ...metaForm, publisher: e.target.value })} className="w-full rounded-lg bg-background px-3 py-1.5 text-sm text-foreground outline-none ring-1 ring-border/60 focus:ring-accent/50" />
+                      <input type="text" value={metaForm.publisher || ""} onChange={(e) => setMetaForm({ ...metaForm, publisher: e.target.value })} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); handleSaveMetadata(); } }} className="w-full rounded-lg bg-background px-3 py-1.5 text-sm text-foreground outline-none ring-1 ring-border/60 focus:ring-accent/50" />
                     </div>
                     <div>
                       <label className="mb-1 block text-xs text-muted">{t.metadata?.year || "Year"}</label>
-                      <input type="number" value={metaForm.year ?? ""} onChange={(e) => setMetaForm({ ...metaForm, year: e.target.value ? Number(e.target.value) : undefined })} className="w-full rounded-lg bg-background px-3 py-1.5 text-sm text-foreground outline-none ring-1 ring-border/60 focus:ring-accent/50" />
+                      <input type="number" value={metaForm.year ?? ""} onChange={(e) => setMetaForm({ ...metaForm, year: e.target.value ? Number(e.target.value) : undefined })} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); handleSaveMetadata(); } }} className="w-full rounded-lg bg-background px-3 py-1.5 text-sm text-foreground outline-none ring-1 ring-border/60 focus:ring-accent/50" />
                     </div>
                     <div>
                       <label className="mb-1 block text-xs text-muted">{t.metadata?.language || "Language"}</label>
-                      <input type="text" value={metaForm.language || ""} onChange={(e) => setMetaForm({ ...metaForm, language: e.target.value })} className="w-full rounded-lg bg-background px-3 py-1.5 text-sm text-foreground outline-none ring-1 ring-border/60 focus:ring-accent/50" />
+                      <input type="text" value={metaForm.language || ""} onChange={(e) => setMetaForm({ ...metaForm, language: e.target.value })} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); handleSaveMetadata(); } }} className="w-full rounded-lg bg-background px-3 py-1.5 text-sm text-foreground outline-none ring-1 ring-border/60 focus:ring-accent/50" />
                     </div>
                   </div>
                   <div>
                     <label className="mb-1 block text-xs text-muted">{t.metadata?.genre || "Genre"}</label>
-                    <input type="text" value={metaForm.genre || ""} onChange={(e) => setMetaForm({ ...metaForm, genre: e.target.value })} placeholder="Action, Fantasy, ..." className="w-full rounded-lg bg-background px-3 py-1.5 text-sm text-foreground outline-none ring-1 ring-border/60 focus:ring-accent/50" />
+                    <input
+                      type="text"
+                      value={genreDraft}
+                      onChange={(e) => setGenreDraft(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === "," || e.key === "，") {
+                          e.preventDefault();
+                          if (genreDraft.trim()) {
+                            commitGenreDraft();
+                          } else if (e.key === "Enter") {
+                            handleSaveMetadata();
+                          }
+                        }
+                      }}
+                      placeholder="Action, Fantasy, ..."
+                      className="w-full rounded-lg bg-background px-3 py-1.5 text-sm text-foreground outline-none ring-1 ring-border/60 focus:ring-accent/50"
+                    />
+                    {genreTokens.length > 0 && (
+                      <div className="mt-2 flex flex-wrap gap-1.5">
+                        {genreTokens.map((token) => (
+                          <span
+                            key={token}
+                            className="flex items-center gap-1 rounded bg-accent/10 px-1.5 py-0.5 text-xs text-accent"
+                          >
+                            {token}
+                            <button
+                              type="button"
+                              onClick={() => removeGenreToken(token)}
+                              aria-label={`${t.common.delete} ${token}`}
+                              className="rounded-full p-0.5 transition-colors hover:bg-white/10"
+                            >
+                              <X className="h-3 w-3" />
+                            </button>
+                          </span>
+                        ))}
+                      </div>
+                    )}
                   </div>
                   <div>
                     <label className="mb-1 block text-xs text-muted">{t.metadata?.description || "Description"}</label>
@@ -1344,7 +1346,7 @@ export default function ComicDetailPage() {
                       <User className="h-4 w-4 text-muted" />
                       <span className="text-muted">{t.metadata?.author || "Author"}:</span>
                       <span className="flex flex-wrap items-center gap-1 text-foreground">
-                        {comic.author.split(/[,，]/).map((name) => name.trim()).filter(Boolean).map((name) => (
+                        {comic.author.split(/[,，]/).map((name) => stripAuthorLabel(name)).filter(Boolean).map((name) => (
                           <Link key={name} href={authorFilterHref(name)} className="rounded-sm transition-colors hover:text-accent focus-visible:outline-2 focus-visible:outline-offset-2">
                             {name}
                           </Link>
@@ -1378,10 +1380,15 @@ export default function ComicDetailPage() {
                       <Tag className="h-4 w-4 text-muted mt-0.5" />
                       <span className="text-muted">{t.metadata?.genre || "Genre"}:</span>
                       <div className="flex flex-wrap gap-1">
-                        {comic.genre.split(",").map((g: string) => (
-                          <span key={g} className="rounded bg-accent/10 px-1.5 py-0.5 text-xs text-accent">
-                            {g.trim()}
-                          </span>
+                        {comic.genre.split(/[,，]/).map((g: string) => g.trim()).filter(Boolean).map((g: string) => (
+                          <Link
+                            key={g}
+                            href={genreFilterHref(g)}
+                            title={g}
+                            className="rounded bg-accent/10 px-1.5 py-0.5 text-xs text-accent transition-opacity hover:opacity-75 focus-visible:outline-2 focus-visible:outline-offset-2"
+                          >
+                            {g}
+                          </Link>
                         ))}
                       </div>
                     </div>
@@ -1613,157 +1620,6 @@ export default function ComicDetailPage() {
                 </div>
               );
             })}
-
-            {/* Tags — 所有可访问作品的用户可查看，管理者才可编辑 */}
-            <section aria-label={t.comicDetail.tagsLabel}>
-              <div className="mb-3 flex items-center justify-between">
-                <h3 className="text-xs font-medium uppercase tracking-wider text-muted">{t.comicDetail.tagsLabel}</h3>
-                {canManage && (comic.tags || []).length > 0 && (
-                  <button
-                    onClick={handleClearAllTags}
-                    className="flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] text-muted transition-colors hover:bg-destructive/10 hover:text-destructive"
-                    title={t.comicDetail.clearAllTags}
-                  >
-                    <Trash2 className="h-3 w-3" />
-                    <span>{t.comicDetail.clearAllTags}</span>
-                  </button>
-                )}
-              </div>
-              <div className="mb-3 flex flex-wrap gap-2">
-                {(comic.tags || []).map((tag) => {
-                  const sourceInfo = tagsWithSource.find(t => t.name === tag.name);
-                  const isFromSeries = sourceInfo?.source === "series";
-                  const isExcluded = sourceInfo?.source === "excluded";
-                  return (
-                    <span
-                      key={tag.name}
-                      style={getTagColorStyle(tag.color, isExcluded)}
-                      className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium ${
-                        isExcluded
-                          ? "bg-muted/10 text-muted/50 line-through"
-                          : isFromSeries
-                          ? "bg-blue-500/15 text-blue-400"
-                          : "bg-accent/15 text-accent"
-                      }`}
-                    >
-                      <Link
-                        href={tagFilterHref(tag.name)}
-                        title={tag.name}
-                        className="inline-flex items-center gap-1.5 rounded-sm transition-opacity hover:opacity-75 focus-visible:outline-2 focus-visible:outline-offset-2"
-                      >
-                        <Tag className="h-3 w-3" />
-                        {tag.name}
-                      </Link>
-                      {isFromSeries && (
-                        <span className="ml-0.5 rounded bg-blue-500/20 px-1 py-0 text-[9px] text-blue-400/80">
-                          系列
-                        </span>
-                      )}
-                      {isExcluded && (
-                        <span className="ml-0.5 rounded bg-muted/20 px-1 py-0 text-[9px] text-muted/60">
-                          已排除
-                        </span>
-                      )}
-                      {canManage && (
-                        <button
-                          type="button"
-                          onClick={() => handleRemoveTag(tag.name)}
-                          aria-label={`${t.common.delete} ${tag.name}`}
-                          className="ml-0.5 rounded-full p-0.5 transition-colors hover:bg-white/10"
-                        >
-                          <X className="h-3 w-3" />
-                        </button>
-                      )}
-                    </span>
-                  );
-                })}
-                {(comic.tags || []).length === 0 && (
-                  <span className="text-xs text-muted">{t.comicDetail.noTags}</span>
-                )}
-              </div>
-              {canManage && (
-                <>
-                  <div className="flex gap-2">
-                    <input
-                      type="text"
-                      value={newTag}
-                      onChange={(e) => setNewTag(e.target.value)}
-                      onKeyDown={(e) => e.key === "Enter" && handleAddTag()}
-                      placeholder={t.comicDetail.addTagPlaceholder}
-                      className="flex-1 rounded-lg bg-card px-3 py-2 text-sm text-foreground placeholder-muted/50 outline-none focus:ring-1 focus:ring-accent/50"
-                    />
-                    <button
-                      onClick={handleAddTag}
-                      disabled={!newTag.trim()}
-                      className="motion-button rounded-lg bg-accent/20 px-3 py-2 text-accent transition-colors hover:bg-accent/30 disabled:opacity-30"
-                    >
-                      <Plus className="h-4 w-4" />
-                    </button>
-                    {aiConfigured && (
-                      <button
-                        onClick={handleAiSuggestTags}
-                        disabled={aiSuggestLoading}
-                        className="motion-button flex items-center gap-1.5 rounded-lg bg-purple-500/15 px-3 py-2 text-xs font-medium text-purple-400 transition-colors hover:bg-purple-500/25 disabled:opacity-50"
-                        title={t.comicDetail.aiSuggestTags || "AI Suggest Tags"}
-                      >
-                        {aiSuggestLoading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Brain className="h-3.5 w-3.5" />}
-                        <span className="hidden sm:inline">{aiSuggestLoading ? (t.comicDetail.aiSuggestTagsLoading || "Analyzing...") : (t.comicDetail.aiSuggestTags || "AI Tags")}</span>
-                      </button>
-                    )}
-                  </div>
-
-                  {/* AI 建议标签展示 */}
-                  {aiSuggestedTags.length > 0 && (
-                    <div className="mt-3 rounded-lg border border-purple-500/20 bg-purple-500/5 p-3">
-                      <div className="mb-2 flex items-center gap-2 text-xs text-purple-400">
-                        <Sparkles className="h-3.5 w-3.5" />
-                        <span>{t.comicDetail.aiSuggestTags || "AI Suggested Tags"}</span>
-                      </div>
-                      <div className="mb-3 flex flex-wrap gap-1.5">
-                        {aiSuggestedTags.map((tag) => (
-                          <button
-                            key={tag}
-                            onClick={() => {
-                              const next = new Set(aiSelectedTags);
-                              if (next.has(tag)) next.delete(tag); else next.add(tag);
-                              setAiSelectedTags(next);
-                            }}
-                            className={`rounded-md px-2 py-1 text-xs transition-all ${
-                              aiSelectedTags.has(tag)
-                                ? "bg-purple-500/20 text-purple-300 ring-1 ring-purple-500/40"
-                                : "bg-card text-muted hover:text-foreground"
-                            }`}
-                          >
-                            {tag}
-                          </button>
-                        ))}
-                      </div>
-                      <div className="flex gap-2">
-                        <button
-                          onClick={() => handleAddAiTags(Array.from(aiSelectedTags))}
-                          disabled={aiSelectedTags.size === 0}
-                          className="rounded-md bg-purple-500/20 px-3 py-1 text-xs font-medium text-purple-300 transition-colors hover:bg-purple-500/30 disabled:opacity-40"
-                        >
-                          {t.comicDetail.aiAddSelected || "Add Selected"} ({aiSelectedTags.size})
-                        </button>
-                        <button
-                          onClick={() => handleAddAiTags(aiSuggestedTags)}
-                          className="rounded-md bg-card px-3 py-1 text-xs text-muted transition-colors hover:text-foreground"
-                        >
-                          {t.comicDetail.aiAddAll || "Add All"}
-                        </button>
-                        <button
-                          onClick={() => { setAiSuggestedTags([]); setAiSelectedTags(new Set()); }}
-                          className="rounded-md px-2 py-1 text-xs text-muted hover:text-foreground"
-                        >
-                          <X className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
-                    </div>
-                  )}
-                </>
-              )}
-            </section>
 
             {/* Categories — 仅管理员可编辑 */}
             {canManage && (

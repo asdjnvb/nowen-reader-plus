@@ -51,6 +51,7 @@ func (h *ComicHandler) ListComicsCompatible(c *gin.Context) {
 	result, err := store.GetAllComicsSortedByPageCount(store.ComicListOptions{
 		Search:           search,
 		Author:           c.Query("author"),
+		Genre:            c.Query("genre"),
 		Tags:             tags,
 		FavoritesOnly:    c.Query("favorites") == "true",
 		SortBy:           "pageCount",
