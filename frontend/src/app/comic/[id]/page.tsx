@@ -1383,7 +1383,7 @@ export default function ComicDetailPage() {
                         {comic.genre.split(/[,，]/).map((g: string) => g.trim()).filter(Boolean).map((g: string) => (
                           <Link
                             key={g}
-                            href={genreFilterHref(g)}
+                            href={tagFilterHref(g)}
                             title={g}
                             className="rounded bg-accent/10 px-1.5 py-0.5 text-xs text-accent transition-opacity hover:opacity-75 focus-visible:outline-2 focus-visible:outline-offset-2"
                           >

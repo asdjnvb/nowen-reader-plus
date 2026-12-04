@@ -874,23 +874,39 @@ func (h *ComicHandler) UpdateMetadata(c *gin.Context) {
 		return
 	}
 
-	// 如果 genre 被修改，同步更新 tags
-	if body.Genre != nil && *body.Genre != "" {
-		genres := strings.Split(*body.Genre, ",")
-		var tagNames []string
-		for _, g := range genres {
-			g = strings.TrimSpace(g)
-			if g != "" {
-				tagNames = append(tagNames, g)
-			}
+	// 如果 genre 被修改，同步更新 tags：新增的类型写成标签，移除掉的类型同时解绑标签。
+	// 只动「旧类型里有、新类型里没有」的标签，手工添加的其他标签不受影响。
+	if body.Genre != nil {
+		newNames := splitGenreTokens(*body.Genre)
+		oldNames := splitGenreTokens(existing.Genre)
+		if len(newNames) > 0 {
+			_ = store.AddTagsToComic(id, newNames)
 		}
-		if len(tagNames) > 0 {
-			_ = store.AddTagsToComic(id, tagNames)
+		newSet := make(map[string]bool, len(newNames))
+		for _, name := range newNames {
+			newSet[name] = true
+		}
+		for _, name := range oldNames {
+			if !newSet[name] {
+				_ = store.RemoveTagFromComic(id, name)
+			}
 		}
 	}
 
 	updated, _ := store.GetComicByID(id)
 	c.JSON(http.StatusOK, gin.H{"success": true, "comic": updated})
+}
+
+// splitGenreTokens splits a genre string into trimmed, non-empty tokens.
+// Both ASCII commas and the Chinese enumeration comma are accepted.
+func splitGenreTokens(value string) []string {
+	var names []string
+	for _, part := range strings.FieldsFunc(value, func(r rune) bool { return r == ',' || r == '，' }) {
+		if name := strings.TrimSpace(part); name != "" {
+			names = append(names, name)
+		}
+	}
+	return names
 }
 
 // ============================================================

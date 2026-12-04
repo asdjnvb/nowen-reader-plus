@@ -79,6 +79,19 @@ func main() {
 		}
 	}()
 
+	// 类型（genre）在书架上按标签使用：把历史作品里已有的类型补写成标签。
+	// 只增不删，幂等，用户手工加的标签不受影响。
+	go func() {
+		filled, err := store.BackfillGenreTags()
+		if err != nil {
+			log.Printf("[Main] Warning: genre tag backfill failed: %v", err)
+			return
+		}
+		if filled > 0 {
+			log.Printf("[Main] Backfilled genre tags for %d comic(s)", filled)
+		}
+	}()
+
 	// Ensure FTS5 full-text search index is ready in background (non-blocking)
 	go func() {
 		if err := store.EnsureFTSIndexReady(); err != nil {
