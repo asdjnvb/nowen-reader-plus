@@ -29,6 +29,7 @@ interface SiteConfig {
   language: string;
   scraperEnabled: boolean;
   adultSourcesEnabled: boolean;
+  localMetadataEnabled: boolean;
   ebookTypeAutoDetect: "off" | "comics" | "all";
 }
 
@@ -40,6 +41,7 @@ const DEFAULT_CONFIG: SiteConfig = {
   language: "auto",
   scraperEnabled: true,
   adultSourcesEnabled: false,
+  localMetadataEnabled: true,
   ebookTypeAutoDetect: "comics",
 };
 
@@ -119,6 +121,7 @@ export function SiteSettingsPanel() {
           language: config.language,
           scraperEnabled: config.scraperEnabled,
           adultSourcesEnabled: config.adultSourcesEnabled,
+          localMetadataEnabled: config.localMetadataEnabled,
           ebookTypeAutoDetect: config.ebookTypeAutoDetect,
         }),
       });
@@ -291,6 +294,13 @@ export function SiteSettingsPanel() {
         <div ref={scraperRef} className="flex items-center justify-between gap-4">
           <div><div className="text-sm font-medium text-foreground">启用内容刮削</div><p className="mt-1 text-xs leading-5 text-muted">允许系统从在线来源获取封面、简介和标签。</p></div>
           <button type="button" role="switch" aria-label="启用内容刮削" aria-checked={config.scraperEnabled} onClick={() => update("scraperEnabled", !config.scraperEnabled)} className={`relative h-6 w-11 shrink-0 rounded-full transition-colors ${config.scraperEnabled ? "bg-accent" : "bg-muted/40"}`}><span className={`absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-white transition-transform ${config.scraperEnabled ? "translate-x-5" : "translate-x-0"}`} /></button>
+        </div>
+        <div className="mt-4 flex items-center justify-between gap-4 border-t border-border/50 pt-4">
+          <div>
+            <div className="text-sm font-medium text-foreground">自动读取本地元数据</div>
+            <p className="mt-1 text-xs leading-5 text-muted">新入库时读取包内 ComicInfo.xml / epub OPF，启动时也会对缺少元数据的作品回填一次（只补空字段、不改标题）。关闭后元数据只由手动刮削或手动编辑提供。</p>
+          </div>
+          <button type="button" role="switch" aria-label="自动读取本地元数据" aria-checked={config.localMetadataEnabled} onClick={() => update("localMetadataEnabled", !config.localMetadataEnabled)} className={`relative h-6 w-11 shrink-0 rounded-full transition-colors ${config.localMetadataEnabled ? "bg-accent" : "bg-muted/40"}`}><span className={`absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-white transition-transform ${config.localMetadataEnabled ? "translate-x-5" : "translate-x-0"}`} /></button>
         </div>
         <div className="mt-4 flex items-center justify-between gap-4 border-t border-border/50 pt-4">
           <div><div className="text-sm font-medium text-foreground">启用成人向刮削源</div><p className="mt-1 text-xs leading-5 text-muted">默认关闭。开启后才会使用 Bika / 禁漫等成人向元数据来源，结果会标记为成人内容。</p></div>

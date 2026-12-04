@@ -4,6 +4,7 @@ import (
 	"log"
 	"strings"
 
+	"github.com/nowen-reader/nowen-reader/internal/config"
 	"github.com/nowen-reader/nowen-reader/internal/store"
 )
 
@@ -19,6 +20,13 @@ const appSettingEmbeddedMetaBackfilled = "metadata.backfill.done"
 //   - 不改标题，历史作品的标题保持原样
 //   - 类型按标签系统的规则补成标签（只增不删）
 func BackfillEmbeddedMetadataOnce() {
+	// 站点设置里关掉「自动读取本地元数据」时整个流程跳过，也不写标记：
+	// 用户之后重新打开，下次启动仍会执行一次回填。
+	if !config.IsLocalMetadataEnabled() {
+		log.Printf("[embedded-meta] startup backfill skipped: local metadata auto-read disabled")
+		return
+	}
+
 	flag, err := store.GetAppSetting(appSettingEmbeddedMetaBackfilled)
 	if err == nil && flag == "1" {
 		return

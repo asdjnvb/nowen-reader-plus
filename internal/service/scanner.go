@@ -238,6 +238,11 @@ func enrichNewImportsWithEmbeddedMetadata(items []newComicRow, libraryOf map[str
 	if len(items) == 0 {
 		return nil
 	}
+	// 站点设置里可以关闭「自动读取本地元数据」：关闭后入库不再读包内元数据，
+	// 标题继续按文件名推导，元数据交给手动刮削或手动编辑。
+	if !config.IsLocalMetadataEnabled() {
+		return nil
+	}
 	result := make(map[string]*ComicMetadata, len(items))
 	for i := range items {
 		libraryID := libraryOf[items[i].ID]

@@ -14,22 +14,25 @@ import (
 
 // SiteConfig represents the site-config.json file structure.
 type SiteConfig struct {
-	SiteName         string           `json:"siteName,omitempty"`
-	SiteIcon         string           `json:"siteIcon,omitempty"` // 自定义站点图标路径
-	ComicsDir        string           `json:"comicsDir,omitempty"`
-	ExtraComicsDirs  []string         `json:"extraComicsDirs,omitempty"`
-	NovelsDir        string           `json:"novelsDir,omitempty"`       // 电子书主目录
-	ExtraNovelsDirs  []string         `json:"extraNovelsDirs,omitempty"` // 额外电子书目录
-	ThumbnailWidth   int              `json:"thumbnailWidth,omitempty"`
-	ThumbnailHeight  int              `json:"thumbnailHeight,omitempty"`
-	PageSize         int              `json:"pageSize,omitempty"`
-	Language         string           `json:"language,omitempty"`
-	Theme            string           `json:"theme,omitempty"`
-	ScannerConfig    *ScannerConfig   `json:"scannerConfig,omitempty"`
-	RegistrationMode string           `json:"registrationMode,omitempty"` // "open" | "invite" | "closed"，默认 "open"
-	ScraperEnabled   *bool            `json:"scraperEnabled,omitempty"`   // 是否启用内容刮削功能，默认 false
-	AdultSourcesEnabled *bool         `json:"adultSourcesEnabled,omitempty"` // 是否启用成人向书源/刮削源，默认 false
-	ScanRules        *ScanRulesConfig `json:"scanRules,omitempty"`        // 扫描期统一规则（AI 识别 + 自动归类等）
+	SiteName            string         `json:"siteName,omitempty"`
+	SiteIcon            string         `json:"siteIcon,omitempty"` // 自定义站点图标路径
+	ComicsDir           string         `json:"comicsDir,omitempty"`
+	ExtraComicsDirs     []string       `json:"extraComicsDirs,omitempty"`
+	NovelsDir           string         `json:"novelsDir,omitempty"`       // 电子书主目录
+	ExtraNovelsDirs     []string       `json:"extraNovelsDirs,omitempty"` // 额外电子书目录
+	ThumbnailWidth      int            `json:"thumbnailWidth,omitempty"`
+	ThumbnailHeight     int            `json:"thumbnailHeight,omitempty"`
+	PageSize            int            `json:"pageSize,omitempty"`
+	Language            string         `json:"language,omitempty"`
+	Theme               string         `json:"theme,omitempty"`
+	ScannerConfig       *ScannerConfig `json:"scannerConfig,omitempty"`
+	RegistrationMode    string         `json:"registrationMode,omitempty"`    // "open" | "invite" | "closed"，默认 "open"
+	ScraperEnabled      *bool          `json:"scraperEnabled,omitempty"`      // 是否启用内容刮削功能，默认 false
+	AdultSourcesEnabled *bool          `json:"adultSourcesEnabled,omitempty"` // 是否启用成人向书源/刮削源，默认 false
+	// LocalMetadataEnabled 控制「自动读取本地内嵌元数据」：新入库时读包内 ComicInfo.xml / epub OPF，
+	// 以及启动时对历史作品做一次回填。默认开启（nil 视为 true）。
+	LocalMetadataEnabled *bool            `json:"localMetadataEnabled,omitempty"`
+	ScanRules            *ScanRulesConfig `json:"scanRules,omitempty"` // 扫描期统一规则（AI 识别 + 自动归类等）
 
 	// PdfRendererPath 指定 PDF 渲染外部工具所在目录或具体可执行文件路径。
 	// 接受三种写法：
@@ -505,6 +508,16 @@ func IsAdultSourcesEnabled() bool {
 		return *cfg.AdultSourcesEnabled
 	}
 	return false
+}
+
+// IsLocalMetadataEnabled 返回是否自动读取本地内嵌元数据（ComicInfo.xml / epub OPF）。
+// 未显式配置时默认开启，保持原有的「入库即读元数据」行为。
+func IsLocalMetadataEnabled() bool {
+	cfg := loadSiteConfig()
+	if cfg.LocalMetadataEnabled != nil {
+		return *cfg.LocalMetadataEnabled
+	}
+	return true
 }
 
 // GetPdfRendererPath 返回用户配置的 PDF 渲染工具路径（目录或可执行文件）。

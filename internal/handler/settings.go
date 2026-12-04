@@ -1,4 +1,4 @@
-﻿package handler
+package handler
 
 import (
 	"log"
@@ -21,22 +21,23 @@ func NewSettingsHandler() *SettingsHandler {
 
 // SiteConfigResponse is the full settings response.
 type SiteConfigResponse struct {
-	SiteName            string   `json:"siteName"`
-	SiteIcon            string   `json:"siteIcon"`
-	ComicsDir           string   `json:"comicsDir"`
-	ExtraComicsDirs     []string `json:"extraComicsDirs"`
-	NovelsDir           string   `json:"novelsDir"`
-	ExtraNovelsDirs     []string `json:"extraNovelsDirs"`
-	ThumbnailWidth      int      `json:"thumbnailWidth"`
-	ThumbnailHeight     int      `json:"thumbnailHeight"`
-	PageSize            int      `json:"pageSize"`
-	Language            string   `json:"language"`
-	Theme               string   `json:"theme"`
-	RegistrationMode    string   `json:"registrationMode"`
-	ScraperEnabled      bool     `json:"scraperEnabled"`
-	AdultSourcesEnabled bool     `json:"adultSourcesEnabled"`
-	EbookTypeAutoDetect string   `json:"ebookTypeAutoDetect"` // off | comics | all
-	PdfRendererPath     string   `json:"pdfRendererPath"`     // PDF 渲染外部工具路径
+	SiteName             string   `json:"siteName"`
+	SiteIcon             string   `json:"siteIcon"`
+	ComicsDir            string   `json:"comicsDir"`
+	ExtraComicsDirs      []string `json:"extraComicsDirs"`
+	NovelsDir            string   `json:"novelsDir"`
+	ExtraNovelsDirs      []string `json:"extraNovelsDirs"`
+	ThumbnailWidth       int      `json:"thumbnailWidth"`
+	ThumbnailHeight      int      `json:"thumbnailHeight"`
+	PageSize             int      `json:"pageSize"`
+	Language             string   `json:"language"`
+	Theme                string   `json:"theme"`
+	RegistrationMode     string   `json:"registrationMode"`
+	ScraperEnabled       bool     `json:"scraperEnabled"`
+	AdultSourcesEnabled  bool     `json:"adultSourcesEnabled"`
+	LocalMetadataEnabled bool     `json:"localMetadataEnabled"`
+	EbookTypeAutoDetect  string   `json:"ebookTypeAutoDetect"` // off | comics | all
+	PdfRendererPath      string   `json:"pdfRendererPath"`     // PDF 渲染外部工具路径
 }
 
 // GET /api/site-settings — Get site settings
@@ -76,22 +77,23 @@ func (h *SettingsHandler) GetSettings(c *gin.Context) {
 	}
 
 	resp := SiteConfigResponse{
-		SiteName:            config.GetSiteName(),
-		SiteIcon:            config.GetSiteIcon(),
-		ComicsDir:           comicsDir,
-		ExtraComicsDirs:     extraDirs,
-		NovelsDir:           novelsDir,
-		ExtraNovelsDirs:     extraNovelsDirs,
-		ThumbnailWidth:      config.GetThumbnailWidth(),
-		ThumbnailHeight:     config.GetThumbnailHeight(),
-		PageSize:            config.GetPageSize(),
-		Language:            cfg.Language,
-		Theme:               cfg.Theme,
-		RegistrationMode:    config.GetRegistrationMode(),
-		ScraperEnabled:      config.IsScraperEnabled(),
-		AdultSourcesEnabled: config.IsAdultSourcesEnabled(),
-		EbookTypeAutoDetect: cfg.ScannerConfig.EbookAutoDetectMode(),
-		PdfRendererPath:     cfg.PdfRendererPath,
+		SiteName:             config.GetSiteName(),
+		SiteIcon:             config.GetSiteIcon(),
+		ComicsDir:            comicsDir,
+		ExtraComicsDirs:      extraDirs,
+		NovelsDir:            novelsDir,
+		ExtraNovelsDirs:      extraNovelsDirs,
+		ThumbnailWidth:       config.GetThumbnailWidth(),
+		ThumbnailHeight:      config.GetThumbnailHeight(),
+		PageSize:             config.GetPageSize(),
+		Language:             cfg.Language,
+		Theme:                cfg.Theme,
+		RegistrationMode:     config.GetRegistrationMode(),
+		ScraperEnabled:       config.IsScraperEnabled(),
+		AdultSourcesEnabled:  config.IsAdultSourcesEnabled(),
+		LocalMetadataEnabled: config.IsLocalMetadataEnabled(),
+		EbookTypeAutoDetect:  cfg.ScannerConfig.EbookAutoDetectMode(),
+		PdfRendererPath:      cfg.PdfRendererPath,
 	}
 
 	if resp.Language == "" {
@@ -107,21 +109,22 @@ func (h *SettingsHandler) GetSettings(c *gin.Context) {
 // PUT /api/site-settings — Update site settings
 func (h *SettingsHandler) UpdateSettings(c *gin.Context) {
 	var body struct {
-		SiteName            *string  `json:"siteName"`
-		ComicsDir           *string  `json:"comicsDir"`
-		ExtraComicsDirs     []string `json:"extraComicsDirs"`
-		NovelsDir           *string  `json:"novelsDir"`
-		ExtraNovelsDirs     []string `json:"extraNovelsDirs"`
-		ThumbnailWidth      *int     `json:"thumbnailWidth"`
-		ThumbnailHeight     *int     `json:"thumbnailHeight"`
-		PageSize            *int     `json:"pageSize"`
-		Language            *string  `json:"language"`
-		Theme               *string  `json:"theme"`
-		RegistrationMode    *string  `json:"registrationMode"`
-		ScraperEnabled      *bool    `json:"scraperEnabled"`
-		AdultSourcesEnabled *bool    `json:"adultSourcesEnabled"`
-		EbookTypeAutoDetect *string  `json:"ebookTypeAutoDetect"`
-		PdfRendererPath     *string  `json:"pdfRendererPath"`
+		SiteName             *string  `json:"siteName"`
+		ComicsDir            *string  `json:"comicsDir"`
+		ExtraComicsDirs      []string `json:"extraComicsDirs"`
+		NovelsDir            *string  `json:"novelsDir"`
+		ExtraNovelsDirs      []string `json:"extraNovelsDirs"`
+		ThumbnailWidth       *int     `json:"thumbnailWidth"`
+		ThumbnailHeight      *int     `json:"thumbnailHeight"`
+		PageSize             *int     `json:"pageSize"`
+		Language             *string  `json:"language"`
+		Theme                *string  `json:"theme"`
+		RegistrationMode     *string  `json:"registrationMode"`
+		ScraperEnabled       *bool    `json:"scraperEnabled"`
+		AdultSourcesEnabled  *bool    `json:"adultSourcesEnabled"`
+		LocalMetadataEnabled *bool    `json:"localMetadataEnabled"`
+		EbookTypeAutoDetect  *string  `json:"ebookTypeAutoDetect"`
+		PdfRendererPath      *string  `json:"pdfRendererPath"`
 	}
 	if err := c.ShouldBindJSON(&body); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid request body"})
@@ -172,6 +175,9 @@ func (h *SettingsHandler) UpdateSettings(c *gin.Context) {
 	}
 	if body.AdultSourcesEnabled != nil {
 		current.AdultSourcesEnabled = body.AdultSourcesEnabled
+	}
+	if body.LocalMetadataEnabled != nil {
+		current.LocalMetadataEnabled = body.LocalMetadataEnabled
 	}
 	if body.EbookTypeAutoDetect != nil {
 		mode := *body.EbookTypeAutoDetect
