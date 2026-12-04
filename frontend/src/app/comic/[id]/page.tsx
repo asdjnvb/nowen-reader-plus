@@ -48,6 +48,7 @@ import {
   Save,
   Sparkles,
   FileText,
+  FolderOpen,
   Loader2,
   Eye,
   ChevronDown,
@@ -1253,6 +1254,76 @@ export default function ComicDetailPage() {
               </div>
             </div>
 
+            {/* Categories — 紧凑单行，管理员可编辑 */}
+            {canManage && (
+              <div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="inline-flex shrink-0 items-center gap-1 text-xs text-muted">
+                    <FolderOpen className="h-3.5 w-3.5" />
+                    {t.categoryFilter?.label || "分类"}
+                  </span>
+                  {comic.categories?.map((cat) => (
+                    <span key={cat.slug} className="inline-flex items-center gap-1 rounded-full bg-accent/15 py-0.5 pl-2 pr-1 text-xs text-accent">
+                      {cat.icon && <span className="text-[11px] leading-none">{cat.icon}</span>}
+                      <Link href={categoryFilterHref(cat.slug)} className="rounded-sm leading-5 transition-opacity hover:opacity-75 focus-visible:outline-2 focus-visible:outline-offset-2">
+                        {cat.name}
+                      </Link>
+                      <button
+                        onClick={() => handleRemoveCategory(cat.slug)}
+                        aria-label={`移除分类 ${cat.name}`}
+                        className="rounded-full p-0.5 transition-colors hover:bg-white/10"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    </span>
+                  ))}
+                  {(!comic.categories || comic.categories.length === 0) && (
+                    <span className="text-xs text-muted">{t.categoryFilter?.uncategorized || "未分类"}</span>
+                  )}
+                  <button
+                    onClick={() => setShowCategoryPicker((value) => !value)}
+                    aria-expanded={showCategoryPicker}
+                    className="inline-flex items-center gap-0.5 rounded-full border border-dashed border-border/60 px-2 py-0.5 text-[11px] text-muted transition-colors hover:border-accent/40 hover:text-accent"
+                  >
+                    {showCategoryPicker ? <X className="h-3 w-3" /> : <Plus className="h-3 w-3" />}
+                    {showCategoryPicker ? "收起" : "添加"}
+                  </button>
+                  {(comic.categories || []).length > 0 && (
+                    <button
+                      onClick={handleClearAllCategories}
+                      className="inline-flex items-center gap-0.5 rounded-sm text-[11px] text-muted/60 transition-colors hover:text-destructive"
+                      title={t.comicDetail.clearAllCategories}
+                      aria-label={t.comicDetail.clearAllCategories}
+                    >
+                      <Trash2 className="h-3 w-3" />
+                    </button>
+                  )}
+                </div>
+                {showCategoryPicker && (
+                  <div className="mt-2 flex flex-wrap gap-1.5 rounded-xl bg-card p-2.5">
+                    {allCategories
+                      .filter((cat: ApiCategory) => !comic.categories?.some((c) => c.slug === cat.slug))
+                      .map((cat: ApiCategory) => (
+                        <button
+                          key={cat.slug}
+                          onClick={() => handleAddCategory(cat.slug)}
+                          className="flex items-center gap-1 rounded-full border border-border/60 px-2 py-0.5 text-xs font-medium text-foreground transition-colors hover:border-accent/50 hover:bg-accent/20 hover:text-accent"
+                        >
+                          {cat.icon && <span className="text-[11px] leading-none">{cat.icon}</span>}
+                          <span>{cat.name}</span>
+                        </button>
+                      ))}
+                    <button
+                      onClick={() => setShowCategoryPicker(false)}
+                      className="rounded-full bg-card px-2 py-0.5 text-xs text-muted hover:text-foreground"
+                    >
+                      {t.common.cancel}
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+
             {/* Metadata Info */}
             <div>
 
@@ -1620,81 +1691,6 @@ export default function ComicDetailPage() {
                 </div>
               );
             })}
-
-            {/* Categories — 仅管理员可编辑 */}
-            {canManage && (
-            <div>
-              <div className="mb-3 flex items-center justify-between">
-                <h3 className="text-xs font-medium uppercase tracking-wider text-muted">
-                  {t.categoryFilter?.label || "分类"}
-                </h3>
-                {(comic.categories || []).length > 0 && (
-                  <button
-                    onClick={handleClearAllCategories}
-                    className="flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] text-muted transition-colors hover:bg-destructive/10 hover:text-destructive"
-                    title={t.comicDetail.clearAllCategories}
-                  >
-                    <Trash2 className="h-3 w-3" />
-                    <span>{t.comicDetail.clearAllCategories}</span>
-                  </button>
-                )}
-              </div>
-              <div className="mb-3 flex flex-wrap gap-2">
-                {comic.categories?.map((cat) => (
-                  <span
-                    key={cat.slug}
-                    className="motion-button flex items-center gap-1.5 rounded-lg bg-accent/15 px-3 py-1.5 text-xs font-medium text-accent"
-                  >
-                    <span>{cat.icon}</span>
-                    <Link href={categoryFilterHref(cat.slug)} className="rounded-sm transition-opacity hover:opacity-75 focus-visible:outline-2 focus-visible:outline-offset-2">
-                      {cat.name}
-                    </Link>
-                    <button
-                      onClick={() => handleRemoveCategory(cat.slug)}
-                      className="ml-0.5 rounded-full p-0.5 transition-colors hover:bg-white/10"
-                    >
-                      <X className="h-3 w-3" />
-                    </button>
-                  </span>
-                ))}
-                {(!comic.categories || comic.categories.length === 0) && (
-                  <span className="text-xs text-muted">{t.categoryFilter?.uncategorized || "未分类"}</span>
-                )}
-              </div>
-              {showCategoryPicker ? (
-                <div className="flex flex-wrap gap-2 rounded-xl bg-card p-3">
-                  {allCategories
-                    .filter((cat: ApiCategory) => !comic.categories?.some((c) => c.slug === cat.slug))
-                    .map((cat: ApiCategory) => (
-                      <button
-                        key={cat.slug}
-                        onClick={() => handleAddCategory(cat.slug)}
-                        className="flex items-center gap-1.5 rounded-lg border border-border/60 px-3 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-accent/20 hover:border-accent/50 hover:text-accent"
-                      >
-                        <span>{cat.icon}</span>
-                        <span>{cat.name}</span>
-                      </button>
-                    ))}
-                  <button
-                    onClick={() => setShowCategoryPicker(false)}
-                    className="rounded-lg bg-card px-3 py-1.5 text-xs text-muted hover:text-foreground"
-                  >
-                    {t.common.cancel}
-                  </button>
-                </div>
-              ) : (
-                <button
-                  onClick={() => setShowCategoryPicker(true)}
-                  className="motion-button flex items-center gap-2 rounded-lg bg-card px-4 py-2.5 text-sm text-foreground transition-colors hover:bg-card-hover"
-                >
-                  <Layers className="h-4 w-4 text-muted" />
-                  <Plus className="h-3 w-3 text-muted" />
-                  <span className="text-xs text-muted">{t.comicDetail?.clickToEdit || "(点击添加)"}</span>
-                </button>
-              )}
-            </div>
-            )}
-
 
             {/* AI 解析结果展示 */}
             {aiParsedResult && (
