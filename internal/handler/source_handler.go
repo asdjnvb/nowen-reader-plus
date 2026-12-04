@@ -494,10 +494,13 @@ func (h *SourceHandler) UpdateInstance(c *gin.Context) {
 }
 
 func (h *SourceHandler) DeleteInstance(c *gin.Context) {
-	if err := source.DeleteInstance(c.Param("id")); err != nil {
+	id := c.Param("id")
+	if err := source.DeleteInstance(id); err != nil {
 		sourceError(c, err)
 		return
 	}
+	// 书源没了，它的健康记录也没有意义；留着只会在健康列表里变成孤儿。
+	source.ResetSourceHealth(id)
 	c.JSON(http.StatusOK, gin.H{"success": true})
 }
 

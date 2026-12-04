@@ -586,6 +586,12 @@ export function SourceManagementPanel() {
       setDeleteId(null);
       if (testId === id) setTestId(null);
       if (editingId === id) closeEditor();
+      if (verifyOpenId === id) setVerifyOpenId(null);
+      if (verifyResults[id]) {
+        const next = { ...verifyResults };
+        delete next[id];
+        rememberVerify(next, verifyRunAt || new Date().toISOString());
+      }
       await load();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "删除书源失败");
@@ -1630,6 +1636,37 @@ export function SourceManagementPanel() {
                           <Pencil className="h-3.5 w-3.5" />
                           编辑
                         </button>
+                        {deleteId === instance.id ? (
+                          <span className="inline-flex items-center gap-1">
+                            <button
+                              type="button"
+                              disabled={saving}
+                              onClick={() => void handleDelete(instance.id)}
+                              className="inline-flex items-center gap-1 rounded bg-rose-600 px-2 py-1 text-[11px] font-medium text-white transition hover:bg-rose-600/90 disabled:opacity-40"
+                            >
+                              {saving ? <RefreshCw className="h-3.5 w-3.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5" />}
+                              确认删除
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setDeleteId(null)}
+                              title="取消"
+                              className="inline-flex h-6 w-6 items-center justify-center rounded text-muted transition hover:bg-card-hover hover:text-foreground"
+                            >
+                              <X className="h-3.5 w-3.5" />
+                            </button>
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setDeleteId(instance.id)}
+                            title="删除这个书源"
+                            className="inline-flex items-center gap-1 rounded border border-border px-2 py-1 text-[11px] text-muted transition hover:border-rose-500 hover:text-rose-600"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                            删除
+                          </button>
+                        )}
                       </div>
                     </div>
                     {(record?.parked || (record?.consecutiveFailures ?? 0) > 0 || (note && !expanded)) && (
