@@ -790,7 +790,7 @@ export default function ComicDetailPage() {
     }
   }, [comicId, router, t, deleteFilesOption]);
 
-  // 元数据操作按钮（编辑 / 翻译 / AI 系列）：渲染在元数据卡片底部，与「数据来源」同一行靠右
+  // 元数据操作按钮（编辑 / 翻译 / AI 系列）：渲染在元数据卡片底部，紧跟「数据来源」之后靠左
   const metadataActions =
     !editingMetadata && canManage ? (
       <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
@@ -1391,10 +1391,12 @@ export default function ComicDetailPage() {
                       {comic.description}
                     </div>
                   )}
-                  <div className="mt-1 flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-xs text-muted/60">
-                      {comic.metadataSource ? `${t.metadata?.metadataSource || "Source"}: ${comic.metadataSource}` : ""}
-                    </span>
+                  <div className="mt-1 flex flex-wrap items-center gap-2">
+                    {comic.metadataSource ? (
+                      <span className="text-xs text-muted/60">
+                        {`${t.metadata?.metadataSource || "Source"}: ${comic.metadataSource}`}
+                      </span>
+                    ) : null}
                     {metadataActions}
                   </div>
                 </div>
