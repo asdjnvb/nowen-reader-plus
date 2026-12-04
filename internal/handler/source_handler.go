@@ -357,6 +357,40 @@ func (h *SourceHandler) SetInstanceGroup(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"instance": saved})
 }
 
+// SetInstanceEnabled switches a single source on or off. The verification
+// result view needs this: auto-reclassify parks a failed source, and an admin
+// must be able to overrule that per source without re-saving its whole rule set.
+func (h *SourceHandler) SetInstanceEnabled(c *gin.Context) {
+	var payload struct {
+		Enabled bool `json:"enabled"`
+	}
+	if err := c.ShouldBindJSON(&payload); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request body"})
+		return
+	}
+	instance, ok, err := source.GetInstance(c.Param("id"))
+	if err != nil {
+		sourceError(c, err)
+		return
+	}
+	if !ok {
+		c.JSON(http.StatusNotFound, gin.H{"error": "source instance not found"})
+		return
+	}
+	if instance.Enabled == payload.Enabled {
+		c.JSON(http.StatusOK, gin.H{"instance": instance})
+		return
+	}
+	instance.Enabled = payload.Enabled
+	saved, err := source.SaveInstance(instance)
+	if err != nil {
+		sourceError(c, err)
+		return
+	}
+	h.manager.ClearSearchCache()
+	c.JSON(http.StatusOK, gin.H{"instance": saved})
+}
+
 // GET /api/sources — providers plus instances visible to the current user.
 func (h *SourceHandler) List(c *gin.Context) {
 	instances, err := source.ListInstances()

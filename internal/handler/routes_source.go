@@ -45,6 +45,7 @@ func registerSourceRoutes(api *gin.RouterGroup) {
 		admin.POST("/instances", handler.CreateInstance)
 		admin.PUT("/instances/:id", handler.UpdateInstance)
 		admin.PUT("/instances/:id/group", handler.SetInstanceGroup)
+		admin.PUT("/instances/:id/enabled", handler.SetInstanceEnabled)
 		admin.DELETE("/instances/:id", handler.DeleteInstance)
 		admin.POST("/import", handler.ImportSources)
 		admin.POST("/import/file", handler.UploadSources)

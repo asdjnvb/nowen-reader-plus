@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -295,12 +296,39 @@ func (m *Manager) Verify(ctx context.Context, instanceID string) VerifyResult {
 	return result.finalize()
 }
 
-// VerifyMany runs Verify sequentially to stay polite to upstream sites.
+// verifyManyWorkers bounds how many sources are checked at once. Verifying one
+// source means up to six upstream requests, so a fully sequential pass over a
+// hundred sources never finishes inside an HTTP response window; a handful of
+// workers keeps the wall time sane without hammering the same sites.
+const verifyManyWorkers = 6
+
+// VerifyMany runs Verify over the given sources with bounded parallelism.
+// Results keep the input order so the caller's list stays stable.
 func (m *Manager) VerifyMany(ctx context.Context, instanceIDs []string) []VerifyResult {
-	results := make([]VerifyResult, 0, len(instanceIDs))
-	for _, id := range instanceIDs {
-		results = append(results, m.Verify(ctx, id))
+	results := make([]VerifyResult, len(instanceIDs))
+	if len(instanceIDs) == 0 {
+		return results
 	}
+	workers := verifyManyWorkers
+	if len(instanceIDs) < workers {
+		workers = len(instanceIDs)
+	}
+	jobs := make(chan int, len(instanceIDs))
+	for index := range instanceIDs {
+		jobs <- index
+	}
+	close(jobs)
+	var wg sync.WaitGroup
+	for worker := 0; worker < workers; worker++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for index := range jobs {
+				results[index] = m.Verify(ctx, instanceIDs[index])
+			}
+		}()
+	}
+	wg.Wait()
 	return results
 }
 

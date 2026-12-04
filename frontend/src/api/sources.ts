@@ -226,6 +226,27 @@ export async function setSourceGroup(id: string, group: string): Promise<SourceI
   return response.instance;
 }
 
+/**
+ * 单独启用/停用一个书源；校验结果页用它覆盖「自动停用」的判断。
+ * 旧服务端没有单源启停路由（404）时退回整体保存：先取回完整实例
+ * （带 legadoJson），只改 enabled，避免把书源规则清空。
+ */
+export async function setSourceEnabled(id: string, enabled: boolean): Promise<SourceInstance> {
+  try {
+    const response = await apiClient.put<{ instance: SourceInstance }>(
+      `/api/sources/instances/${encodeURIComponent(id)}/enabled`,
+      { enabled },
+    );
+    return response.instance;
+  } catch (err) {
+    if ((err as { status?: number }).status !== 404) throw err;
+    const instances = await fetchSourceInstances();
+    const current = instances.find((item) => item.id === id);
+    if (!current) throw err;
+    return updateSourceInstance(id, { ...current, enabled });
+  }
+}
+
 export interface SearchStreamHandlers {
   onGroup: (group: SourceBookGroup) => void;
   onFailure: (failure: SourceSearchFailure) => void;
@@ -506,12 +527,23 @@ export interface VerifyResult {
 
 /** 校验单个书源：站点、搜索、详情、目录、正文逐项检查。 */
 export async function verifySource(id: string): Promise<VerifyResult> {
-  return apiClient.post<VerifyResult>(`/api/sources/instances/${encodeURIComponent(id)}/verify`, {});
+  return apiClient.post<VerifyResult>(
+    `/api/sources/instances/${encodeURIComponent(id)}/verify`,
+    {},
+    { timeout: 120000 },
+  );
 }
 
-/** 批量校验；不传 ids 时校验全部已启用书源。 */
+/**
+ * 批量校验；不传 ids 时校验全部已启用书源。
+ * 上百个源逐个发请求，默认 30s 的请求超时根本不够，这里单独放宽到 10 分钟。
+ */
 export async function verifySources(ids?: string[]): Promise<VerifyResult[]> {
-  const response = await apiClient.post<{ results: VerifyResult[] }>("/api/sources/verify", { ids: ids || [] });
+  const response = await apiClient.post<{ results: VerifyResult[] }>(
+    "/api/sources/verify",
+    { ids: ids || [] },
+    { timeout: 600000 },
+  );
   return response.results || [];
 }
 

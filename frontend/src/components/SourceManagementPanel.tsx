@@ -12,7 +12,6 @@ import {
   FileUp,
   Globe2,
   Layers3,
-  Link2,
   MinusCircle,
   Pencil,
   PlayCircle,
@@ -44,6 +43,7 @@ import {
   resetSourceHealth,
   searchSource,
   setGroupEnabled,
+  setSourceEnabled,
   setSourceGroup,
   updateSourceInstance,
   verifySource,
@@ -60,6 +60,7 @@ import {
 import { useToast } from "@/components/Toast";
 import { loadSourceCatalogCache, saveSourceCatalogCache } from "@/lib/source-catalog-cache";
 import { groupBuckets } from "@/lib/source-groups";
+import { loadVerifySnapshot, saveVerifySnapshot } from "@/lib/source-verify-cache";
 import { useSiteSettings } from "@/hooks/useSiteSettings";
 
 interface FormState {
@@ -80,20 +81,43 @@ const EMPTY_FORM: FormState = {
   sourceJson: "",
 };
 
-/** 横向菜单当前选中的分组；ALL_GROUPS 表示看全部。 */
+/** 书源列表的「只看某个分组」筛选值。 */
 const ALL_GROUPS = "__all__";
 
-/** 设置页「在线书源」里的区块锚点，横向菜单用。 */
-const SECTIONS = [
-  { id: "src-import", label: "导入书源" },
-  { id: "src-cache", label: "内容缓存" },
-  { id: "src-list", label: "书源列表" },
+/**
+ * 设置页「在线书源」的三个区块。
+ * 早先用的是滚动锚点：页面十几屏长，点菜单只是滚一下，视觉上像没反应。
+ * 现在改成真正的分区切换，一次只显示一块，点哪块就只有哪块。
+ */
+const TABS = [
+  { id: "import", label: "导入书源", icon: FileUp },
+  { id: "list", label: "书源列表", icon: Layers3 },
+  { id: "health", label: "搜索健康", icon: Activity },
 ] as const;
 
-function jumpToSection(id: string) {
-  if (typeof document === "undefined") return;
-  document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
-}
+type TabId = (typeof TABS)[number]["id"];
+
+type RowStatus = "failed" | "warning" | "ok" | "unchecked";
+
+const STATUS_ORDER: Record<RowStatus, number> = { failed: 0, warning: 1, unchecked: 2, ok: 3 };
+
+const STATUS_META: Record<RowStatus, { label: string; className: string }> = {
+  failed: { label: "未通过", className: "bg-rose-500/10 text-rose-600 dark:text-rose-300" },
+  warning: { label: "通过（有警告）", className: "bg-amber-500/10 text-amber-600 dark:text-amber-300" },
+  ok: { label: "通过", className: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-300" },
+  unchecked: { label: "未校验", className: "bg-background text-muted" },
+};
+
+const HEALTH_FILTERS = [
+  { id: "all", label: "全部" },
+  { id: "failed", label: "未通过" },
+  { id: "warning", label: "有警告" },
+  { id: "ok", label: "通过" },
+  { id: "unchecked", label: "未校验" },
+  { id: "parked", label: "已暂停搜索" },
+] as const;
+
+type HealthFilter = (typeof HEALTH_FILTERS)[number]["id"];
 
 const CAPABILITY_LABELS: Record<string, string> = {
   search: "搜索",
@@ -103,6 +127,30 @@ const CAPABILITY_LABELS: Record<string, string> = {
   image: "图片代理",
   explore: "发现",
 };
+
+function formatBytes(bytes: number): string {
+  if (!bytes) return "0 B";
+  const units = ["B", "KB", "MB", "GB"];
+  let value = bytes;
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit++;
+  }
+  return `${value.toFixed(unit === 0 ? 0 : 1)} ${units[unit]}`;
+}
+
+function formatStamp(iso?: string): string {
+  if (!iso) return "";
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return iso;
+  return date.toLocaleString("zh-CN", {
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
 
 function Toggle({
   checked,
@@ -137,22 +185,10 @@ function Toggle({
   );
 }
 
-function formatBytes(bytes: number): string {
-  if (!bytes) return "0 B";
-  const units = ["B", "KB", "MB", "GB"];
-  let value = bytes;
-  let unit = 0;
-  while (value >= 1024 && unit < units.length - 1) {
-    value /= 1024;
-    unit++;
-  }
-  return `${value.toFixed(unit === 0 ? 0 : 1)} ${units[unit]}`;
-}
-
 /** 校验报告：逐项显示站点、搜索、详情、目录、正文的结果。 */
 function VerifyReport({ result }: { result: VerifyResult }) {
   return (
-    <div className="mt-3 rounded-lg border border-border/60 bg-background p-3">
+    <div className="mt-2 rounded-lg border border-border/60 bg-background p-3">
       <div className="flex flex-wrap items-center gap-2 text-xs">
         <span
           className={`inline-flex items-center gap-1 rounded px-2 py-0.5 ${
@@ -165,6 +201,7 @@ function VerifyReport({ result }: { result: VerifyResult }) {
           {result.ok ? "校验通过" : "校验未通过"}
         </span>
         <span className="text-muted">评分 {result.score}</span>
+        {result.checkedAt && <span className="text-muted/70">{formatStamp(result.checkedAt)}</span>}
         {result.error && <span className="text-rose-600 dark:text-rose-300">{result.error}</span>}
       </div>
       <ul className="mt-2 space-y-1.5">
@@ -197,6 +234,7 @@ function VerifyReport({ result }: { result: VerifyResult }) {
 export function SourceManagementPanel() {
   const toast = useToast();
   const siteSettings = useSiteSettings();
+  const [tab, setTab] = useState<TabId>("import");
   const [loading, setLoading] = useState(true);
   const [instances, setInstances] = useState<SourceInstance[]>([]);
   const [providers, setProviders] = useState<SourceDescriptor[]>([]);
@@ -218,18 +256,25 @@ export function SourceManagementPanel() {
   const [importFile, setImportFile] = useState<File | null>(null);
   const [importBusy, setImportBusy] = useState(false);
   const [verifyResults, setVerifyResults] = useState<Record<string, VerifyResult>>({});
+  const [verifyRunAt, setVerifyRunAt] = useState("");
   const [verifyBusyId, setVerifyBusyId] = useState<string | null>(null);
   const [verifyAllBusy, setVerifyAllBusy] = useState(false);
+  /** 批量校验的进度；一百多个源要跑几分钟，没有进度条会以为卡死了。 */
+  const [verifyProgress, setVerifyProgress] = useState<{ done: number; total: number } | null>(null);
   const [verifyOpenId, setVerifyOpenId] = useState<string | null>(null);
   const [groups, setGroups] = useState<SourceGroupInfo[]>([]);
   const [health, setHealth] = useState<SourceHealthInfo[]>([]);
   const [groupBusy, setGroupBusy] = useState<string | null>(null);
-  /** 横向菜单当前选中的分组；ALL_GROUPS 表示看全部。 */
+  const [toggleBusyId, setToggleBusyId] = useState<string | null>(null);
+  /** 书源列表当前选中的分组；ALL_GROUPS 表示看全部。 */
   const [groupTab, setGroupTab] = useState<string>(ALL_GROUPS);
   /** 折叠状态：默认全收起，27 个分组 × 108 个源一次铺开太长。 */
   const [openGroups, setOpenGroups] = useState<Set<string>>(new Set());
   /** 单个书源点开才显示地址与能力，行本身只留名字和按钮。 */
   const [openSourceId, setOpenSourceId] = useState<string | null>(null);
+  /** 搜索健康页的筛选与关键词。 */
+  const [healthFilter, setHealthFilter] = useState<HealthFilter>("all");
+  const [healthQuery, setHealthQuery] = useState("");
 
   const load = useCallback(async () => {
     // 有快照就先画出来：只有真正的空列表才值得显示「加载中…」，否则每次
@@ -274,6 +319,26 @@ export function SourceManagementPanel() {
     void load();
   }, [load]);
 
+  // 上次校验的结果跨刷新保留：跑一遍要几分钟，刷新就清零太亏。
+  useEffect(() => {
+    const snapshot = loadVerifySnapshot();
+    if (!snapshot) return;
+    const merged: Record<string, VerifyResult> = {};
+    snapshot.results.forEach((result) => {
+      merged[result.instanceId] = result;
+    });
+    setVerifyResults(merged);
+    setVerifyRunAt(snapshot.at);
+  }, []);
+
+  const rememberVerify = useCallback(
+    (next: Record<string, VerifyResult>, at: string) => {
+      setVerifyResults(next);
+      setVerifyRunAt(at);
+      saveVerifySnapshot({ at, results: Object.values(next) });
+    },
+    [],
+  );
 
   const toggleGroup = async (name: string, enabledCount: number) => {
     const nextEnabled = enabledCount === 0;
@@ -350,6 +415,20 @@ export function SourceManagementPanel() {
     }
   };
 
+  /** 单个书源启停：校验结果里让管理员可以推翻「自动停用」的判断。 */
+  const toggleSource = async (instance: SourceInstance) => {
+    setToggleBusyId(instance.id);
+    try {
+      await setSourceEnabled(instance.id, !instance.enabled);
+      toast.success(`「${instance.name}」已${instance.enabled ? "停用" : "启用"}`);
+      await load();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "操作失败");
+    } finally {
+      setToggleBusyId(null);
+    }
+  };
+
   // 书源按分组分桶：菜单、折叠区、行内下拉都读这一份，口径一致。
   // 手动建的空分组也要占一个位置，否则「新建分组」之后页面上什么都没变。
   const buckets = useMemo(() => {
@@ -422,6 +501,7 @@ export function SourceManagementPanel() {
   }, [providers]);
 
   const openNew = () => {
+    setTab("list");
     setEditingId("");
     setForm({ ...EMPTY_FORM });
     setDeleteId(null);
@@ -429,6 +509,7 @@ export function SourceManagementPanel() {
   };
 
   const openEdit = (instance: SourceInstance) => {
+    setTab("list");
     setEditingId(instance.id);
     setForm({
       name: instance.name,
@@ -570,6 +651,7 @@ export function SourceManagementPanel() {
   };
 
   const openTest = (instance: SourceInstance) => {
+    setTab("list");
     setTestId(instance.id);
     setTestQuery("");
     setTestResults([]);
@@ -582,7 +664,8 @@ export function SourceManagementPanel() {
     setVerifyBusyId(instance.id);
     try {
       const result = await verifySource(instance.id);
-      setVerifyResults((prev) => ({ ...prev, [instance.id]: result }));
+      const next = { ...verifyResults, [instance.id]: result };
+      rememberVerify(next, new Date().toISOString());
       setVerifyOpenId(instance.id);
       if (result.ok) {
         toast.success(`${instance.name} 校验通过（${result.score} 分）`);
@@ -597,326 +680,998 @@ export function SourceManagementPanel() {
     }
   };
 
+  /**
+   * 校验全部：分批发请求。服务端一次跑完全部书源会超过请求超时，
+   * 分 12 个一批既能显示进度，也能让完成的结果立刻落进表里。
+   */
   const handleVerifyAll = async () => {
     if (instances.length === 0) return;
+    const ids = instances.map((instance) => instance.id);
+    const batchSize = 12;
     setVerifyAllBusy(true);
+    setVerifyProgress({ done: 0, total: ids.length });
+    let collected: Record<string, VerifyResult> = { ...verifyResults };
+    let done = 0;
     try {
-      const results = await verifySources();
-      const merged: Record<string, VerifyResult> = {};
-      results.forEach((result) => {
-        merged[result.instanceId] = result;
-      });
-      setVerifyResults((prev) => ({ ...prev, ...merged }));
-      const passed = results.filter((result) => result.ok).length;
-      toast.success(`已校验 ${results.length} 个书源，${passed} 个正常`);
+      for (let start = 0; start < ids.length; start += batchSize) {
+        const slice = ids.slice(start, start + batchSize);
+        const results = await verifySources(slice);
+        results.forEach((result) => {
+          collected[result.instanceId] = result;
+        });
+        done = Math.min(start + slice.length, ids.length);
+        const at = new Date().toISOString();
+        collected = { ...collected };
+        rememberVerify(collected, at);
+        setVerifyProgress({ done, total: ids.length });
+      }
+      const values = Object.values(collected);
+      const passed = values.filter((result) => result.ok).length;
+      const failed = values.filter((result) => !result.ok).length;
+      toast.success(`已校验 ${values.length} 个书源：${passed} 个通过，${failed} 个未通过`);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "批量校验失败");
     } finally {
       setVerifyAllBusy(false);
+      setVerifyProgress(null);
     }
   };
 
+  // 搜索健康页的行：实例 + 本次校验结果 + 搜索健康度，合成一份渲染数据。
+  const healthRows = useMemo(() => {
+    const healthMap = new Map<string, SourceHealthInfo>();
+    health.forEach((row) => healthMap.set(row.instanceId, row));
+    return instances.map((instance) => {
+      const result = verifyResults[instance.id];
+      const record = healthMap.get(instance.id);
+      let status: RowStatus = "unchecked";
+      if (result) {
+        if (!result.ok) status = "failed";
+        else if (result.steps.some((step) => step.warning)) status = "warning";
+        else status = "ok";
+      }
+      return { instance, result, record, status };
+    });
+  }, [instances, verifyResults, health]);
+
+  const healthCounts = useMemo(() => {
+    const counts: Record<HealthFilter, number> = {
+      all: healthRows.length,
+      failed: 0,
+      warning: 0,
+      ok: 0,
+      unchecked: 0,
+      parked: 0,
+    };
+    healthRows.forEach((row) => {
+      counts[row.status] += 1;
+      if (row.record?.parked) counts.parked += 1;
+    });
+    return counts;
+  }, [healthRows]);
+
+  const visibleHealthRows = useMemo(() => {
+    const keyword = healthQuery.trim().toLowerCase();
+    return healthRows
+      .filter((row) => {
+        if (healthFilter === "parked") return Boolean(row.record?.parked);
+        if (healthFilter !== "all" && row.status !== healthFilter) return false;
+        return true;
+      })
+      .filter((row) => {
+        if (!keyword) return true;
+        const haystack = `${row.instance.name} ${row.instance.group || ""} ${row.instance.baseUrl}`.toLowerCase();
+        return haystack.includes(keyword);
+      })
+      .sort((a, b) => {
+        const delta = STATUS_ORDER[a.status] - STATUS_ORDER[b.status];
+        if (delta !== 0) return delta;
+        return a.instance.name.localeCompare(b.instance.name, "zh-Hans-CN");
+      });
+  }, [healthRows, healthFilter, healthQuery]);
+
+  const summary = useMemo(() => {
+    const results = Object.values(verifyResults);
+    const failed = results.filter((result) => !result.ok).length;
+    const warned = results.filter((result) => result.ok && result.steps.some((step) => step.warning)).length;
+    return {
+      total: results.length,
+      failed,
+      warned,
+      passed: results.length - failed - warned,
+    };
+  }, [verifyResults]);
+
   const hasAdultInstance = instances.some((instance) => instance.adult);
+  const failedCount = summary.failed;
 
   return (
-    <div className="space-y-5">
-      {/* 这一页从上到下越来越长：给一排横向菜单，点一下直接跳到对应区块 */}
-      <div className="sticky top-0 z-20 -mx-1 overflow-x-auto rounded-lg border border-border bg-card/95 px-2 py-1.5 shadow-sm backdrop-blur">
-        <div className="flex min-w-max items-center gap-1">
-          {SECTIONS.map((section) => (
-            <button
-              key={section.id}
-              type="button"
-              onClick={() => jumpToSection(section.id)}
-              className="whitespace-nowrap rounded-full px-3 py-1 text-xs text-muted transition hover:bg-card-hover hover:text-foreground"
-            >
-              {section.label}
-            </button>
-          ))}
+    <div className="space-y-4">
+      {/* 区块切换：三块内容互斥显示，点哪块就只有哪块，不再靠滚动定位。 */}
+      <div
+        role="tablist"
+        aria-label="在线书源区块"
+        className="sticky top-0 z-20 -mx-1 overflow-x-auto rounded-xl border border-border bg-card/95 p-1.5 shadow-sm backdrop-blur"
+      >
+        <div className="flex min-w-max items-center gap-1.5">
+          {TABS.map((item) => {
+            const Icon = item.icon;
+            const active = tab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => setTab(item.id)}
+                className={`inline-flex items-center gap-2 whitespace-nowrap rounded-lg px-4 py-2.5 text-sm font-medium transition-colors ${
+                  active
+                    ? "bg-accent text-white shadow-sm"
+                    : "text-muted hover:bg-card-hover hover:text-foreground"
+                }`}
+              >
+                <Icon className="h-[18px] w-[18px]" />
+                {item.label}
+                {item.id === "list" && instances.length > 0 && (
+                  <span
+                    className={`rounded px-1.5 py-0.5 text-[11px] font-semibold ${
+                      active ? "bg-white/20 text-white" : "bg-background text-muted"
+                    }`}
+                  >
+                    {instances.length}
+                  </span>
+                )}
+                {item.id === "health" && failedCount > 0 && (
+                  <span
+                    className={`rounded px-1.5 py-0.5 text-[11px] font-semibold ${
+                      active ? "bg-white/20 text-white" : "bg-rose-500/10 text-rose-600 dark:text-rose-300"
+                    }`}
+                  >
+                    {failedCount}
+                  </span>
+                )}
+              </button>
+            );
+          })}
         </div>
       </div>
 
-      <section className="rounded-lg border border-border bg-card p-5">
-        <div className="flex items-start gap-3">
-          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-background text-accent">
-            <Globe2 className="h-5 w-5" />
-          </span>
-          <div className="min-w-0">
-            <h3 className="text-sm font-semibold text-foreground">在线书源（开源阅读 3.0）</h3>
-            <p className="mt-1 text-xs leading-5 text-muted">
-              导入 Legado / 开源阅读 3.0 书源 JSON，在线搜索、发现与阅读，内容按需缓存。支持 CSS、XPath、JSONPath 与正则规则；不执行 JavaScript，动态渲染站点不可用。远程请求受私网拦截与大小限制保护。
-            </p>
-          </div>
-        </div>
-        {hasAdultInstance && !siteSettings.adultSourcesEnabled && (
-          <div className="mt-4 flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs leading-5 text-amber-700 dark:text-amber-300">
-            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-            <span>已配置成人向书源，但站点设置中的「启用成人向刮削源」尚未开启，这些书源目前无法访问。</span>
-          </div>
-        )}
-      </section>
-
-      <section id="src-import" className="scroll-mt-16 rounded-lg border border-border bg-card p-5">
-        <div className="flex items-center gap-2">
-          <FileUp className="h-4 w-4 text-accent" />
-          <h3 className="text-sm font-semibold text-foreground">导入书源</h3>
-        </div>
-        <div className="mt-4 flex gap-2 border-b border-border/60">
-          {([
-            ["json", "粘贴 JSON"],
-            ["url", "订阅地址"],
-            ["file", "上传文件"],
-          ] as const).map(([tab, label]) => (
-            <button
-              key={tab}
-              type="button"
-              onClick={() => setImportTab(tab)}
-              className={`border-b-2 px-3 py-2 text-xs transition-colors ${
-                importTab === tab
-                  ? "border-accent text-accent"
-                  : "border-transparent text-muted hover:text-foreground"
-              }`}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-        <div className="mt-4">
-          {importTab === "json" && (
-            <textarea
-              value={importJSON}
-              onChange={(event) => setImportJSON(event.target.value)}
-              placeholder={'粘贴单个书源对象或书源数组 JSON，例如 {"bookSourceName":"...","bookSourceUrl":"...","searchUrl":"...", ...}'}
-              rows={5}
-              className="w-full rounded-lg border border-border bg-background px-3 py-2 font-mono text-xs text-foreground outline-none focus:border-accent"
-            />
-          )}
-          {importTab === "url" && (
-            <input
-              value={importURL}
-              onChange={(event) => setImportURL(event.target.value)}
-              placeholder="书源订阅地址（返回书源 JSON 列表）"
-              className="h-10 w-full rounded-lg border border-border bg-background px-3 text-sm text-foreground outline-none focus:border-accent"
-            />
-          )}
-          {importTab === "file" && (
-            <input
-              type="file"
-              accept=".json,application/json"
-              onChange={(event) => setImportFile(event.target.files?.[0] || null)}
-              className="w-full text-xs text-foreground file:mr-3 file:rounded-lg file:border-0 file:bg-accent file:px-3 file:py-2 file:text-white"
-            />
-          )}
-          <div className="mt-3 flex justify-end">
-            <button
-              type="button"
-              disabled={importBusy || (importTab === "json" ? !importJSON.trim() : importTab === "url" ? !importURL.trim() : !importFile)}
-              onClick={() => void handleImport()}
-              className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-accent px-4 text-sm font-medium text-white transition-colors hover:bg-accent/90 disabled:opacity-40"
-            >
-              {importBusy ? <RefreshCw className="h-4 w-4 animate-spin" /> : <FileUp className="h-4 w-4" />}
-              导入书源
-            </button>
-          </div>
-        </div>
-      </section>
-
-      <section id="src-cache" className="scroll-mt-16 rounded-lg border border-border bg-card p-5">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <Database className="h-4 w-4 text-accent" />
-            <h3 className="text-sm font-semibold text-foreground">内容缓存</h3>
-          </div>
-          <button
-            type="button"
-            disabled={cacheBusy}
-            onClick={handleClearCache}
-            className="inline-flex min-h-9 items-center gap-2 rounded-lg border border-border px-3 text-xs text-foreground transition-colors hover:bg-card-hover disabled:opacity-40"
-          >
-            {cacheBusy ? <RefreshCw className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}
-            清空缓存
-          </button>
-        </div>
-        <div className="mt-4 grid gap-3 sm:grid-cols-3">
-          {([
-            ["章节目录", cacheStats?.manifests],
-            ["正文", cacheStats?.contents],
-            ["图片", cacheStats?.images],
-          ] as const).map(([label, stat]) => (
-            <div key={label} className="rounded-lg border border-border/60 bg-background p-3">
-              <div className="text-xs text-muted">{label}</div>
-              <div className="mt-1 text-sm font-medium text-foreground">
-                {stat ? `${stat.entries} 项 · ${formatBytes(stat.bytes)}` : "—"}
-              </div>
-            </div>
-          ))}
-        </div>
-      </section>
-
-      {editingId !== null && (
-        <section className="rounded-lg border border-accent/50 bg-card p-5">
-          <div className="flex items-center justify-between gap-3">
-            <h3 className="text-sm font-semibold text-foreground">
-              {editingId ? "编辑书源" : "新增书源"}
-            </h3>
-            <button
-              type="button"
-              onClick={closeEditor}
-              aria-label="关闭编辑"
-              className="flex h-8 w-8 items-center justify-center rounded-lg text-muted transition-colors hover:bg-card-hover hover:text-foreground"
-            >
-              <X className="h-4 w-4" />
-            </button>
-          </div>
-
-          <div className="mt-4 grid gap-4 sm:grid-cols-2">
-            <label className="text-sm text-foreground">
-              名称
-              <input
-                value={form.name}
-                onChange={(event) => updateForm("name", event.target.value)}
-                placeholder="例如：我的书源"
-                className="mt-2 h-10 w-full rounded-lg border border-border bg-background px-3 text-sm outline-none focus:border-accent"
-              />
-            </label>
-            <label className="text-sm text-foreground">
-              书源地址（bookSourceUrl）
-              <input
-                value={form.baseUrl}
-                onChange={(event) => updateForm("baseUrl", event.target.value)}
-                placeholder="https://example.com"
-                className="mt-2 h-10 w-full rounded-lg border border-border bg-background px-3 text-sm outline-none focus:border-accent"
-              />
-            </label>
-          </div>
-
-          <div className="mt-5 grid gap-5 sm:grid-cols-2">
-            <Toggle
-              checked={form.enabled}
-              onChange={(value) => updateForm("enabled", value)}
-              label="启用"
-              description="停用后普通用户无法搜索或阅读该书源。"
-            />
-            <Toggle
-              checked={form.adult}
-              onChange={(value) => updateForm("adult", value)}
-              label="成人向书源"
-              description="需要同时开启站点设置中的成人向来源开关。"
-            />
-          </div>
-
-          <label className="mt-5 block text-sm text-foreground">
-            分组
-            <input
-              value={form.group}
-              onChange={(event) => updateForm("group", event.target.value)}
-              placeholder="例如：玄幻、都市；留空表示未分组"
-              list="source-group-options"
-              className="mt-2 h-10 w-full rounded-lg border border-border bg-background px-3 text-sm outline-none focus:border-accent"
-            />
-            <span className="mt-1 block text-xs text-muted">
-              搜索和发现页可按分组筛选书源；校验失败的书源会自动归入「校验失败」分组。
+      {tab === "import" && (
+        <section className="rounded-lg border border-border bg-card p-5">
+          <div className="flex items-start gap-3">
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-background text-accent">
+              <Globe2 className="h-5 w-5" />
             </span>
-          </label>
+            <div className="min-w-0">
+              <h3 className="text-sm font-semibold text-foreground">在线书源（开源阅读 3.0）</h3>
+              <p className="mt-1 text-xs leading-5 text-muted">
+                导入 Legado / 开源阅读 3.0 书源 JSON，在线搜索、发现与阅读，内容按需缓存。支持 CSS、XPath、JSONPath 与正则规则；不执行 JavaScript，动态渲染站点不可用。远程请求受私网拦截与大小限制保护。
+              </p>
+            </div>
+          </div>
+          {hasAdultInstance && !siteSettings.adultSourcesEnabled && (
+            <div className="mt-4 flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs leading-5 text-amber-700 dark:text-amber-300">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+              <span>已配置成人向书源，但站点设置中的「启用成人向刮削源」尚未开启，这些书源目前无法访问。</span>
+            </div>
+          )}
 
-          <div className="mt-5 border-t border-border/50 pt-4">
-            <h4 className="text-sm font-medium text-foreground">书源 JSON</h4>
-            <p className="mt-1 text-xs leading-5 text-muted">
-              粘贴开源阅读 3.0 书源 JSON（含 searchUrl、ruleSearch、ruleToc、ruleContent 等字段）。
-            </p>
-            <textarea
-              value={form.sourceJson}
-              onChange={(event) => updateForm("sourceJson", event.target.value)}
-              placeholder={'{"bookSourceName":"...","bookSourceUrl":"...","bookSourceType":0,"enabled":true,"searchUrl":"...","ruleSearch":{...},"ruleToc":{...},"ruleContent":{...}}'}
-              rows={8}
-              className="mt-3 w-full rounded-lg border border-border bg-background px-3 py-2 font-mono text-xs text-foreground outline-none focus:border-accent"
-            />
+          <div className="mt-5 flex gap-2 border-b border-border/60">
+            {([
+              ["json", "粘贴 JSON"],
+              ["url", "订阅地址"],
+              ["file", "上传文件"],
+            ] as const).map(([item, label]) => (
+              <button
+                key={item}
+                type="button"
+                onClick={() => setImportTab(item)}
+                className={`border-b-2 px-3 py-2 text-xs transition-colors ${
+                  importTab === item
+                    ? "border-accent text-accent"
+                    : "border-transparent text-muted hover:text-foreground"
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          <div className="mt-4">
+            {importTab === "json" && (
+              <textarea
+                value={importJSON}
+                onChange={(event) => setImportJSON(event.target.value)}
+                placeholder={'粘贴单个书源对象或书源数组 JSON，例如 {"bookSourceName":"...","bookSourceUrl":"...","searchUrl":"...", ...}'}
+                rows={5}
+                className="w-full rounded-lg border border-border bg-background px-3 py-2 font-mono text-xs text-foreground outline-none focus:border-accent"
+              />
+            )}
+            {importTab === "url" && (
+              <input
+                value={importURL}
+                onChange={(event) => setImportURL(event.target.value)}
+                placeholder="书源订阅地址（返回书源 JSON 列表）"
+                className="h-10 w-full rounded-lg border border-border bg-background px-3 text-sm text-foreground outline-none focus:border-accent"
+              />
+            )}
+            {importTab === "file" && (
+              <input
+                type="file"
+                accept=".json,application/json"
+                onChange={(event) => setImportFile(event.target.files?.[0] || null)}
+                className="w-full text-xs text-foreground file:mr-3 file:rounded-lg file:border-0 file:bg-accent file:px-3 file:py-2 file:text-white"
+              />
+            )}
+            <div className="mt-3 flex justify-end">
+              <button
+                type="button"
+                disabled={importBusy || (importTab === "json" ? !importJSON.trim() : importTab === "url" ? !importURL.trim() : !importFile)}
+                onClick={() => void handleImport()}
+                className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-accent px-4 text-sm font-medium text-white transition-colors hover:bg-accent/90 disabled:opacity-40"
+              >
+                {importBusy ? <RefreshCw className="h-4 w-4 animate-spin" /> : <FileUp className="h-4 w-4" />}
+                导入书源
+              </button>
+            </div>
           </div>
 
-          <div className="mt-5 flex justify-end gap-2">
-            <button
-              type="button"
-              onClick={closeEditor}
-              className="inline-flex min-h-10 items-center rounded-lg px-4 text-sm text-muted transition-colors hover:bg-card-hover hover:text-foreground"
-            >
-              取消
-            </button>
-            <button
-              type="button"
-              disabled={saving}
-              onClick={handleSave}
-              className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-accent px-4 text-sm font-medium text-white transition-colors hover:bg-accent/90 disabled:opacity-40"
-            >
-              {saving ? <RefreshCw className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />}
-              保存书源
-            </button>
+          {/* 内容缓存并入本区块：它只是导入之后顺带要维护的一件事。 */}
+          <div className="mt-5 border-t border-border/60 pt-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <Database className="h-4 w-4 text-accent" />
+                <h4 className="text-sm font-semibold text-foreground">内容缓存</h4>
+                <span className="text-[11px] text-muted">目录、正文、图片按需缓存，清空后下次阅读会重新抓取</span>
+              </div>
+              <button
+                type="button"
+                disabled={cacheBusy}
+                onClick={handleClearCache}
+                className="inline-flex min-h-9 items-center gap-2 rounded-lg border border-border px-3 text-xs text-foreground transition-colors hover:bg-card-hover disabled:opacity-40"
+              >
+                {cacheBusy ? <RefreshCw className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}
+                清空缓存
+              </button>
+            </div>
+            <div className="mt-3 grid gap-3 sm:grid-cols-3">
+              {([
+                ["章节目录", cacheStats?.manifests],
+                ["正文", cacheStats?.contents],
+                ["图片", cacheStats?.images],
+              ] as const).map(([label, stat]) => (
+                <div key={label} className="rounded-lg border border-border/60 bg-background p-3">
+                  <div className="text-xs text-muted">{label}</div>
+                  <div className="mt-1 text-sm font-medium text-foreground">
+                    {stat ? `${stat.entries} 项 · ${formatBytes(stat.bytes)}` : "—"}
+                  </div>
+                </div>
+              ))}
+            </div>
           </div>
         </section>
       )}
 
-      {testId && (
-        <section className="rounded-lg border border-border bg-card p-5">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2">
-              <Search className="h-4 w-4 text-accent" />
-              <h3 className="text-sm font-semibold text-foreground">
-                测试搜索：{instances.find((instance) => instance.id === testId)?.name || ""}
-              </h3>
+      {tab === "list" && (
+        <>
+          <section className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <h3 className="text-sm font-semibold text-foreground">已配置书源（{instances.length}）</h3>
+              <div className="flex flex-wrap items-center gap-2">
+                {buckets.length > 1 && (
+                  <select
+                    value={groupTab}
+                    onChange={(event) => setGroupTab(event.target.value)}
+                    aria-label="只看某个分组"
+                    className="h-10 rounded-lg border border-border bg-background px-2 text-xs text-foreground outline-none"
+                  >
+                    <option value={ALL_GROUPS}>全部分组（{instances.length}）</option>
+                    {buckets.map((bucket) => (
+                      <option key={bucket.key || "__ungrouped"} value={bucket.key}>
+                        {bucket.label}（{bucket.items.length}）
+                      </option>
+                    ))}
+                  </select>
+                )}
+                <button
+                  type="button"
+                  onClick={() => void createGroup()}
+                  className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-border px-3 text-sm text-foreground transition-colors hover:bg-card-hover"
+                >
+                  <Layers3 className="h-4 w-4" />
+                  新建分组
+                </button>
+                <button
+                  type="button"
+                  disabled={verifyAllBusy || instances.length === 0}
+                  onClick={() => void handleVerifyAll()}
+                  className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-border px-4 text-sm text-foreground transition-colors hover:bg-card-hover disabled:opacity-40"
+                >
+                  {verifyAllBusy ? <RefreshCw className="h-4 w-4 animate-spin" /> : <ShieldCheck className="h-4 w-4" />}
+                  {verifyAllBusy
+                    ? `校验中 ${verifyProgress?.done ?? 0}/${verifyProgress?.total ?? 0}`
+                    : "校验全部"}
+                </button>
+                <button
+                  type="button"
+                  onClick={openNew}
+                  className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-accent px-4 text-sm font-medium text-white transition-colors hover:bg-accent/90"
+                >
+                  <Plus className="h-4 w-4" />
+                  新增书源
+                </button>
+              </div>
             </div>
-            <button
-              type="button"
-              onClick={() => setTestId(null)}
-              aria-label="关闭测试"
-              className="flex h-8 w-8 items-center justify-center rounded-lg text-muted transition-colors hover:bg-card-hover hover:text-foreground"
-            >
-              <X className="h-4 w-4" />
-            </button>
-          </div>
-          <div className="mt-3 flex gap-2">
-            <input
-              value={testQuery}
-              onChange={(event) => setTestQuery(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === "Enter") void runTest();
-              }}
-              placeholder="输入书名关键词"
-              className="h-10 min-w-0 flex-1 rounded-lg border border-border bg-background px-3 text-sm outline-none focus:border-accent"
-            />
-            <button
-              type="button"
-              disabled={testBusy}
-              onClick={runTest}
-              className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-accent px-4 text-sm font-medium text-white transition-colors hover:bg-accent/90 disabled:opacity-40"
-            >
-              {testBusy ? <RefreshCw className="h-4 w-4 animate-spin" /> : <Search className="h-4 w-4" />}
-              搜索
-            </button>
-          </div>
-          {testError && (
-            <p className="mt-3 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs leading-5 text-rose-600 dark:text-rose-300">
-              {testError}
-            </p>
-          )}
-          {tested && !testError && (
-            <div className="mt-3">
-              {testResults.length === 0 ? (
-                <p className="rounded-lg border border-dashed border-border px-4 py-6 text-center text-xs text-muted">
-                  没有找到匹配的作品
+
+            {!loading && groups.length === 0 && instances.length > 0 && (
+              <div className="rounded-lg border border-dashed border-border px-4 py-3 text-[11px] leading-5 text-muted">
+                还没有分组。在下面任意书源右侧的分组下拉里选「+ 新建分组…」就能建一个；搜索页和发现页可以各自选一个分组，
+                选择会记在本地。校验失败的书源会自动进入「校验失败」分组并被停用。
+              </div>
+            )}
+
+            {loading && instances.length === 0 ? (
+              <div className="rounded-lg border border-border bg-card p-6 text-center text-sm text-muted">加载中…</div>
+            ) : instances.length === 0 ? (
+              <div className="rounded-lg border border-dashed border-border px-6 py-12 text-center">
+                <Globe2 className="mx-auto h-8 w-8 text-muted" />
+                <p className="mt-3 text-sm text-foreground">还没有配置书源</p>
+                <p className="mt-1 text-xs text-muted">用「导入书源」批量导入，或点击「新增书源」粘贴单个开源阅读 3.0 书源。</p>
+              </div>
+            ) : (
+              <div className="space-y-2">
+                {visibleBuckets.map((bucket) => {
+                  const enabledCount = bucket.items.filter((item) => item.enabled).length;
+                  // 「看某一组」时那一组总是展开的；「全部」时按点击的折叠状态。
+                  const open = groupTab !== ALL_GROUPS || openGroups.has(bucket.key);
+                  const failing = bucket.items.filter(
+                    (item) => (health.find((row) => row.instanceId === item.id)?.consecutiveFailures ?? 0) > 0,
+                  ).length;
+                  return (
+                    <section
+                      key={bucket.key || "__ungrouped"}
+                      className="overflow-hidden rounded-lg border border-border bg-card"
+                    >
+                      <div className="flex flex-wrap items-center gap-2 px-3 py-2">
+                        <button
+                          type="button"
+                          onClick={() => toggleBucket(bucket.key)}
+                          aria-expanded={open}
+                          className="flex min-w-[9rem] flex-1 items-center gap-2 text-left"
+                        >
+                          {open ? (
+                            <ChevronDown className="h-4 w-4 shrink-0 text-muted" />
+                          ) : (
+                            <ChevronRight className="h-4 w-4 shrink-0 text-muted" />
+                          )}
+                          <span className="whitespace-nowrap text-sm font-semibold text-foreground">{bucket.label}</span>
+                          <span className="shrink-0 text-[11px] text-muted">
+                            {enabledCount}/{bucket.items.length} 可用
+                          </span>
+                          {bucket.key === "校验失败" && (
+                            <span className="inline-flex shrink-0 items-center gap-1 rounded bg-amber-500/10 px-2 py-0.5 text-[11px] text-amber-600 dark:text-amber-300">
+                              <AlertTriangle className="h-3 w-3" />
+                              自动进组并停用
+                            </span>
+                          )}
+                          {failing > 0 && (
+                            <span className="shrink-0 text-[11px] text-amber-600 dark:text-amber-300">
+                              {failing} 个连续失败
+                            </span>
+                          )}
+                        </button>
+                        {bucket.key !== "" && (
+                          <div className="flex flex-wrap items-center gap-1">
+                            <button
+                              type="button"
+                              disabled={groupBusy === bucket.key}
+                              onClick={() => void toggleGroup(bucket.key, enabledCount)}
+                              className="inline-flex items-center gap-1 rounded border border-border px-2 py-1 text-[11px] text-muted transition hover:border-accent hover:text-accent disabled:opacity-40"
+                            >
+                              {enabledCount === 0 ? (
+                                <PlayCircle className="h-3.5 w-3.5" />
+                              ) : (
+                                <PowerOff className="h-3.5 w-3.5" />
+                              )}
+                              {enabledCount === 0 ? "启用整组" : "停用整组"}
+                            </button>
+                            {bucket.key === "校验失败" && (
+                              <button
+                                type="button"
+                                disabled={groupBusy === bucket.key}
+                                onClick={() => void restoreFailedGroup(bucket.key, bucket.items.length)}
+                                className="inline-flex items-center gap-1 rounded border border-border px-2 py-1 text-[11px] text-muted transition hover:border-accent hover:text-accent disabled:opacity-40"
+                              >
+                                <RefreshCw className="h-3.5 w-3.5" />
+                                恢复并移出
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              disabled={groupBusy === bucket.key}
+                              onClick={() => void renameGroup(bucket.key)}
+                              className="inline-flex items-center gap-1 rounded border border-border px-2 py-1 text-[11px] text-muted transition hover:border-accent hover:text-accent disabled:opacity-40"
+                            >
+                              <Pencil className="h-3.5 w-3.5" />
+                              重命名
+                            </button>
+                            <button
+                              type="button"
+                              disabled={groupBusy === bucket.key}
+                              onClick={() => void dropGroup(bucket.key, bucket.items.length)}
+                              className="inline-flex items-center gap-1 rounded border border-border px-2 py-1 text-[11px] text-muted transition hover:border-rose-400 hover:text-rose-500 disabled:opacity-40"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                              删除分组
+                            </button>
+                          </div>
+                        )}
+                      </div>
+
+                      {open && (
+                        <div className="space-y-2 border-t border-border/60 bg-background/40 p-2">
+                          {bucket.items.length === 0 && (
+                            <p className="px-2 py-3 text-center text-[11px] text-muted">
+                              空分组：用书源行右侧的分组下拉把源放进来
+                            </p>
+                          )}
+                          {bucket.items.map((instance) => {
+                            const descriptor = providerMap.get(instance.provider);
+                            const expanded = openSourceId === instance.id;
+                            const result = verifyResults[instance.id];
+                            return (
+                              <div key={instance.id} className="rounded-lg border border-border/70 bg-card">
+                                <div className="flex flex-wrap items-center gap-2 px-2.5 py-2">
+                                  <button
+                                    type="button"
+                                    onClick={() => setOpenSourceId(expanded ? null : instance.id)}
+                                    className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                                    title="展开详情"
+                                  >
+                                    {expanded ? (
+                                      <ChevronDown className="h-4 w-4 shrink-0 text-muted" />
+                                    ) : (
+                                      <ChevronRight className="h-4 w-4 shrink-0 text-muted" />
+                                    )}
+                                    <span
+                                      className={`truncate text-sm ${
+                                        instance.enabled ? "font-medium text-foreground" : "text-muted line-through"
+                                      }`}
+                                    >
+                                      {instance.name}
+                                    </span>
+                                    <span className="shrink-0 rounded bg-background px-1.5 py-0.5 text-[11px] text-muted">
+                                      {descriptor?.name || instance.provider}
+                                    </span>
+                                    {!instance.enabled && (
+                                      <span className="shrink-0 rounded bg-background px-1.5 py-0.5 text-[11px] text-muted">
+                                        已停用
+                                      </span>
+                                    )}
+                                    {result && (
+                                      <span
+                                        className={`shrink-0 rounded px-1.5 py-0.5 text-[11px] ${
+                                          result.ok
+                                            ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-300"
+                                            : "bg-rose-500/10 text-rose-600 dark:text-rose-300"
+                                        }`}
+                                      >
+                                        {result.ok ? "校验通过" : "校验未通过"}
+                                      </span>
+                                    )}
+                                    {instance.adult && (
+                                      <span className="inline-flex shrink-0 items-center gap-1 rounded bg-rose-500/10 px-1.5 py-0.5 text-[11px] text-rose-600 dark:text-rose-300">
+                                        <ShieldAlert className="h-3 w-3" />
+                                        成人向
+                                      </span>
+                                    )}
+                                  </button>
+                                  <select
+                                    value={instance.group || ""}
+                                    onChange={(event) => void assignGroup(instance, event.target.value)}
+                                    onClick={(event) => event.stopPropagation()}
+                                    title="设置分组"
+                                    className={`max-w-[9rem] rounded px-1.5 py-0.5 text-xs outline-none ${
+                                      instance.group ? "bg-accent/10 text-accent" : "bg-background text-muted"
+                                    }`}
+                                  >
+                                    <option value="">未分组</option>
+                                    {groupNames.map((name) => (
+                                      <option key={name} value={name}>
+                                        {name}
+                                      </option>
+                                    ))}
+                                    <option value="__new__">+ 新建分组…</option>
+                                  </select>
+                                  <div className="flex items-center gap-1">
+                                    <button
+                                      type="button"
+                                      disabled={verifyBusyId === instance.id}
+                                      onClick={() => void handleVerify(instance)}
+                                      title="校验书源"
+                                      className="flex h-8 w-8 items-center justify-center rounded-lg text-muted transition-colors hover:bg-card-hover hover:text-foreground disabled:opacity-40"
+                                    >
+                                      {verifyBusyId === instance.id ? (
+                                        <RefreshCw className="h-4 w-4 animate-spin" />
+                                      ) : (
+                                        <ShieldCheck className="h-4 w-4" />
+                                      )}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => openTest(instance)}
+                                      title="测试搜索"
+                                      className="flex h-8 w-8 items-center justify-center rounded-lg text-muted transition-colors hover:bg-card-hover hover:text-foreground"
+                                    >
+                                      <Search className="h-4 w-4" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => openEdit(instance)}
+                                      title="编辑"
+                                      className="flex h-8 w-8 items-center justify-center rounded-lg text-muted transition-colors hover:bg-card-hover hover:text-foreground"
+                                    >
+                                      <Pencil className="h-4 w-4" />
+                                    </button>
+                                    {deleteId === instance.id ? (
+                                      <button
+                                        type="button"
+                                        disabled={saving}
+                                        onClick={() => void handleDelete(instance.id)}
+                                        className="inline-flex h-8 items-center rounded-lg bg-rose-600 px-2 text-[11px] font-medium text-white transition-colors hover:bg-rose-600/90 disabled:opacity-40"
+                                      >
+                                        确认删除
+                                      </button>
+                                    ) : (
+                                      <button
+                                        type="button"
+                                        onClick={() => setDeleteId(instance.id)}
+                                        title="删除"
+                                        className="flex h-8 w-8 items-center justify-center rounded-lg text-muted transition-colors hover:bg-rose-500/10 hover:text-rose-600"
+                                      >
+                                        <Trash2 className="h-4 w-4" />
+                                      </button>
+                                    )}
+                                  </div>
+                                </div>
+                                {expanded && (
+                                  <div className="space-y-2 border-t border-border/60 px-3 py-2">
+                                    <p className="break-all text-xs text-muted">{instance.baseUrl}</p>
+                                    {descriptor && descriptor.capabilities.length > 0 && (
+                                      <div className="flex flex-wrap gap-1.5">
+                                        {descriptor.capabilities.map((capability) => (
+                                          <span
+                                            key={capability}
+                                            className="rounded border border-border/60 px-1.5 py-0.5 text-[11px] text-muted"
+                                          >
+                                            {CAPABILITY_LABELS[capability] || capability}
+                                          </span>
+                                        ))}
+                                      </div>
+                                    )}
+                                    {result && <VerifyReport result={result} />}
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </section>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+
+          {editingId !== null && (
+            <section className="rounded-lg border border-accent/50 bg-card p-5">
+              <div className="flex items-center justify-between gap-3">
+                <h3 className="text-sm font-semibold text-foreground">
+                  {editingId ? "编辑书源" : "新增书源"}
+                </h3>
+                <button
+                  type="button"
+                  onClick={closeEditor}
+                  aria-label="关闭编辑"
+                  className="flex h-8 w-8 items-center justify-center rounded-lg text-muted transition-colors hover:bg-card-hover hover:text-foreground"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="mt-4 grid gap-4 sm:grid-cols-2">
+                <label className="text-sm text-foreground">
+                  名称
+                  <input
+                    value={form.name}
+                    onChange={(event) => updateForm("name", event.target.value)}
+                    placeholder="例如：我的书源"
+                    className="mt-2 h-10 w-full rounded-lg border border-border bg-background px-3 text-sm outline-none focus:border-accent"
+                  />
+                </label>
+                <label className="text-sm text-foreground">
+                  书源地址（bookSourceUrl）
+                  <input
+                    value={form.baseUrl}
+                    onChange={(event) => updateForm("baseUrl", event.target.value)}
+                    placeholder="https://example.com"
+                    className="mt-2 h-10 w-full rounded-lg border border-border bg-background px-3 text-sm outline-none focus:border-accent"
+                  />
+                </label>
+              </div>
+
+              <div className="mt-5 grid gap-5 sm:grid-cols-2">
+                <Toggle
+                  checked={form.enabled}
+                  onChange={(value) => updateForm("enabled", value)}
+                  label="启用"
+                  description="停用后普通用户无法搜索或阅读该书源。"
+                />
+                <Toggle
+                  checked={form.adult}
+                  onChange={(value) => updateForm("adult", value)}
+                  label="成人向书源"
+                  description="需要同时开启站点设置中的成人向来源开关。"
+                />
+              </div>
+
+              <label className="mt-5 block text-sm text-foreground">
+                分组
+                <input
+                  value={form.group}
+                  onChange={(event) => updateForm("group", event.target.value)}
+                  placeholder="例如：玄幻、都市；留空表示未分组"
+                  list="source-group-options"
+                  className="mt-2 h-10 w-full rounded-lg border border-border bg-background px-3 text-sm outline-none focus:border-accent"
+                />
+                <span className="mt-1 block text-xs text-muted">
+                  搜索和发现页可按分组筛选书源；校验失败的书源会自动归入「校验失败」分组。
+                </span>
+              </label>
+
+              <div className="mt-5 border-t border-border/50 pt-4">
+                <h4 className="text-sm font-medium text-foreground">书源 JSON</h4>
+                <p className="mt-1 text-xs leading-5 text-muted">
+                  粘贴开源阅读 3.0 书源 JSON（含 searchUrl、ruleSearch、ruleToc、ruleContent 等字段）。
                 </p>
-              ) : (
-                <ul className="divide-y divide-border/60 overflow-hidden rounded-lg border border-border">
-                  {testResults.slice(0, 10).map((book, index) => (
-                    <li key={`${book.id}-${index}`} className="flex items-center gap-3 bg-background px-3 py-2.5">
-                      <BookOpen className="h-4 w-4 shrink-0 text-muted" />
-                      <span className="min-w-0 flex-1 truncate text-sm text-foreground">{book.title}</span>
-                      {book.author && <span className="shrink-0 text-xs text-muted">{book.author}</span>}
-                      <span className="shrink-0 rounded bg-card px-2 py-0.5 text-xs text-muted">
-                        {book.type === "comic" ? "漫画" : "小说"}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
+                <textarea
+                  value={form.sourceJson}
+                  onChange={(event) => updateForm("sourceJson", event.target.value)}
+                  placeholder={'{"bookSourceName":"...","bookSourceUrl":"...","bookSourceType":0,"enabled":true,"searchUrl":"...","ruleSearch":{...},"ruleToc":{...},"ruleContent":{...}}'}
+                  rows={8}
+                  className="mt-3 w-full rounded-lg border border-border bg-background px-3 py-2 font-mono text-xs text-foreground outline-none focus:border-accent"
+                />
+              </div>
+
+              <div className="mt-5 flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={closeEditor}
+                  className="inline-flex min-h-10 items-center rounded-lg px-4 text-sm text-muted transition-colors hover:bg-card-hover hover:text-foreground"
+                >
+                  取消
+                </button>
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={handleSave}
+                  className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-accent px-4 text-sm font-medium text-white transition-colors hover:bg-accent/90 disabled:opacity-40"
+                >
+                  {saving ? <RefreshCw className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />}
+                  保存书源
+                </button>
+              </div>
+            </section>
+          )}
+
+          {testId && (
+            <section className="rounded-lg border border-border bg-card p-5">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2">
+                  <Search className="h-4 w-4 text-accent" />
+                  <h3 className="text-sm font-semibold text-foreground">
+                    测试搜索：{instances.find((instance) => instance.id === testId)?.name || ""}
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setTestId(null)}
+                  aria-label="关闭测试"
+                  className="flex h-8 w-8 items-center justify-center rounded-lg text-muted transition-colors hover:bg-card-hover hover:text-foreground"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              <div className="mt-3 flex gap-2">
+                <input
+                  value={testQuery}
+                  onChange={(event) => setTestQuery(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") void runTest();
+                  }}
+                  placeholder="输入书名关键词"
+                  className="h-10 min-w-0 flex-1 rounded-lg border border-border bg-background px-3 text-sm outline-none focus:border-accent"
+                />
+                <button
+                  type="button"
+                  disabled={testBusy}
+                  onClick={runTest}
+                  className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-accent px-4 text-sm font-medium text-white transition-colors hover:bg-accent/90 disabled:opacity-40"
+                >
+                  {testBusy ? <RefreshCw className="h-4 w-4 animate-spin" /> : <Search className="h-4 w-4" />}
+                  搜索
+                </button>
+              </div>
+              {testError && (
+                <p className="mt-3 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs leading-5 text-rose-600 dark:text-rose-300">
+                  {testError}
+                </p>
               )}
+              {tested && !testError && (
+                <div className="mt-3">
+                  {testResults.length === 0 ? (
+                    <p className="rounded-lg border border-dashed border-border px-4 py-6 text-center text-xs text-muted">
+                      没有找到匹配的作品
+                    </p>
+                  ) : (
+                    <ul className="divide-y divide-border/60 overflow-hidden rounded-lg border border-border">
+                      {testResults.slice(0, 10).map((book, index) => (
+                        <li key={`${book.id}-${index}`} className="flex items-center gap-3 bg-background px-3 py-2.5">
+                          <BookOpen className="h-4 w-4 shrink-0 text-muted" />
+                          <span className="min-w-0 flex-1 truncate text-sm text-foreground">{book.title}</span>
+                          {book.author && <span className="shrink-0 text-xs text-muted">{book.author}</span>}
+                          <span className="shrink-0 rounded bg-card px-2 py-0.5 text-xs text-muted">
+                            {book.type === "comic" ? "漫画" : "小说"}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              )}
+            </section>
+          )}
+        </>
+      )}
+
+      {tab === "health" && (
+        <section className="space-y-3">
+          <div className="rounded-lg border border-border bg-card p-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <Activity className="h-4 w-4 text-accent" />
+                <h3 className="text-sm font-semibold text-foreground">搜索健康</h3>
+              </div>
+              <button
+                type="button"
+                disabled={verifyAllBusy || instances.length === 0}
+                onClick={() => void handleVerifyAll()}
+                className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-accent px-4 text-sm font-medium text-white transition-colors hover:bg-accent/90 disabled:opacity-40"
+              >
+                {verifyAllBusy ? <RefreshCw className="h-4 w-4 animate-spin" /> : <ShieldCheck className="h-4 w-4" />}
+                {verifyAllBusy
+                  ? `校验中 ${verifyProgress?.done ?? 0}/${verifyProgress?.total ?? 0}`
+                  : summary.total > 0
+                    ? "重新校验全部"
+                    : "校验全部"}
+              </button>
+            </div>
+            <p className="mt-2 text-xs leading-5 text-muted">
+              一次校验会逐个访问站点、搜索、拉详情与目录，跑完把每个源的结果留在这里。校验未通过的源会自动进入「校验失败」分组并停用；
+              若你确认它其实可用，可以在这张表里单独启用、改分组或重试。
+            </p>
+            <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
+              {([
+                ["本次校验", summary.total, "text-foreground"],
+                ["通过", summary.passed, "text-emerald-600 dark:text-emerald-300"],
+                ["有警告", summary.warned, "text-amber-600 dark:text-amber-300"],
+                ["未通过", summary.failed, "text-rose-600 dark:text-rose-300"],
+              ] as const).map(([label, value, tone]) => (
+                <div key={label} className="rounded-lg border border-border/60 bg-background px-3 py-2">
+                  <div className="text-[11px] text-muted">{label}</div>
+                  <div className={`mt-0.5 text-lg font-semibold ${tone}`}>{value}</div>
+                </div>
+              ))}
+            </div>
+            <p className="mt-2 text-[11px] text-muted/80">
+              {verifyRunAt ? `结果时间 ${formatStamp(verifyRunAt)}` : "还没有校验结果，点右上角跑一遍（全部书源约需几分钟）"}
+            </p>
+            {verifyAllBusy && verifyProgress && verifyProgress.total > 0 && (
+              <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-background">
+                <div
+                  className="h-full rounded-full bg-accent transition-all"
+                  style={{ width: `${Math.round((verifyProgress.done / verifyProgress.total) * 100)}%` }}
+                />
+              </div>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap gap-1">
+              {HEALTH_FILTERS.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setHealthFilter(item.id)}
+                  className={`rounded-full border px-2.5 py-1 text-[11px] transition-colors ${
+                    healthFilter === item.id
+                      ? "border-accent bg-accent/10 text-accent"
+                      : "border-border text-muted hover:text-foreground"
+                  }`}
+                >
+                  {item.label}
+                  <span className="ml-1 text-muted/70">{healthCounts[item.id]}</span>
+                </button>
+              ))}
+            </div>
+            <div className="relative ml-auto">
+              <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted" />
+              <input
+                value={healthQuery}
+                onChange={(event) => setHealthQuery(event.target.value)}
+                placeholder="按名称 / 分组 / 地址筛选"
+                className="h-8 w-56 rounded-lg border border-border bg-background pl-7 pr-2 text-xs text-foreground outline-none focus:border-accent"
+              />
+            </div>
+          </div>
+
+          {loading && instances.length === 0 ? (
+            <div className="rounded-lg border border-border bg-card p-6 text-center text-sm text-muted">加载中…</div>
+          ) : visibleHealthRows.length === 0 ? (
+            <div className="rounded-lg border border-dashed border-border px-6 py-10 text-center text-xs text-muted">
+              {instances.length === 0 ? "还没有配置书源" : "当前筛选下没有书源"}
+            </div>
+          ) : (
+            <div className="space-y-2">
+              {visibleHealthRows.map(({ instance, result, record, status }) => {
+                const meta = STATUS_META[status];
+                const expanded = verifyOpenId === instance.id;
+                const failedStep = result?.steps.find((step) => !step.ok && !step.skipped) || null;
+                const warnedStep = result?.steps.find((step) => step.warning) || null;
+                const note = failedStep
+                  ? `${failedStep.name}：${failedStep.message || "失败"}`
+                  : warnedStep
+                    ? `${warnedStep.name}：${warnedStep.message || "无结果"}`
+                    : record?.lastError || "";
+                return (
+                  <div key={instance.id} className="rounded-lg border border-border bg-card">
+                    <div className="flex flex-wrap items-center gap-2 px-3 py-2">
+                      <button
+                        type="button"
+                        onClick={() => setVerifyOpenId(expanded ? null : instance.id)}
+                        aria-expanded={expanded}
+                        className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1 text-left"
+                      >
+                        {expanded ? (
+                          <ChevronDown className="h-4 w-4 shrink-0 text-muted" />
+                        ) : (
+                          <ChevronRight className="h-4 w-4 shrink-0 text-muted" />
+                        )}
+                        <span
+                          className={`max-w-[42%] truncate text-sm ${
+                            instance.enabled ? "font-medium text-foreground" : "text-muted line-through"
+                          }`}
+                        >
+                          {instance.name}
+                        </span>
+                        <span className={`shrink-0 rounded px-1.5 py-0.5 text-[11px] ${meta.className}`}>
+                          {meta.label}
+                        </span>
+                        {result && <span className="shrink-0 text-[11px] text-muted">{result.score} 分</span>}
+                        {!instance.enabled && (
+                          <span className="shrink-0 text-[11px] text-muted/70">已停用</span>
+                        )}
+                      </button>
+                      <div className="flex flex-wrap items-center gap-1">
+                        <select
+                          value={instance.group || ""}
+                          onChange={(event) => void assignGroup(instance, event.target.value)}
+                          title="设置分组"
+                          className={`max-w-[8rem] rounded px-1.5 py-0.5 text-[11px] outline-none ${
+                            instance.group ? "bg-accent/10 text-accent" : "bg-background text-muted"
+                          }`}
+                        >
+                          <option value="">未分组</option>
+                          {groupNames.map((name) => (
+                            <option key={name} value={name}>
+                              {name}
+                            </option>
+                          ))}
+                          <option value="__new__">+ 新建分组…</option>
+                        </select>
+                        <button
+                          type="button"
+                          disabled={verifyBusyId === instance.id}
+                          onClick={() => void handleVerify(instance)}
+                          title="重新校验这一个书源"
+                          className="inline-flex items-center gap-1 rounded border border-border px-2 py-1 text-[11px] text-muted transition hover:border-accent hover:text-accent disabled:opacity-40"
+                        >
+                          {verifyBusyId === instance.id ? (
+                            <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <ShieldCheck className="h-3.5 w-3.5" />
+                          )}
+                          校验
+                        </button>
+                        <button
+                          type="button"
+                          disabled={toggleBusyId === instance.id}
+                          onClick={() => void toggleSource(instance)}
+                          title={instance.enabled ? "停用该书源" : "启用该书源"}
+                          className="inline-flex items-center gap-1 rounded border border-border px-2 py-1 text-[11px] text-muted transition hover:border-accent hover:text-accent disabled:opacity-40"
+                        >
+                          {toggleBusyId === instance.id ? (
+                            <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                          ) : instance.enabled ? (
+                            <PowerOff className="h-3.5 w-3.5" />
+                          ) : (
+                            <PlayCircle className="h-3.5 w-3.5" />
+                          )}
+                          {instance.enabled ? "停用" : "启用"}
+                        </button>
+                        {record && record.consecutiveFailures > 0 && (
+                          <button
+                            type="button"
+                            disabled={groupBusy === instance.id}
+                            onClick={() => void reviveSource(record)}
+                            title="清空连续失败记录，让它重新参与搜索"
+                            className="inline-flex items-center gap-1 rounded border border-border px-2 py-1 text-[11px] text-muted transition hover:border-accent hover:text-accent disabled:opacity-40"
+                          >
+                            <RefreshCw className="h-3.5 w-3.5" />
+                            重置健康度
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => openEdit(instance)}
+                          title="编辑书源规则"
+                          className="inline-flex items-center gap-1 rounded border border-border px-2 py-1 text-[11px] text-muted transition hover:border-accent hover:text-accent"
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                          编辑
+                        </button>
+                      </div>
+                    </div>
+                    {(record?.parked || (record?.consecutiveFailures ?? 0) > 0 || (note && !expanded)) && (
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 px-3 pb-2 text-[11px] leading-5">
+                        {record && record.consecutiveFailures > 0 && (
+                          <span className="shrink-0 text-amber-600 dark:text-amber-300">
+                            连续失败 {record.consecutiveFailures} 次
+                          </span>
+                        )}
+                        {record?.parked && (
+                          <span className="shrink-0 rounded bg-rose-500/10 px-1.5 py-0.5 text-rose-600 dark:text-rose-300">
+                            已暂停搜索
+                          </span>
+                        )}
+                        {note && !expanded && (
+                          <span className="min-w-0 flex-1 truncate text-muted/80">{note}</span>
+                        )}
+                      </div>
+                    )}
+                    {expanded && (
+                      <div className="space-y-2 border-t border-border/60 px-3 py-2">
+                        <p className="break-all text-xs text-muted">{instance.baseUrl}</p>
+                        {record && (
+                          <p className="text-[11px] leading-5 text-muted">
+                            搜索成功 {record.success} 次 · 失败 {record.failure} 次
+                            {record.avgLatencyMs ? ` · 平均 ${Math.round(record.avgLatencyMs)}ms` : ""}
+                            {record.lastOkAt ? ` · 最近成功 ${formatStamp(record.lastOkAt)}` : ""}
+                            {record.lastFailAt ? ` · 最近失败 ${formatStamp(record.lastFailAt)}` : ""}
+                          </p>
+                        )}
+                        {result ? (
+                          <VerifyReport result={result} />
+                        ) : (
+                          <p className="rounded-lg border border-dashed border-border px-3 py-4 text-center text-[11px] text-muted">
+                            这个源还没有校验结果，点上面的「校验」或右上角「校验全部」
+                          </p>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           )}
         </section>
@@ -929,350 +1684,6 @@ export function SourceManagementPanel() {
           ),
         )}
       </datalist>
-
-      <section id="src-list" className="scroll-mt-16 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <h3 className="text-sm font-semibold text-foreground">已配置书源（{instances.length}）</h3>
-          <div className="flex flex-wrap items-center gap-2">
-            {buckets.length > 1 && (
-              <select
-                value={groupTab}
-                onChange={(event) => setGroupTab(event.target.value)}
-                aria-label="只看某个分组"
-                className="h-10 rounded-lg border border-border bg-background px-2 text-xs text-foreground outline-none"
-              >
-                <option value={ALL_GROUPS}>全部分组（{instances.length}）</option>
-                {buckets.map((bucket) => (
-                  <option key={bucket.key || "__ungrouped"} value={bucket.key}>
-                    {bucket.label}（{bucket.items.length}）
-                  </option>
-                ))}
-              </select>
-            )}
-            <button
-              type="button"
-              onClick={() => void createGroup()}
-              className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-border px-3 text-sm text-foreground transition-colors hover:bg-card-hover"
-            >
-              <Layers3 className="h-4 w-4" />
-              新建分组
-            </button>
-            <button
-              type="button"
-              disabled={verifyAllBusy || instances.length === 0}
-              onClick={() => void handleVerifyAll()}
-              className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-border px-4 text-sm text-foreground transition-colors hover:bg-card-hover disabled:opacity-40"
-            >
-              {verifyAllBusy ? <RefreshCw className="h-4 w-4 animate-spin" /> : <ShieldCheck className="h-4 w-4" />}
-              校验全部
-            </button>
-            <button
-              type="button"
-              onClick={openNew}
-              className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-accent px-4 text-sm font-medium text-white transition-colors hover:bg-accent/90"
-            >
-              <Plus className="h-4 w-4" />
-              新增书源
-            </button>
-          </div>
-        </div>
-
-        {!loading && groups.length === 0 && instances.length > 0 && (
-          <div className="rounded-lg border border-dashed border-border px-4 py-3 text-[11px] leading-5 text-muted">
-            还没有分组。在下面任意书源右侧的分组下拉里选「+ 新建分组…」就能建一个；搜索页和发现页可以各自选一个分组，
-            选择会记在本地。校验失败的书源会自动进入「校验失败」分组并被停用。
-          </div>
-        )}
-
-        {health.filter((row) => row.consecutiveFailures > 0).length > 0 && (
-          <div className="rounded-lg border border-border bg-card p-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h4 className="inline-flex items-center gap-2 text-sm font-semibold text-foreground">
-                <Activity className="h-4 w-4 text-accent" />
-                搜索健康度
-              </h4>
-              <p className="text-[11px] text-muted">连续失败 3 次的源会暂时跳过，重新校验或重置后恢复</p>
-            </div>
-            <ul className="mt-2 divide-y divide-border/60">
-              {health
-                .filter((row) => row.consecutiveFailures > 0)
-                .slice(0, 8)
-                .map((row) => (
-                  <li key={row.instanceId} className="flex flex-wrap items-center gap-2 py-2">
-                    <span className="text-sm text-foreground">{row.name}</span>
-                    {row.group && <span className="rounded bg-background px-2 py-0.5 text-[11px] text-muted">{row.group}</span>}
-                    <span className="text-[11px] text-amber-600 dark:text-amber-300">连续失败 {row.consecutiveFailures} 次</span>
-                    {row.parked && (
-                      <span className="rounded bg-rose-500/10 px-2 py-0.5 text-[11px] text-rose-600 dark:text-rose-300">已暂停参与搜索</span>
-                    )}
-                    {row.lastError && <span className="min-w-0 flex-1 truncate text-[11px] text-muted/70">{row.lastError}</span>}
-                    <button
-                      type="button"
-                      disabled={groupBusy === row.instanceId}
-                      onClick={() => void reviveSource(row)}
-                      className="ml-auto inline-flex items-center gap-1 rounded border border-border px-2 py-1 text-[11px] text-muted transition hover:border-accent hover:text-accent disabled:opacity-40"
-                    >
-                      <RefreshCw className="h-3.5 w-3.5" />
-                      重置
-                    </button>
-                  </li>
-                ))}
-            </ul>
-          </div>
-        )}
-
-        {loading && instances.length === 0 ? (
-          <div className="rounded-lg border border-border bg-card p-6 text-center text-sm text-muted">加载中…</div>
-        ) : instances.length === 0 ? (
-          <div className="rounded-lg border border-dashed border-border px-6 py-12 text-center">
-            <Globe2 className="mx-auto h-8 w-8 text-muted" />
-            <p className="mt-3 text-sm text-foreground">还没有配置书源</p>
-            <p className="mt-1 text-xs text-muted">用上方「导入书源」批量导入，或点击「新增书源」粘贴单个开源阅读 3.0 书源。</p>
-          </div>
-        ) : (
-          <div className="space-y-2">
-            {visibleBuckets.map((bucket) => {
-              const enabledCount = bucket.items.filter((item) => item.enabled).length;
-              // 「看某一组」时那一组总是展开的；「全部」时按点击的折叠状态。
-              const open = groupTab !== ALL_GROUPS || openGroups.has(bucket.key);
-              const failing = bucket.items.filter(
-                (item) => (health.find((row) => row.instanceId === item.id)?.consecutiveFailures ?? 0) > 0,
-              ).length;
-              return (
-                <section
-                  key={bucket.key || "__ungrouped"}
-                  className="overflow-hidden rounded-lg border border-border bg-card"
-                >
-                  <div className="flex flex-wrap items-center gap-2 px-3 py-2">
-                    <button
-                      type="button"
-                      onClick={() => toggleBucket(bucket.key)}
-                      className="flex min-w-[9rem] flex-1 items-center gap-2 text-left"
-                    >
-                      {open ? (
-                        <ChevronDown className="h-4 w-4 shrink-0 text-muted" />
-                      ) : (
-                        <ChevronRight className="h-4 w-4 shrink-0 text-muted" />
-                      )}
-                      <span className="whitespace-nowrap text-sm font-semibold text-foreground">{bucket.label}</span>
-                      <span className="shrink-0 text-[11px] text-muted">
-                        {enabledCount}/{bucket.items.length} 可用
-                      </span>
-                      {bucket.key === "校验失败" && (
-                        <span className="inline-flex shrink-0 items-center gap-1 rounded bg-amber-500/10 px-2 py-0.5 text-[11px] text-amber-600 dark:text-amber-300">
-                          <AlertTriangle className="h-3 w-3" />
-                          自动进组并停用
-                        </span>
-                      )}
-                      {failing > 0 && (
-                        <span className="shrink-0 text-[11px] text-amber-600 dark:text-amber-300">
-                          {failing} 个连续失败
-                        </span>
-                      )}
-                    </button>
-                    {bucket.key !== "" && (
-                      <div className="flex flex-wrap items-center gap-1">
-                        <button
-                          type="button"
-                          disabled={groupBusy === bucket.key}
-                          onClick={() => void toggleGroup(bucket.key, enabledCount)}
-                          className="inline-flex items-center gap-1 rounded border border-border px-2 py-1 text-[11px] text-muted transition hover:border-accent hover:text-accent disabled:opacity-40"
-                        >
-                          {enabledCount === 0 ? (
-                            <PlayCircle className="h-3.5 w-3.5" />
-                          ) : (
-                            <PowerOff className="h-3.5 w-3.5" />
-                          )}
-                          {enabledCount === 0 ? "启用整组" : "停用整组"}
-                        </button>
-                        {bucket.key === "校验失败" && (
-                          <button
-                            type="button"
-                            disabled={groupBusy === bucket.key}
-                            onClick={() => void restoreFailedGroup(bucket.key, bucket.items.length)}
-                            className="inline-flex items-center gap-1 rounded border border-border px-2 py-1 text-[11px] text-muted transition hover:border-accent hover:text-accent disabled:opacity-40"
-                          >
-                            <RefreshCw className="h-3.5 w-3.5" />
-                            恢复并移出
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          disabled={groupBusy === bucket.key}
-                          onClick={() => void renameGroup(bucket.key)}
-                          className="inline-flex items-center gap-1 rounded border border-border px-2 py-1 text-[11px] text-muted transition hover:border-accent hover:text-accent disabled:opacity-40"
-                        >
-                          <Pencil className="h-3.5 w-3.5" />
-                          重命名
-                        </button>
-                        <button
-                          type="button"
-                          disabled={groupBusy === bucket.key}
-                          onClick={() => void dropGroup(bucket.key, bucket.items.length)}
-                          className="inline-flex items-center gap-1 rounded border border-border px-2 py-1 text-[11px] text-muted transition hover:border-rose-400 hover:text-rose-500 disabled:opacity-40"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                          删除分组
-                        </button>
-                      </div>
-                    )}
-                  </div>
-
-                  {open && (
-                    <div className="space-y-2 border-t border-border/60 bg-background/40 p-2">
-                      {bucket.items.map((instance) => {
-                        const descriptor = providerMap.get(instance.provider);
-                        const expanded = openSourceId === instance.id;
-                        return (
-                          <div key={instance.id} className="rounded-lg border border-border/70 bg-card">
-                            <div className="flex flex-wrap items-center gap-2 px-2.5 py-2">
-                              <button
-                                type="button"
-                                onClick={() => setOpenSourceId(expanded ? null : instance.id)}
-                                className="flex min-w-0 flex-1 items-center gap-2 text-left"
-                                title="展开详情"
-                              >
-                                {expanded ? (
-                                  <ChevronDown className="h-4 w-4 shrink-0 text-muted" />
-                                ) : (
-                                  <ChevronRight className="h-4 w-4 shrink-0 text-muted" />
-                                )}
-                                <span
-                                  className={`truncate text-sm ${
-                                    instance.enabled ? "font-medium text-foreground" : "text-muted line-through"
-                                  }`}
-                                >
-                                  {instance.name}
-                                </span>
-                                <span className="shrink-0 rounded bg-background px-1.5 py-0.5 text-[11px] text-muted">
-                                  {descriptor?.name || instance.provider}
-                                </span>
-                                {!instance.enabled && (
-                                  <span className="shrink-0 rounded bg-background px-1.5 py-0.5 text-[11px] text-muted">
-                                    已停用
-                                  </span>
-                                )}
-                                {instance.adult && (
-                                  <span className="inline-flex shrink-0 items-center gap-1 rounded bg-rose-500/10 px-1.5 py-0.5 text-[11px] text-rose-600 dark:text-rose-300">
-                                    <ShieldAlert className="h-3 w-3" />
-                                    成人向
-                                  </span>
-                                )}
-                              </button>
-                              <select
-                                value={instance.group || ""}
-                                onChange={(event) => void assignGroup(instance, event.target.value)}
-                                onClick={(event) => event.stopPropagation()}
-                                title="设置分组"
-                                className={`max-w-[9rem] rounded px-1.5 py-0.5 text-xs outline-none ${
-                                  instance.group ? "bg-accent/10 text-accent" : "bg-background text-muted"
-                                }`}
-                              >
-                                <option value="">未分组</option>
-                                {groupNames.map((name) => (
-                                  <option key={name} value={name}>
-                                    {name}
-                                  </option>
-                                ))}
-                                <option value="__new__">+ 新建分组…</option>
-                              </select>
-                              <div className="flex items-center gap-1">
-                                <button
-                                  type="button"
-                                  disabled={verifyBusyId === instance.id}
-                                  onClick={() => void handleVerify(instance)}
-                                  title="校验书源"
-                                  className="flex h-8 w-8 items-center justify-center rounded-lg text-muted transition-colors hover:bg-card-hover hover:text-foreground disabled:opacity-40"
-                                >
-                                  {verifyBusyId === instance.id ? (
-                                    <RefreshCw className="h-4 w-4 animate-spin" />
-                                  ) : (
-                                    <ShieldCheck className="h-4 w-4" />
-                                  )}
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => openTest(instance)}
-                                  title="测试搜索"
-                                  className="flex h-8 w-8 items-center justify-center rounded-lg text-muted transition-colors hover:bg-card-hover hover:text-foreground"
-                                >
-                                  <Search className="h-4 w-4" />
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => openEdit(instance)}
-                                  title="编辑"
-                                  className="flex h-8 w-8 items-center justify-center rounded-lg text-muted transition-colors hover:bg-card-hover hover:text-foreground"
-                                >
-                                  <Pencil className="h-4 w-4" />
-                                </button>
-                                {deleteId === instance.id ? (
-                                  <button
-                                    type="button"
-                                    disabled={saving}
-                                    onClick={() => void handleDelete(instance.id)}
-                                    className="inline-flex h-8 items-center rounded-lg bg-rose-600 px-2 text-[11px] font-medium text-white transition-colors hover:bg-rose-600/90 disabled:opacity-40"
-                                  >
-                                    确认删除
-                                  </button>
-                                ) : (
-                                  <button
-                                    type="button"
-                                    onClick={() => setDeleteId(instance.id)}
-                                    title="删除"
-                                    className="flex h-8 w-8 items-center justify-center rounded-lg text-muted transition-colors hover:bg-rose-500/10 hover:text-rose-600"
-                                  >
-                                    <Trash2 className="h-4 w-4" />
-                                  </button>
-                                )}
-                              </div>
-                            </div>
-                            {expanded && (
-                              <div className="space-y-2 border-t border-border/60 px-3 py-2">
-                                <p className="break-all text-xs text-muted">{instance.baseUrl}</p>
-                                {descriptor && descriptor.capabilities.length > 0 && (
-                                  <div className="flex flex-wrap gap-1.5">
-                                    {descriptor.capabilities.map((capability) => (
-                                      <span
-                                        key={capability}
-                                        className="rounded border border-border/60 px-1.5 py-0.5 text-[11px] text-muted"
-                                      >
-                                        {CAPABILITY_LABELS[capability] || capability}
-                                      </span>
-                                    ))}
-                                  </div>
-                                )}
-                                {verifyResults[instance.id] && (
-                                  <div>
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        setVerifyOpenId(verifyOpenId === instance.id ? null : instance.id)
-                                      }
-                                      className="text-xs text-muted transition-colors hover:text-accent"
-                                    >
-                                      {verifyOpenId === instance.id
-                                        ? "收起校验报告"
-                                        : `查看校验报告（${verifyResults[instance.id].score} 分 · ${
-                                            verifyResults[instance.id].ok ? "通过" : "未通过"
-                                          }）`}
-                                    </button>
-                                    {verifyOpenId === instance.id && <VerifyReport result={verifyResults[instance.id]} />}
-                                  </div>
-                                )}
-                              </div>
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-                </section>
-              );
-            })}
-          </div>
-        )}
-      </section>
     </div>
   );
 }
