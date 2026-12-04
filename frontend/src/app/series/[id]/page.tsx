@@ -123,6 +123,7 @@ export default function SeriesDetailPage() {
   const [manageStructure, setManageStructure] = useState(false);
   const [showScraper, setShowScraper] = useState(false);
   const [draftItems, setDraftItems] = useState<Record<string, { sectionId: string; sortIndex: number }>>({});
+  const [draftOrder, setDraftOrder] = useState<string[]>([]);
   const [chapterBatchMode, setChapterBatchMode] = useState(false);
   const [selectedChapterIds, setSelectedChapterIds] = useState<Set<string>>(new Set());
   const lastSelectedChapterIdRef = useRef<string | null>(null);
@@ -143,6 +144,11 @@ export default function SeriesDetailPage() {
         draft[item.comic.id] = { sectionId: item.sectionId || "", sortIndex: item.sortIndex };
       });
       setDraftItems(draft);
+      setDraftOrder(
+        [...data.unsectioned, ...data.sections.flatMap((section) => section.items)]
+          .sort((a, b) => a.sortIndex - b.sortIndex)
+          .map((item) => item.comic.id),
+      );
     } catch (err) {
       setError(err instanceof Error ? err.message : "作品加载失败");
     } finally {
@@ -158,17 +164,42 @@ export default function SeriesDetailPage() {
     localStorage.setItem("series:itemView", viewMode);
   }, [viewMode]);
 
+  // 渲染顺序以 draftOrder 为准：此前直接按服务端 sortIndex 渲染，
+  // 结构调整时点上下移只改了草稿、界面顺序不变，看起来就是「点了没反应」。
   const allItems = useMemo(() => {
     if (!detail) return [];
-    return [...detail.unsectioned, ...detail.sections.flatMap((section) => section.items)]
-      .sort((a, b) => a.sortIndex - b.sortIndex);
-  }, [detail]);
+    const raw = [...detail.unsectioned, ...detail.sections.flatMap((section) => section.items)];
+    if (draftOrder.length === 0) return raw.sort((a, b) => a.sortIndex - b.sortIndex);
+    const position = new Map<string, number>(draftOrder.map((comicId, index) => [comicId, index]));
+    return raw
+      .map((item, index) => ({ item, index }))
+      .sort((a, b) => {
+        const pa = position.get(a.item.comic.id);
+        const pb = position.get(b.item.comic.id);
+        if (pa !== undefined || pb !== undefined) {
+          return (pa ?? Number.MAX_SAFE_INTEGER) - (pb ?? Number.MAX_SAFE_INTEGER);
+        }
+        return a.index - b.index;
+      })
+      .map((entry) => entry.item);
+  }, [detail, draftOrder]);
+
+  const sectionIdOfItem = useCallback(
+    (item: SeriesItem) => draftItems[item.comic.id]?.sectionId ?? item.sectionId ?? "",
+    [draftItems],
+  );
 
   const visibleItems = useMemo(() => {
-    if (!detail || activeSection === "all") return allItems;
-    if (activeSection === "unsectioned") return detail.unsectioned;
-    return detail.sections.find((section) => section.id === activeSection)?.items || [];
-  }, [activeSection, allItems, detail]);
+    if (!detail) return [];
+    if (activeSection === "all") return allItems;
+    return allItems.filter((item) => {
+      const sectionId = sectionIdOfItem(item);
+      return activeSection === "unsectioned" ? sectionId === "" : sectionId === activeSection;
+    });
+  }, [activeSection, allItems, detail, sectionIdOfItem]);
+
+  // 结构编辑时强制走列表视图：网格卡片里只有分季下拉、没有上下移按钮
+  const gridMode = viewMode === "grid" && !manageStructure;
 
   const continueItem = useMemo(() => {
     const inProgress = allItems.find((item) => itemProgress(item) > 0 && !isFinished(item));
@@ -432,17 +463,39 @@ export default function SeriesDetailPage() {
   }, []);
 
   const moveDraft = (comicId: string, direction: -1 | 1) => {
-    const ordered = [...visibleItems].sort((a, b) => (draftItems[a.comic.id]?.sortIndex ?? a.sortIndex) - (draftItems[b.comic.id]?.sortIndex ?? b.sortIndex));
-    const index = ordered.findIndex((item) => item.comic.id === comicId);
+    const visibleIds = visibleItems.map((item) => item.comic.id);
+    const index = visibleIds.indexOf(comicId);
     const target = index + direction;
-    if (index < 0 || target < 0 || target >= ordered.length) return;
-    const current = ordered[index];
-    const other = ordered[target];
-    setDraftItems((previous) => ({
-      ...previous,
-      [current.comic.id]: { ...(previous[current.comic.id] || { sectionId: current.sectionId || "" }), sortIndex: previous[other.comic.id]?.sortIndex ?? other.sortIndex },
-      [other.comic.id]: { ...(previous[other.comic.id] || { sectionId: other.sectionId || "" }), sortIndex: previous[current.comic.id]?.sortIndex ?? current.sortIndex },
-    }));
+    if (index < 0 || target < 0 || target >= visibleIds.length) return;
+    const otherId = visibleIds[target];
+    const order = draftOrder.length > 0 ? [...draftOrder] : allItems.map((item) => item.comic.id);
+    const from = order.indexOf(comicId);
+    const to = order.indexOf(otherId);
+    if (from < 0 || to < 0) return;
+    order[from] = otherId;
+    order[to] = comicId;
+    setDraftOrder(order);
+  };
+
+  const resetStructureDraft = () => {
+    if (!detail) return;
+    const items = [...detail.unsectioned, ...detail.sections.flatMap((section) => section.items)].sort((a, b) => a.sortIndex - b.sortIndex);
+    const draft: Record<string, { sectionId: string; sortIndex: number }> = {};
+    items.forEach((item) => {
+      draft[item.comic.id] = { sectionId: item.sectionId || "", sortIndex: item.sortIndex };
+    });
+    setDraftItems(draft);
+    setDraftOrder(items.map((item) => item.comic.id));
+  };
+
+  const toggleStructureMode = () => {
+    if (!manageStructure) resetStructureDraft();
+    setManageStructure(!manageStructure);
+  };
+
+  const cancelStructure = () => {
+    resetStructureDraft();
+    setManageStructure(false);
   };
 
   const saveTitle = async () => {
@@ -470,14 +523,16 @@ export default function SeriesDetailPage() {
 
   const saveStructure = async () => {
     if (!detail) return;
+    const known = new Set(allItems.map((item) => item.comic.id));
+    const sequence = (draftOrder.length > 0 ? draftOrder : allItems.map((item) => item.comic.id)).filter((comicId) => known.has(comicId));
     setBusy(true);
     try {
       await updateSeriesStructure(
         detail.series.id,
-        allItems.map((item) => ({
-          comicId: item.comic.id,
-          sectionId: draftItems[item.comic.id]?.sectionId || undefined,
-          sortIndex: draftItems[item.comic.id]?.sortIndex ?? item.sortIndex,
+        sequence.map((comicId, index) => ({
+          comicId,
+          sectionId: draftItems[comicId]?.sectionId || undefined,
+          sortIndex: index,
         })),
       );
       await load();
@@ -805,7 +860,7 @@ export default function SeriesDetailPage() {
               </div>
 
               <div className="mt-5 flex flex-wrap gap-2">
-                {series.canManage && <button onClick={() => setManageStructure((value) => !value)} className="flex h-10 items-center gap-2 rounded-xl border border-border px-4 text-sm text-foreground hover:bg-background"><Layers3 className="h-4 w-4" />调整结构</button>}
+                {series.canManage && <button onClick={toggleStructureMode} className="flex h-10 items-center gap-2 rounded-xl border border-border px-4 text-sm text-foreground hover:bg-background"><Layers3 className="h-4 w-4" />调整结构</button>}
                 {isAdmin && <button onClick={() => setShowScraper(true)} className="flex h-10 items-center gap-2 rounded-xl border border-border px-4 text-sm text-foreground hover:bg-background"><Sparkles className="h-4 w-4 text-purple-400" />刮削元数据</button>}
                 {series.canManage && <button onClick={toggleLock} disabled={busy} className="flex h-10 items-center gap-2 rounded-xl border border-border px-4 text-sm text-muted hover:text-foreground">{series.manualLocked ? <Unlock className="h-4 w-4" /> : <Lock className="h-4 w-4" />}{series.manualLocked ? "恢复自动" : "锁定结构"}</button>}
                 {series.canManage && <button onClick={handleRedetect} disabled={busy || series.manualLocked} className="flex h-10 items-center gap-2 rounded-xl border border-border px-4 text-sm text-muted hover:text-foreground disabled:opacity-40"><RefreshCw className={`h-4 w-4 ${busy ? "animate-spin" : ""}`} />重新识别</button>}
@@ -1042,7 +1097,7 @@ export default function SeriesDetailPage() {
         {manageStructure && (
           <div className="mt-5 flex items-center justify-between rounded-2xl border border-accent/30 bg-accent/5 px-4 py-3">
             <div><p className="text-sm font-medium text-foreground">结构管理模式</p><p className="text-xs text-muted">可调整季归属与顺序；保存后自动锁定，后续扫描不会覆盖。</p></div>
-            <div className="flex gap-2"><button onClick={() => setManageStructure(false)} className="rounded-lg px-3 py-2 text-sm text-muted">取消</button><button onClick={saveStructure} disabled={busy} className="flex items-center gap-1.5 rounded-lg bg-accent px-3 py-2 text-sm text-white"><Check className="h-4 w-4" />保存结构</button></div>
+            <div className="flex gap-2"><button onClick={cancelStructure} className="rounded-lg px-3 py-2 text-sm text-muted">取消</button><button onClick={saveStructure} disabled={busy} className="flex items-center gap-1.5 rounded-lg bg-accent px-3 py-2 text-sm text-white"><Check className="h-4 w-4" />保存结构</button></div>
           </div>
         )}
 
@@ -1114,7 +1169,7 @@ export default function SeriesDetailPage() {
               </div>
             )}
           </div>
-          <div className={viewMode === "grid" ? "grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5" : "space-y-2"}>
+          <div className={gridMode ? "grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5" : "space-y-2"}>
             {visibleItems.map((item, index) => {
               const progress = itemProgress(item);
               const finished = isFinished(item);
@@ -1124,7 +1179,7 @@ export default function SeriesDetailPage() {
               const formatSummary = item.formats && item.formats.length > 1
                 ? `${item.formats[0]} +${item.formats.length - 1}`
                 : (item.format || "");
-              if (viewMode === "grid") {
+              if (gridMode) {
                 return (
                   <div
                     key={item.comic.id}

@@ -1319,6 +1319,60 @@ func SetSeriesItemStructure(seriesID, comicID, sectionID string, sortIndex int) 
 	return nil
 }
 
+// NormalizeSeriesItemOrder 按给定顺序把这一个系列的所有条目 sortIndex 重排为 0..n-1。
+// orderedComicIDs 是客户端当前的展示顺序；不在列表里的条目按原顺序排到其后。
+// 历史数据里存在大量 sortIndex 重复（例如全是 0），只交换两个相等的值等于没有交换，
+// 所以保存结构时必须做一次归一化，否则「调整顺序」永远不会生效。
+func NormalizeSeriesItemOrder(seriesID string, orderedComicIDs []string) error {
+	rows, err := db.Query(`SELECT "comicId" FROM "ComicSeriesItem" WHERE "seriesId" = ? ORDER BY "sortIndex", "comicId"`, seriesID)
+	if err != nil {
+		return err
+	}
+	existing := []string{}
+	seen := map[string]bool{}
+	for rows.Next() {
+		var comicID string
+		if err := rows.Scan(&comicID); err != nil {
+			rows.Close()
+			return err
+		}
+		existing = append(existing, comicID)
+		seen[comicID] = true
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+
+	ordered := []string{}
+	inList := map[string]bool{}
+	for _, comicID := range orderedComicIDs {
+		if comicID == "" || inList[comicID] || !seen[comicID] {
+			continue
+		}
+		ordered = append(ordered, comicID)
+		inList[comicID] = true
+	}
+	for _, comicID := range existing {
+		if !inList[comicID] {
+			ordered = append(ordered, comicID)
+			inList[comicID] = true
+		}
+	}
+
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for i, comicID := range ordered {
+		if _, err := tx.Exec(`UPDATE "ComicSeriesItem" SET "sortIndex" = ? WHERE "seriesId" = ? AND "comicId" = ?`, i, seriesID, comicID); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
 func SortSeriesDetail(detail *SeriesDetail) {
 	if detail == nil {
 		return

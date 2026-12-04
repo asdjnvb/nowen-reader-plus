@@ -282,6 +282,16 @@ func (h *SeriesHandler) UpdateStructure(c *gin.Context) {
 			return
 		}
 	}
+	// 以请求里的顺序为准重排 0..n-1：历史数据里 sortIndex 往往有重复值，
+	// 不去重排的话客户端交换两个相同值等于没交换，顺序永远不会变化。
+	ordered := make([]string, 0, len(body.Items))
+	for _, item := range body.Items {
+		ordered = append(ordered, item.ComicID)
+	}
+	if err := store.NormalizeSeriesItemOrder(c.Param("id"), ordered); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to normalize series order"})
+		return
+	}
 	locked := true
 	_ = store.UpdateSeries(c.Param("id"), "", "", &locked)
 	_ = store.TouchSeries(c.Param("id"))
