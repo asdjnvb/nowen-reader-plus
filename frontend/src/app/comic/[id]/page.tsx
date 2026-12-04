@@ -790,6 +790,125 @@ export default function ComicDetailPage() {
     }
   }, [comicId, router, t, deleteFilesOption]);
 
+  // 元数据操作按钮（编辑 / 翻译 / AI 系列）：渲染在元数据卡片底部，与「数据来源」同一行靠右
+  const metadataActions =
+    !editingMetadata && canManage ? (
+      <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+        <button
+          onClick={startEditMetadata}
+          className="flex items-center gap-1 rounded-md border border-border/40 bg-card/50 px-1.5 py-0.5 text-[10px] font-medium text-muted transition-all hover:text-foreground hover:border-border"
+          title={t.metadata?.editMetadata || "Edit"}
+        >
+          <Pencil className="h-3 w-3" />
+          <span>{t.metadata?.editMetadata || "Edit"}</span>
+        </button>
+        <div className="relative">
+          <div className="flex items-center gap-0">
+            <button
+              onClick={() => handleTranslateMetadata()}
+              disabled={metadataTranslating}
+              className="flex items-center gap-1 rounded-l-md border border-r-0 border-border/40 bg-card/50 px-1.5 py-0.5 text-[10px] font-medium text-muted transition-all hover:text-foreground hover:border-border disabled:opacity-50 disabled:pointer-events-none"
+              title={t.metadata?.translateMetadata || "Translate Metadata"}
+            >
+              <Languages className="h-3 w-3" />
+              <span>{metadataTranslating ? (t.metadata?.translatingMetadata || "Translating...") : (lastTranslateEngine ? `${t.metadata?.translateMetadata || "Translate"} (${lastTranslateEngine})` : (t.metadata?.translateMetadata || "Translate"))}</span>
+            </button>
+            <button
+              onClick={() => setShowEngineMenu(!showEngineMenu)}
+              disabled={metadataTranslating}
+              className="flex items-center rounded-r-md border border-border/40 bg-card/50 px-1 py-0.5 text-[10px] text-muted transition-all hover:text-foreground hover:border-border disabled:opacity-50"
+            >
+              <ChevronDown className="h-3 w-3" />
+            </button>
+          </div>
+          {showEngineMenu && (
+            <div className="absolute top-full left-0 z-50 mt-1 min-w-[180px] rounded-lg border border-border bg-card shadow-lg">
+              <div className="p-1.5">
+                <div className="px-2 py-1 text-[10px] font-medium text-muted uppercase tracking-wider">翻译引擎</div>
+                {translateEngines.map(eng => (
+                  <button
+                    key={eng.id}
+                    onClick={() => { setTranslateEngine(eng.id); handleTranslateMetadata(eng.id); }}
+                    disabled={!eng.available}
+                    className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-[11px] text-foreground transition-colors hover:bg-card-hover disabled:opacity-40 disabled:pointer-events-none"
+                  >
+                    <span className="flex-1 text-left">{eng.name}</span>
+                    <span className={`text-[9px] px-1 py-0.5 rounded ${eng.speed === 'instant' ? 'bg-green-500/15 text-green-400' : eng.speed === 'fast' ? 'bg-blue-500/15 text-blue-400' : 'bg-yellow-500/15 text-yellow-400'}`}>
+                      {eng.speed === 'instant' ? '极快' : eng.speed === 'fast' ? '快' : '慢'}
+                    </span>
+                    {!eng.available && <span className="text-[9px] text-muted">未配置</span>}
+                  </button>
+                ))}
+                <div className="mt-1 border-t border-border/40 pt-1">
+                  <button
+                    onClick={() => handleTranslateMetadata("")} 
+                    className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-[11px] text-muted transition-colors hover:bg-card-hover"
+                  >
+                    <span>自动选择最优引擎</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+        {aiConfigured && (
+          <button
+            onClick={handleAiSummary}
+            disabled={aiSummaryLoading}
+            className="flex items-center gap-1 rounded-md border border-purple-500/30 bg-purple-500/10 px-1.5 py-0.5 text-[10px] font-medium text-purple-400 transition-all hover:bg-purple-500/20 hover:border-purple-500/50 disabled:opacity-50 disabled:pointer-events-none"
+            title={t.comicDetail.aiSummary || "AI Summary"}
+          >
+            {aiSummaryLoading ? <Loader2 className="h-3 w-3 animate-spin" /> : <Sparkles className="h-3 w-3" />}
+            <span>{aiSummaryLoading ? (t.comicDetail.aiSummaryGenerating || "Generating...") : (t.comicDetail.aiSummary || "AI Summary")}</span>
+          </button>
+        )}
+        {aiConfigured && (
+          <button
+            onClick={handleAiParseFilename}
+            disabled={aiParseLoading}
+            className="flex items-center gap-1 rounded-md border border-purple-500/30 bg-purple-500/10 px-1.5 py-0.5 text-[10px] font-medium text-purple-400 transition-all hover:bg-purple-500/20 hover:border-purple-500/50 disabled:opacity-50 disabled:pointer-events-none"
+            title={t.comicDetail.aiParseFilename || "AI Parse Filename"}
+          >
+            {aiParseLoading ? <Loader2 className="h-3 w-3 animate-spin" /> : <FileText className="h-3 w-3" />}
+            <span>{aiParseLoading ? (t.comicDetail.aiParseFilenameLoading || "Parsing...") : (t.comicDetail.aiParseFilename || "AI Parse")}</span>
+          </button>
+        )}
+        {aiConfigured && (
+          <button
+            onClick={handleAiAnalyzeCover}
+            disabled={aiCoverLoading}
+            className="flex items-center gap-1 rounded-md border border-purple-500/30 bg-purple-500/10 px-1.5 py-0.5 text-[10px] font-medium text-purple-400 transition-all hover:bg-purple-500/20 hover:border-purple-500/50 disabled:opacity-50 disabled:pointer-events-none"
+            title={t.comicDetail.aiAnalyzeCover || "AI Analyze Cover"}
+          >
+            {aiCoverLoading ? <Loader2 className="h-3 w-3 animate-spin" /> : <Eye className="h-3 w-3" />}
+            <span>{aiCoverLoading ? (t.comicDetail.aiAnalyzeCoverLoading || "Analyzing...") : (t.comicDetail.aiAnalyzeCover || "AI Cover")}</span>
+          </button>
+        )}
+        {aiConfigured && (
+          <button
+            onClick={handleAiCompleteMetadata}
+            disabled={aiCompleteMetaLoading}
+            className="flex items-center gap-1 rounded-md border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-medium text-amber-400 transition-all hover:bg-amber-500/20 hover:border-amber-500/50 disabled:opacity-50 disabled:pointer-events-none"
+            title={t.comicDetail.aiCompleteMetadata || "AI 元数据补全"}
+          >
+            {aiCompleteMetaLoading ? <Loader2 className="h-3 w-3 animate-spin" /> : <Sparkles className="h-3 w-3" />}
+            <span>{aiCompleteMetaLoading ? (t.comicDetail.aiCompleteMetadataLoading || "补全中...") : (t.comicDetail.aiCompleteMetadata || "AI 补全")}</span>
+          </button>
+        )}
+        {aiConfigured && (
+          <button
+            onClick={handleAiSuggestCategory}
+            disabled={aiCategoryLoading}
+            className="flex items-center gap-1 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-medium text-emerald-400 transition-all hover:bg-emerald-500/20 hover:border-emerald-500/50 disabled:opacity-50 disabled:pointer-events-none"
+            title={t.comicDetail.aiSuggestCategory || "AI 自动分类"}
+          >
+            {aiCategoryLoading ? <Loader2 className="h-3 w-3 animate-spin" /> : <Layers className="h-3 w-3" />}
+            <span>{aiCategoryLoading ? (t.comicDetail.aiSuggestCategoryLoading || "分析中...") : (t.comicDetail.aiSuggestCategory || "AI 分类")}</span>
+          </button>
+        )}
+      </div>
+    ) : null;
+
   if (loading) {
     return (
       <div className="min-h-screen bg-background">
@@ -1170,127 +1289,6 @@ export default function ComicDetailPage() {
 
             {/* Metadata Info */}
             <div>
-                  <div className="mb-3 flex flex-wrap items-center gap-1.5 sm:gap-2">
-                <h3 className="text-xs font-medium uppercase tracking-wider text-muted">
-                  {t.metadata?.metadataSource || "Metadata"}
-                </h3>
-                {!editingMetadata && canManage && (
-                  <>
-                    <button
-                      onClick={startEditMetadata}
-                      className="flex items-center gap-1 rounded-md border border-border/40 bg-card/50 px-1.5 py-0.5 text-[10px] font-medium text-muted transition-all hover:text-foreground hover:border-border"
-                      title={t.metadata?.editMetadata || "Edit"}
-                    >
-                      <Pencil className="h-3 w-3" />
-                      <span>{t.metadata?.editMetadata || "Edit"}</span>
-                    </button>
-                    <div className="relative">
-                      <div className="flex items-center gap-0">
-                        <button
-                          onClick={() => handleTranslateMetadata()}
-                          disabled={metadataTranslating}
-                          className="flex items-center gap-1 rounded-l-md border border-r-0 border-border/40 bg-card/50 px-1.5 py-0.5 text-[10px] font-medium text-muted transition-all hover:text-foreground hover:border-border disabled:opacity-50 disabled:pointer-events-none"
-                          title={t.metadata?.translateMetadata || "Translate Metadata"}
-                        >
-                          <Languages className="h-3 w-3" />
-                          <span>{metadataTranslating ? (t.metadata?.translatingMetadata || "Translating...") : (lastTranslateEngine ? `${t.metadata?.translateMetadata || "Translate"} (${lastTranslateEngine})` : (t.metadata?.translateMetadata || "Translate"))}</span>
-                        </button>
-                        <button
-                          onClick={() => setShowEngineMenu(!showEngineMenu)}
-                          disabled={metadataTranslating}
-                          className="flex items-center rounded-r-md border border-border/40 bg-card/50 px-1 py-0.5 text-[10px] text-muted transition-all hover:text-foreground hover:border-border disabled:opacity-50"
-                        >
-                          <ChevronDown className="h-3 w-3" />
-                        </button>
-                      </div>
-                      {showEngineMenu && (
-                        <div className="absolute top-full left-0 z-50 mt-1 min-w-[180px] rounded-lg border border-border bg-card shadow-lg">
-                          <div className="p-1.5">
-                            <div className="px-2 py-1 text-[10px] font-medium text-muted uppercase tracking-wider">翻译引擎</div>
-                            {translateEngines.map(eng => (
-                              <button
-                                key={eng.id}
-                                onClick={() => { setTranslateEngine(eng.id); handleTranslateMetadata(eng.id); }}
-                                disabled={!eng.available}
-                                className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-[11px] text-foreground transition-colors hover:bg-card-hover disabled:opacity-40 disabled:pointer-events-none"
-                              >
-                                <span className="flex-1 text-left">{eng.name}</span>
-                                <span className={`text-[9px] px-1 py-0.5 rounded ${eng.speed === 'instant' ? 'bg-green-500/15 text-green-400' : eng.speed === 'fast' ? 'bg-blue-500/15 text-blue-400' : 'bg-yellow-500/15 text-yellow-400'}`}>
-                                  {eng.speed === 'instant' ? '极快' : eng.speed === 'fast' ? '快' : '慢'}
-                                </span>
-                                {!eng.available && <span className="text-[9px] text-muted">未配置</span>}
-                              </button>
-                            ))}
-                            <div className="mt-1 border-t border-border/40 pt-1">
-                              <button
-                                onClick={() => handleTranslateMetadata("")} 
-                                className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-[11px] text-muted transition-colors hover:bg-card-hover"
-                              >
-                                <span>自动选择最优引擎</span>
-                              </button>
-                            </div>
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                    {aiConfigured && (
-                      <button
-                        onClick={handleAiSummary}
-                        disabled={aiSummaryLoading}
-                        className="flex items-center gap-1 rounded-md border border-purple-500/30 bg-purple-500/10 px-1.5 py-0.5 text-[10px] font-medium text-purple-400 transition-all hover:bg-purple-500/20 hover:border-purple-500/50 disabled:opacity-50 disabled:pointer-events-none"
-                        title={t.comicDetail.aiSummary || "AI Summary"}
-                      >
-                        {aiSummaryLoading ? <Loader2 className="h-3 w-3 animate-spin" /> : <Sparkles className="h-3 w-3" />}
-                        <span>{aiSummaryLoading ? (t.comicDetail.aiSummaryGenerating || "Generating...") : (t.comicDetail.aiSummary || "AI Summary")}</span>
-                      </button>
-                    )}
-                    {aiConfigured && (
-                      <button
-                        onClick={handleAiParseFilename}
-                        disabled={aiParseLoading}
-                        className="flex items-center gap-1 rounded-md border border-purple-500/30 bg-purple-500/10 px-1.5 py-0.5 text-[10px] font-medium text-purple-400 transition-all hover:bg-purple-500/20 hover:border-purple-500/50 disabled:opacity-50 disabled:pointer-events-none"
-                        title={t.comicDetail.aiParseFilename || "AI Parse Filename"}
-                      >
-                        {aiParseLoading ? <Loader2 className="h-3 w-3 animate-spin" /> : <FileText className="h-3 w-3" />}
-                        <span>{aiParseLoading ? (t.comicDetail.aiParseFilenameLoading || "Parsing...") : (t.comicDetail.aiParseFilename || "AI Parse")}</span>
-                      </button>
-                    )}
-                    {aiConfigured && (
-                      <button
-                        onClick={handleAiAnalyzeCover}
-                        disabled={aiCoverLoading}
-                        className="flex items-center gap-1 rounded-md border border-purple-500/30 bg-purple-500/10 px-1.5 py-0.5 text-[10px] font-medium text-purple-400 transition-all hover:bg-purple-500/20 hover:border-purple-500/50 disabled:opacity-50 disabled:pointer-events-none"
-                        title={t.comicDetail.aiAnalyzeCover || "AI Analyze Cover"}
-                      >
-                        {aiCoverLoading ? <Loader2 className="h-3 w-3 animate-spin" /> : <Eye className="h-3 w-3" />}
-                        <span>{aiCoverLoading ? (t.comicDetail.aiAnalyzeCoverLoading || "Analyzing...") : (t.comicDetail.aiAnalyzeCover || "AI Cover")}</span>
-                      </button>
-                    )}
-                    {aiConfigured && (
-                      <button
-                        onClick={handleAiCompleteMetadata}
-                        disabled={aiCompleteMetaLoading}
-                        className="flex items-center gap-1 rounded-md border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-medium text-amber-400 transition-all hover:bg-amber-500/20 hover:border-amber-500/50 disabled:opacity-50 disabled:pointer-events-none"
-                        title={t.comicDetail.aiCompleteMetadata || "AI 元数据补全"}
-                      >
-                        {aiCompleteMetaLoading ? <Loader2 className="h-3 w-3 animate-spin" /> : <Sparkles className="h-3 w-3" />}
-                        <span>{aiCompleteMetaLoading ? (t.comicDetail.aiCompleteMetadataLoading || "补全中...") : (t.comicDetail.aiCompleteMetadata || "AI 补全")}</span>
-                      </button>
-                    )}
-                    {aiConfigured && (
-                      <button
-                        onClick={handleAiSuggestCategory}
-                        disabled={aiCategoryLoading}
-                        className="flex items-center gap-1 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-medium text-emerald-400 transition-all hover:bg-emerald-500/20 hover:border-emerald-500/50 disabled:opacity-50 disabled:pointer-events-none"
-                        title={t.comicDetail.aiSuggestCategory || "AI 自动分类"}
-                      >
-                        {aiCategoryLoading ? <Loader2 className="h-3 w-3 animate-spin" /> : <Layers className="h-3 w-3" />}
-                        <span>{aiCategoryLoading ? (t.comicDetail.aiSuggestCategoryLoading || "分析中...") : (t.comicDetail.aiSuggestCategory || "AI 分类")}</span>
-                      </button>
-                    )}
-                  </>
-                )}
-              </div>
 
               {editingMetadata ? (
                 /* 元数据编辑表单 */
@@ -1393,11 +1391,12 @@ export default function ComicDetailPage() {
                       {comic.description}
                     </div>
                   )}
-                  {comic.metadataSource && (
-                    <div className="mt-1 text-xs text-muted/60">
-                      {t.metadata?.metadataSource || "Source"}: {comic.metadataSource}
-                    </div>
-                  )}
+                  <div className="mt-1 flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs text-muted/60">
+                      {comic.metadataSource ? `${t.metadata?.metadataSource || "Source"}: ${comic.metadataSource}` : ""}
+                    </span>
+                    {metadataActions}
+                  </div>
                 </div>
               ) : (
                 /* 无元数据时显示提示 */
@@ -1409,6 +1408,11 @@ export default function ComicDetailPage() {
                   >
                     {t.metadata?.editMetadata || "Edit"}
                   </button>
+                </div>
+              )}
+              {!editingMetadata && !(comic.author || comic.description || comic.publisher || comic.year || comic.genre) && (
+                <div className="mt-2 flex flex-wrap items-center justify-end gap-1.5 sm:gap-2">
+                  {metadataActions}
                 </div>
               )}
             </div>
