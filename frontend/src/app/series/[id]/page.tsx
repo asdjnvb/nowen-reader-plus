@@ -198,6 +198,15 @@ export default function SeriesDetailPage() {
     });
   }, [activeSection, allItems, detail, sectionIdOfItem]);
 
+  const sectionCounts = useMemo(() => {
+    const counts: Record<string, number> = {};
+    allItems.forEach((item) => {
+      const sectionId = sectionIdOfItem(item);
+      counts[sectionId] = (counts[sectionId] || 0) + 1;
+    });
+    return counts;
+  }, [allItems, sectionIdOfItem]);
+
   // 结构编辑时强制走列表视图：网格卡片里只有分季下拉、没有上下移按钮
   const gridMode = viewMode === "grid" && !manageStructure;
 
@@ -1089,8 +1098,8 @@ export default function SeriesDetailPage() {
         {(detail.sections.length > 0 || detail.unsectioned.length > 0) && (
           <nav className="mt-6 flex gap-2 overflow-x-auto pb-1">
             <button onClick={() => setActiveSection("all")} className={`shrink-0 rounded-full px-4 py-2 text-sm ${activeSection === "all" ? "bg-accent text-white" : "bg-card text-muted"}`}>全部 {allItems.length}</button>
-            {detail.unsectioned.length > 0 && <button onClick={() => setActiveSection("unsectioned")} className={`shrink-0 rounded-full px-4 py-2 text-sm ${activeSection === "unsectioned" ? "bg-accent text-white" : "bg-card text-muted"}`}>未分季 {detail.unsectioned.length}</button>}
-            {detail.sections.map((section) => <button key={section.id} onClick={() => setActiveSection(section.id)} className={`shrink-0 rounded-full px-4 py-2 text-sm ${activeSection === section.id ? "bg-accent text-white" : "bg-card text-muted"}`}>{section.title} {section.items.length}</button>)}
+            {(sectionCounts[""] || 0) > 0 && <button onClick={() => setActiveSection("unsectioned")} className={`shrink-0 rounded-full px-4 py-2 text-sm ${activeSection === "unsectioned" ? "bg-accent text-white" : "bg-card text-muted"}`}>未分季 {sectionCounts[""] || 0}</button>}
+            {detail.sections.map((section) => <button key={section.id} onClick={() => setActiveSection(section.id)} className={`shrink-0 rounded-full px-4 py-2 text-sm ${activeSection === section.id ? "bg-accent text-white" : "bg-card text-muted"}`}>{section.title} {sectionCounts[section.id] || 0}</button>)}
           </nav>
         )}
 
