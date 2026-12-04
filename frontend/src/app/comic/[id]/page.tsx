@@ -228,6 +228,7 @@ export default function ComicDetailPage() {
   const startEditMetadata = useCallback(() => {
     if (comic) {
       setMetaForm({
+        title: comic.title || "",
         author: comic.author || "",
         publisher: comic.publisher || "",
         year: comic.year ?? undefined,
@@ -1351,6 +1352,10 @@ export default function ComicDetailPage() {
               {editingMetadata ? (
                 /* 元数据编辑表单 */
                 <div className="space-y-3 rounded-xl bg-card p-4">
+                  <div>
+                    <label className="mb-1 block text-xs text-muted">标题</label>
+                    <input type="text" value={metaForm.title || ""} onChange={(e) => setMetaForm({ ...metaForm, title: e.target.value })} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); handleSaveMetadata(); } }} className="w-full rounded-lg bg-background px-3 py-1.5 text-sm text-foreground outline-none ring-1 ring-border/60 focus:ring-accent/50" />
+                  </div>
                   <div className="grid gap-3 sm:grid-cols-2">
                     <div>
                       <label className="mb-1 block text-xs text-muted">{t.metadata?.author || "Author"}</label>
@@ -1412,6 +1417,42 @@ export default function ComicDetailPage() {
                   <div>
                     <label className="mb-1 block text-xs text-muted">{t.metadata?.description || "Description"}</label>
                     <textarea value={metaForm.description || ""} onChange={(e) => setMetaForm({ ...metaForm, description: e.target.value })} rows={4} className="w-full resize-none rounded-lg bg-background px-3 py-1.5 text-sm text-foreground outline-none ring-1 ring-border/60 focus:ring-accent/50" />
+                  </div>
+                  {/* 只读：文件与系统信息，仅在编辑态展示，只读页面不变 */}
+                  <div className="rounded-lg border border-border/40 bg-background/40 px-3 py-2.5">
+                    <p className="mb-2 text-[11px] font-medium uppercase tracking-wider text-muted">文件信息</p>
+                    <dl className="grid grid-cols-2 gap-x-3 gap-y-1.5 text-xs sm:grid-cols-3">
+                      <div>
+                        <dt className="text-muted/70">格式</dt>
+                        <dd className="truncate text-foreground">
+                          {(comic.format || (comic.filename || "").split(".").pop() || "--").toString().toUpperCase()}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt className="text-muted/70">页数</dt>
+                        <dd className="text-foreground">{comic.pageCount && comic.pageCount > 0 ? comic.pageCount : "--"}</dd>
+                      </div>
+                      <div>
+                        <dt className="text-muted/70">文件大小</dt>
+                        <dd className="text-foreground">{comic.fileSize ? formatFileSize(comic.fileSize) : "--"}</dd>
+                      </div>
+                      <div>
+                        <dt className="text-muted/70">入库时间</dt>
+                        <dd className="text-foreground">{comic.addedAt ? new Date(comic.addedAt).toLocaleString(locale) : "--"}</dd>
+                      </div>
+                      <div>
+                        <dt className="text-muted/70">数据来源</dt>
+                        <dd className="truncate text-foreground">{comic.metadataSource || "--"}</dd>
+                      </div>
+                      <div>
+                        <dt className="text-muted/70">作品类型</dt>
+                        <dd className="text-foreground">{comic.type || "--"}</dd>
+                      </div>
+                      <div className="col-span-2 sm:col-span-3">
+                        <dt className="text-muted/70">文件路径</dt>
+                        <dd className="break-all text-foreground/80">{comic.relativePath || comic.filename || "--"}</dd>
+                      </div>
+                    </dl>
                   </div>
                   <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                     <label className={`flex items-center gap-2 text-xs ${canWriteBack ? "cursor-pointer text-muted" : "cursor-not-allowed text-muted/50"}`}>
