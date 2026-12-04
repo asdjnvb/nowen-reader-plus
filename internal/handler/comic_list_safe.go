@@ -47,6 +47,8 @@ func (h *ComicHandler) ListComicsShelfSafe(c *gin.Context) {
 	queryStarted := time.Now()
 	result, err := store.GetAllComicsShelfSafe(store.ComicListOptions{
 		Search:           search,
+		Author:           c.Query("author"),
+		Genre:            c.Query("genre"),
 		Tags:             tags,
 		FavoritesOnly:    c.Query("favorites") == "true",
 		SortBy:           c.DefaultQuery("sortBy", "title"),
