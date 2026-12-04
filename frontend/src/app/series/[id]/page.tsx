@@ -25,7 +25,6 @@ import {
   Loader2,
   Lock,
   Pencil,
-  Plus,
   RefreshCw,
   Save,
   Sparkles,
@@ -35,7 +34,7 @@ import {
   User,
   X,
 } from "lucide-react";
-import { deleteSeriesContent, fetchSeriesDetail, redetectSeries, setSeriesTags, setSeriesCategories, updateSeries, updateSeriesStructure } from "@/api/series";
+import { deleteSeriesContent, fetchSeriesDetail, redetectSeries, setSeriesCategories, updateSeries, updateSeriesStructure } from "@/api/series";
 import { batchOperation, updateComicMetadata } from "@/api/comics";
 import type { ComicMetadataUpdate } from "@/api/comics";
 import { useAIStatus } from "@/hooks/useAIStatus";
@@ -50,7 +49,6 @@ import type { SeriesDetail, SeriesItem } from "@/types/series";
 import { useAuth } from "@/lib/auth-context";
 import { calculateStoredReadingProgress, isStoredReadingFinished } from "@/lib/progress";
 import { formatDuration, formatFileSize, isNovelFile } from "@/lib/comic-utils";
-import { getTagColorStyle } from "@/lib/tag-color";
 
 function readerURLFor(comicId: string, filename?: string, type?: string): string {
   if (type === "comic") return `/reader/${comicId}`;
@@ -124,8 +122,6 @@ export default function SeriesDetailPage() {
   const [aiCategoryLoading, setAiCategoryLoading] = useState(false);
   const [manageStructure, setManageStructure] = useState(false);
   const [showScraper, setShowScraper] = useState(false);
-  const [newTag, setNewTag] = useState("");
-  const [tagSaving, setTagSaving] = useState(false);
   const [draftItems, setDraftItems] = useState<Record<string, { sectionId: string; sortIndex: number }>>({});
   const [chapterBatchMode, setChapterBatchMode] = useState(false);
   const [selectedChapterIds, setSelectedChapterIds] = useState<Set<string>>(new Set());
@@ -502,27 +498,6 @@ export default function SeriesDetailPage() {
     }
   };
 
-  const saveTags = async (names: string[], clearInput = false) => {
-    if (!detail?.series.canManage || tagSaving) return;
-    setTagSaving(true);
-    try {
-      const tags = await setSeriesTags(detail.series.id, names);
-      setDetail((previous) => previous ? { ...previous, series: { ...previous.series, tags } } : previous);
-      if (clearInput) setNewTag("");
-      toast.success("标签已更新");
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "保存标签失败，请重试");
-    } finally {
-      setTagSaving(false);
-    }
-  };
-
-  const addTags = () => {
-    const names = newTag.split(/[,，\n]/).map((name) => name.trim()).filter(Boolean);
-    if (!detail || names.length === 0) return;
-    void saveTags([...new Set([...detail.series.tags.map((tag) => tag.name), ...names])], true);
-  };
-
   const toggleChapterSelect = useCallback((comicId: string, shiftKey?: boolean) => {
     setSelectedChapterIds((prev) => {
       const next = new Set(prev);
@@ -836,16 +811,14 @@ export default function SeriesDetailPage() {
                 {series.canManage && <button onClick={handleRedetect} disabled={busy || series.manualLocked} className="flex h-10 items-center gap-2 rounded-xl border border-border px-4 text-sm text-muted hover:text-foreground disabled:opacity-40"><RefreshCw className={`h-4 w-4 ${busy ? "animate-spin" : ""}`} />重新识别</button>}
               </div>
 
-              <div className="mt-5 max-w-3xl border-t border-border/50 pt-5">
-                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                  <h2 className="text-xs font-medium text-muted">元数据</h2>
-                  {firstComic && (
-                    <Link href={`/comic/${firstComic.id}`} className="text-[11px] text-muted/80 transition-colors hover:text-accent">
-                      取自第一部作品：{firstItem?.displayLabel || firstComic.title}
-                    </Link>
-                  )}
-                </div>
+              <div className="mt-5 max-w-3xl border-t border-border/50 pt-4">
+                <WorkCategories key={series.id} categories={series.categories || []} canEdit={!!series.canManage} onSave={async (slugs) => {
+                  const categories = await setSeriesCategories(series.id, slugs);
+                  setDetail((current) => current?.series.id === series.id ? { ...current, series: { ...current.series, categories } } : current);
+                }} />
+              </div>
 
+              <div className="mt-4 max-w-3xl">
                 {!firstComic ? (
                   <div className="rounded-xl border border-border/30 p-6 text-center text-sm text-muted">
                     该系列暂无阅读单元，无法读取元数据
@@ -1053,28 +1026,6 @@ export default function SeriesDetailPage() {
                     )}
                   </div>
                 )}
-              </div>
-              <div className="mt-5 max-w-3xl border-t border-border/50 pt-5">
-                <WorkCategories key={series.id} categories={series.categories || []} canEdit={!!series.canManage} onSave={async (slugs) => {
-                  const categories = await setSeriesCategories(series.id, slugs);
-                  setDetail((current) => current?.series.id === series.id ? { ...current, series: { ...current.series, categories } } : current);
-                }} />
-              </div>
-              <div className="mt-5 max-w-3xl space-y-3 border-t border-border/50 pt-5">
-                <h2 className="flex items-center gap-1.5 text-xs font-medium text-muted"><Tag className="h-3.5 w-3.5" />标签</h2>
-                <div className="flex flex-wrap gap-1.5">
-                  {series.tags.map((tag) => (
-                    <span key={tag.id} style={getTagColorStyle(tag.color)} className="inline-flex items-center gap-1 rounded-full bg-accent/10 px-2.5 py-1 text-xs text-accent">
-                      <Link href={tagFilterHref(tag.name)} className="rounded-sm transition-opacity hover:opacity-75 focus-visible:outline-2 focus-visible:outline-offset-2">{tag.name}</Link>
-                      {series.canManage && <button type="button" disabled={tagSaving} aria-label={`移除标签 ${tag.name}`} onClick={() => void saveTags(series.tags.filter((item) => item.id !== tag.id).map((item) => item.name))} className="rounded-full p-0.5 hover:bg-accent/15 disabled:opacity-40"><X className="h-3 w-3" /></button>}
-                    </span>
-                  ))}
-                  {series.tags.length === 0 && <span className="text-xs text-muted/60">暂无标签</span>}
-                </div>
-                {series.canManage && <form onSubmit={(event) => { event.preventDefault(); addTags(); }} className="flex max-w-xl gap-2">
-                  <input aria-label="添加标签" value={newTag} disabled={tagSaving} onChange={(event) => setNewTag(event.target.value)} placeholder="添加标签，多个用逗号分隔" className="min-w-0 flex-1 rounded-lg border border-border bg-background px-3 py-2 text-xs outline-none focus:border-accent disabled:opacity-50" />
-                  <button type="submit" disabled={tagSaving || !newTag.trim()} className="inline-flex items-center gap-1 rounded-lg bg-accent px-3 py-2 text-xs text-white disabled:opacity-40">{tagSaving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Plus className="h-3.5 w-3.5" />}添加</button>
-                </form>}
               </div>
             </div>
           </div>
