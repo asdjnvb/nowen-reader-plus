@@ -88,6 +88,7 @@ func ImportLegadoJSON(payload []byte) (ImportLegadoResult, error) {
 			BaseURL:  baseURL,
 			Enabled:  book.Enabled,
 			Adult:    isAdultBookSource(book),
+			Group:    legadoGroup(book.BookSourceGroup),
 			Options:  map[string]string{"legadoJson": string(raw)},
 		}
 		saved, err := SaveInstance(instance)
@@ -99,6 +100,67 @@ func ImportLegadoJSON(payload []byte) (ImportLegadoResult, error) {
 		result.Imported = append(result.Imported, saved)
 	}
 	return result, nil
+}
+
+// legadoGroup turns legado's comma separated bookSourceGroup into the single
+// bucket this app uses: "小说, 精品" becomes "小说". Empty stays empty so the
+// source shows up under "未分组" instead of a bogus group.
+func legadoGroup(raw string) string {
+	parts := strings.FieldsFunc(raw, func(r rune) bool {
+		switch r {
+		case ',', '，', ';', '；', '|', '/':
+			return true
+		}
+		return false
+	})
+	for _, part := range parts {
+		value := strings.TrimSpace(part)
+		if value == "" {
+			continue
+		}
+		if runes := []rune(value); len(runes) > 20 {
+			value = string(runes[:20])
+		}
+		return value
+	}
+	return ""
+}
+
+// BackfillGroups restores groups from the stored legado JSON. Older imports
+// only looked at bookSourceGroup to flag adult sources, so every upgraded
+// library showed up as "未分组" and the group pickers had nothing to offer.
+func BackfillGroups() (int, error) {
+	instances, err := ListInstances()
+	if err != nil {
+		return 0, err
+	}
+	updated := 0
+	for _, instance := range instances {
+		if strings.TrimSpace(instance.Group) != "" {
+			continue
+		}
+		raw := ""
+		if instance.Options != nil {
+			raw = instance.Options["legadoJson"]
+		}
+		if raw == "" {
+			continue
+		}
+		var book LegadoSource
+		if err := json.Unmarshal([]byte(raw), &book); err != nil {
+			continue
+		}
+		group := legadoGroup(book.BookSourceGroup)
+		if group == "" {
+			continue
+		}
+		instance.Group = group
+		if _, err := SaveInstance(instance); err != nil {
+			continue
+		}
+		updated++
+	}
+	return updated, nil
 }
 
 func isAdultBookSource(book LegadoSource) bool {

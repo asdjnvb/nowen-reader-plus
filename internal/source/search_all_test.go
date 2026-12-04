@@ -132,10 +132,10 @@ func TestSortedPutsRelevantFirst(t *testing.T) {
 	acc := newSearchAccumulator("剑来")
 	makeGroup := func(title string, sources int) *BookGroup {
 		group := &BookGroup{
-			Key:   NormalizeBookKey(title, "作者"),
-			Title: title,
+			Key:     NormalizeBookKey(title, "作者"),
+			Title:   title,
 			Sources: make([]SourceHit, sources),
-			rank:  relevanceRank("剑来", title, "作者"),
+			rank:    relevanceRank("剑来", title, "作者"),
 		}
 		acc.groups = append(acc.groups, group)
 		return group
@@ -659,6 +659,28 @@ func TestCleanBookSummaryStripsMarkup(t *testing.T) {
 	for raw, want := range cases {
 		if got := cleanBookSummary(raw); got != want {
 			t.Errorf("cleanBookSummary(%q) = %q, want %q", raw, got, want)
+		}
+	}
+}
+
+func TestGroupMatchesUngroupedSentinel(t *testing.T) {
+	cases := []struct {
+		instanceGroup string
+		filter        string
+		want          bool
+	}{
+		{"", "", true},
+		{"小说", "", true},
+		{"", UngroupedFilter, true},
+		{"   ", UngroupedFilter, true},
+		{"小说", UngroupedFilter, false},
+		{"小说", "小说", true},
+		{"小说", "漫画", false},
+		{"", "小说", false},
+	}
+	for _, c := range cases {
+		if got := groupMatches(c.instanceGroup, c.filter); got != c.want {
+			t.Errorf("groupMatches(%q,%q) = %v, want %v", c.instanceGroup, c.filter, got, c.want)
 		}
 	}
 }

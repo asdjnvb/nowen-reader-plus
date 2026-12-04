@@ -32,6 +32,11 @@ type Instance struct {
 // FailedSourceGroup is where sources land automatically after a failed verify.
 const FailedSourceGroup = "校验失败"
 
+// UngroupedFilter is the sentinel a caller passes as the group filter to mean
+// "only sources that belong to no group". An empty string keeps meaning "no
+// filter at all", so the two cases need distinct values.
+const UngroupedFilter = "__ungrouped__"
+
 // Factory builds a Provider bound to one configured instance.
 type Factory func(Instance) (Provider, error)
 

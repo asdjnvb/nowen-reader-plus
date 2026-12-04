@@ -106,3 +106,38 @@ func TestLegadoAggregateFields(t *testing.T) {
 		t.Fatalf("re-encode lost extra: %s %v", encoded, err)
 	}
 }
+
+func TestLegadoGroupKeepsFirstTag(t *testing.T) {
+	cases := map[string]string{
+		"小说":        "小说",
+		"小说, 精品":    "小说",
+		"  漫画，完结  ": "漫画",
+		"":          "",
+		" , , ":     "",
+		"出版|杂志":     "出版",
+	}
+	for raw, want := range cases {
+		if got := legadoGroup(raw); got != want {
+			t.Errorf("legadoGroup(%q) = %q, want %q", raw, got, want)
+		}
+	}
+}
+
+func TestImportKeepsSourceGroup(t *testing.T) {
+	t.Setenv("DATA_DIR", t.TempDir())
+	t.Setenv("NOWEN_ALLOW_PRIVATE_SOURCES", "1")
+	instances = nil
+	// 全局缓存要还回去，否则同包后续测试会读到这份临时数据。
+	t.Cleanup(func() { instances = nil })
+	raw := `[{"bookSourceName":"分组源","bookSourceUrl":"https://group.example","bookSourceGroup":"小说,精品"}]`
+	result, err := ImportLegadoJSON([]byte(raw))
+	if err != nil {
+		t.Fatalf("import: %v", err)
+	}
+	if len(result.Imported) != 1 {
+		t.Fatalf("expected one import, got %+v", result)
+	}
+	if got := result.Imported[0].Group; got != "小说" {
+		t.Fatalf("imported group = %q, want 小说", got)
+	}
+}

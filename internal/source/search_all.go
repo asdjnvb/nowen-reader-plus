@@ -476,6 +476,20 @@ func (a *searchAccumulator) sortedFailures() []SourceFailure {
 
 // eligibleInstances returns the enabled instances, optionally narrowed to one
 // group. An empty group means "all groups".
+// groupMatches reports whether a source belongs to the requested group.
+// An empty filter means "any group"; UngroupedFilter means "only the sources
+// that were never assigned to a group".
+func groupMatches(instanceGroup, filter string) bool {
+	value := strings.TrimSpace(instanceGroup)
+	if filter == "" {
+		return true
+	}
+	if filter == UngroupedFilter {
+		return value == ""
+	}
+	return value == filter
+}
+
 func eligibleInstances(group string) ([]Instance, error) {
 	instances, err := ListInstances()
 	if err != nil {
@@ -487,7 +501,7 @@ func eligibleInstances(group string) ([]Instance, error) {
 		if !instance.Enabled {
 			continue
 		}
-		if group != "" && strings.TrimSpace(instance.Group) != group {
+		if !groupMatches(instance.Group, group) {
 			continue
 		}
 		intersect = append(intersect, instance)

@@ -23,7 +23,7 @@ import { useToast } from "@/components/Toast";
 import { apiPath } from "@/lib/base-path";
 import { onlineComicId } from "@/lib/online-id";
 import { ONLINE_SHELF_ID, ONLINE_SHELF_NAME } from "@/lib/online-shelf";
-import { loadGroupPref, saveGroupPref } from "@/lib/source-group-pref";
+import { UNGROUPED_FILTER, loadGroupPref, matchesGroupFilter, saveGroupPref } from "@/lib/source-group-pref";
 import {
   loadSearchSnapshot,
   saveSearchSnapshot,
@@ -111,6 +111,8 @@ export default function OnlineSourcesPage() {
   // 搜索页与发现页各记各的分组；刷新后仍然停在上次选的那个。
   const [groupFilter, setGroupFilter] = useState(() => loadGroupPref("search"));
   const [sourceGroups, setSourceGroups] = useState<SourceGroupInfo[]>([]);
+  const [ungroupedCount, setUngroupedCount] = useState(0);
+  const [groupTotal, setGroupTotal] = useState(0);
   /** 当前结果集是什么时候拿到的；有值说明列表来自缓存或上一次搜索。 */
   const [resultsAt, setResultsAt] = useState<number | null>(null);
   /** 站内模糊匹配回来的、标题里根本没有关键词的结果默认折起来。 */
@@ -143,7 +145,12 @@ export default function OnlineSourcesPage() {
     let cancelled = false;
     fetchSourceGroups()
       .then((response) => {
-        if (!cancelled) setSourceGroups(response.groups);
+        if (cancelled) return;
+        setSourceGroups(response.groups);
+        // 下拉里要显示「全部分组（N）」和「未分组（N）」，光有组名不够。
+        setUngroupedCount(response.ungrouped);
+        const grouped = response.groups.reduce((sum, group) => sum + group.count + (group.disabled || 0), 0);
+        setGroupTotal(grouped + response.ungrouped);
       })
       .catch(() => {
         // A missing group list only hides the filter; search still works.
@@ -388,7 +395,7 @@ export default function OnlineSourcesPage() {
       instances.filter(
         (instance) =>
           (instance.capabilities || []).includes("explore") &&
-          (!groupFilter || (instance.group || "") === groupFilter),
+          matchesGroupFilter(instance.group, groupFilter),
       ),
     [instances, groupFilter],
   );
@@ -461,25 +468,39 @@ export default function OnlineSourcesPage() {
                       className="h-10 w-full bg-transparent text-sm text-foreground outline-none"
                     />
                   </div>
-                  {sourceGroups.length > 0 && (
-                    <select
-                      value={groupFilter}
-                      onChange={(event) => {
-                        const next = event.target.value;
-                        setGroupFilter(next);
-                        saveGroupPref("search", next);
-                      }}
-                      className="h-10 rounded-xl border border-border bg-background px-3 text-sm text-foreground outline-none"
-                      aria-label="按分组搜索"
+                  <select
+                    value={groupFilter}
+                    onChange={(event) => {
+                      const next = event.target.value;
+                      setGroupFilter(next);
+                      saveGroupPref("search", next);
+                    }}
+                    className="h-10 min-w-[7.5rem] rounded-xl border border-border bg-background px-3 text-sm text-foreground outline-none"
+                    aria-label="按分组搜索"
+                  >
+                    <option value="">全部分组（{groupTotal}）</option>
+                    <option value={UNGROUPED_FILTER}>未分组（{ungroupedCount}）</option>
+                    {sourceGroups.map((group) => (
+                      <option key={group.name} value={group.name}>
+                        {group.name}（{group.count}
+                        {group.disabled ? ` / ${group.count + group.disabled}` : ""}）
+                      </option>
+                    ))}
+                    {/* 分组是挂在书源上的，一个组都没有时下拉里只剩两项，
+                        与其把控件藏起来，不如留个入口让人去设置页建组。 */}
+                    {sourceGroups.length === 0 && (
+                      <option value="" disabled>
+                        还没有分组，去设置里建
+                      </option>
+                    )}
+                  </select>
+                  {sourceGroups.length === 0 && (
+                    <Link
+                      href="/settings"
+                      className="whitespace-nowrap text-xs text-accent underline-offset-2 hover:underline"
                     >
-                      <option value="">全部分组</option>
-                      {sourceGroups.map((group) => (
-                        <option key={group.name} value={group.name}>
-                          {group.name}（{group.count}
-                          {group.disabled ? ` / ${group.count + group.disabled}` : ""}）
-                        </option>
-                      ))}
-                    </select>
+                      管理分组
+                    </Link>
                   )}
                   <button
                     type="submit"

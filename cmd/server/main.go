@@ -18,6 +18,7 @@ import (
 	"github.com/nowen-reader/nowen-reader/internal/handler"
 	"github.com/nowen-reader/nowen-reader/internal/middleware"
 	"github.com/nowen-reader/nowen-reader/internal/service"
+	"github.com/nowen-reader/nowen-reader/internal/source"
 	"github.com/nowen-reader/nowen-reader/internal/store"
 	"github.com/nowen-reader/nowen-reader/web"
 )
@@ -63,6 +64,20 @@ func main() {
 
 	// Build existing-library projections before accepting the first shelf request.
 	handler.InitializeShelfMaintenance()
+
+	// 旧版本导入时只拿 bookSourceGroup 判断是否成人源，没存进实例，于是升级后
+	// 所有书源都成了「未分组」，搜索页/发现页的分组下拉里没东西可选。这里按
+	// 原始的 legado JSON 把分组补回来；只补空分组的，用户自己设的不会被动。
+	go func() {
+		filled, err := source.BackfillGroups()
+		if err != nil {
+			log.Printf("[Main] Warning: source group backfill failed: %v", err)
+			return
+		}
+		if filled > 0 {
+			log.Printf("[Main] Backfilled groups for %d source(s) from legado JSON", filled)
+		}
+	}()
 
 	// Ensure FTS5 full-text search index is ready in background (non-blocking)
 	go func() {

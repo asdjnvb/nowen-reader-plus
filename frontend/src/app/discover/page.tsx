@@ -5,7 +5,7 @@ import Link from "next/link";
 import { ChevronRight, Compass, Globe2, Loader2, RefreshCw, ShieldAlert } from "lucide-react";
 import { PageContent, PageHeader } from "@/components/PageHeader";
 import { useToast } from "@/components/Toast";
-import { loadGroupPref, saveGroupPref } from "@/lib/source-group-pref";
+import { UNGROUPED_FILTER, loadGroupPref, matchesGroupFilter, saveGroupPref } from "@/lib/source-group-pref";
 import {
   fetchSourceCatalog,
   fetchSourceGroups,
@@ -66,9 +66,15 @@ export default function DiscoverPage() {
     };
   }, [toast]);
 
+  // 「未分组」用哨兵值表示：空串是「不过滤」，两者不能混为一谈。
   const visible = useMemo(
-    () => (groupFilter ? instances.filter((item) => (item.group || "") === groupFilter) : instances),
+    () => instances.filter((item) => matchesGroupFilter(item.group, groupFilter)),
     [instances, groupFilter],
+  );
+
+  const ungroupedCount = useMemo(
+    () => instances.filter((item) => !(item.group || "").trim()).length,
+    [instances],
   );
 
   const { withExplore, withoutExplore } = useMemo(() => {
@@ -103,32 +109,47 @@ export default function DiscoverPage() {
           </div>
         ) : (
           <div className="space-y-6">
-            {groups.length > 0 && (
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="text-xs text-muted">分组</span>
-                <select
-                  value={groupFilter}
-                  onChange={(event) => {
-                    const next = event.target.value;
-                    setGroupFilter(next);
-                    saveGroupPref("discover", next);
-                  }}
-                  aria-label="按分组筛选网站"
-                  className="h-9 rounded-xl border border-border bg-background px-3 text-sm text-foreground outline-none focus:border-accent"
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs text-muted">分组</span>
+              <select
+                value={groupFilter}
+                onChange={(event) => {
+                  const next = event.target.value;
+                  setGroupFilter(next);
+                  saveGroupPref("discover", next);
+                }}
+                aria-label="按分组筛选网站"
+                className="h-9 min-w-[7.5rem] rounded-xl border border-border bg-background px-3 text-sm text-foreground outline-none focus:border-accent"
+              >
+                <option value="">全部分组（{instances.length}）</option>
+                <option value={UNGROUPED_FILTER}>未分组（{ungroupedCount}）</option>
+                {groups.map((group) => (
+                  <option key={group.name} value={group.name}>
+                    {group.name}（{group.count}）
+                  </option>
+                ))}
+                {groups.length === 0 && (
+                  <option value="" disabled>
+                    还没有分组，去设置里建
+                  </option>
+                )}
+              </select>
+              <span className="text-[11px] text-muted">搜索页和这里各记各的</span>
+              {groups.length === 0 && (
+                <Link
+                  href="/settings"
+                  className="text-xs text-accent underline-offset-2 hover:underline"
                 >
-                  <option value="">全部分组（{instances.length}）</option>
-                  {groups.map((group) => (
-                    <option key={group.name} value={group.name}>
-                      {group.name}（{group.count}）
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
+                  管理分组
+                </Link>
+              )}
+            </div>
 
             {groupFilter && visible.length === 0 && (
               <p className="rounded-xl border border-dashed border-border p-8 text-center text-sm text-muted">
-                分组「{groupFilter}」里还没有启用的书源。
+                {groupFilter === UNGROUPED_FILTER
+                  ? "所有书源都已分组，「未分组」里暂时没有网站。"
+                  : `分组「${groupFilter}」里还没有启用的书源。`}
               </p>
             )}
 
