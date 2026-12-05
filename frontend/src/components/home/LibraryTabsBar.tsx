@@ -299,6 +299,7 @@ export function LibraryTabsBar({
         <button
           type="button"
           aria-pressed={multiMode}
+          title={multiMode ? "退出多选，回到单选书库" : "多选书库：同时查看多个书库的作品"}
           onClick={() => {
             setMultiMode(!multiMode);
             if (multiMode && selectedIds.length > 1) onChange([selectedIds[0]]);
