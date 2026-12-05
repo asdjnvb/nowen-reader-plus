@@ -475,7 +475,7 @@ func seriesSummariesByIDs(ids []string, userID string) (map[string]SeriesSummary
 		         WHEN SUM(CASE WHEN c."type" = 'novel' THEN 1 ELSE 0 END) > COUNT(DISTINCT si."comicId") / 2 THEN 'novel'
 		         ELSE 'comic'
 		       END,
-		       s."rootRelativePath", s."title", s."sortTitle", COALESCE(NULLIF(s."coverComicId", ''), (SELECT "comicId" FROM "ComicSeriesItem" WHERE "seriesId" = s."id" ORDER BY "sortIndex", "comicId" LIMIT 1)), s."coverUrl",
+		       s."rootRelativePath", s."title", s."sortTitle", COALESCE((SELECT cover_item."comicId" FROM "ComicSeriesItem" cover_item WHERE cover_item."seriesId" = s."id" AND cover_item."comicId" = s."coverComicId" LIMIT 1), (SELECT "comicId" FROM "ComicSeriesItem" WHERE "seriesId" = s."id" ORDER BY "sortIndex", "comicId" LIMIT 1)), s."coverUrl",
 		       s."author", s."description", s."year", s."publisher", s."language", s."genre", s."status",
 		       s."externalRating", s."externalRatingMax", s."externalRatingSource", s."externalRatingUpdatedAt",
 		       s."metadataLocked", s."manualLocked",

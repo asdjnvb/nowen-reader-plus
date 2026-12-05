@@ -181,7 +181,7 @@ func ListLibraryDirectories(opts LibraryDirectoryQueryOptions) (*LibraryDirector
 	query := fmt.Sprintf(`
 		WITH valid_series AS (
 			SELECT s."id", s."libraryId", s."coverUrl",
-			       COALESCE(NULLIF(s."coverComicId", ''), MIN(si."comicId")) AS "coverComicId"
+			       COALESCE((SELECT cover_item."comicId" FROM "ComicSeriesItem" cover_item WHERE cover_item."seriesId" = s."id" AND cover_item."comicId" = s."coverComicId" LIMIT 1), MIN(si."comicId")) AS "coverComicId"
 			FROM "ComicSeries" s
 			JOIN "Library" l ON l."id" = s."libraryId"
 			JOIN "ComicSeriesItem" si ON si."seriesId" = s."id"
