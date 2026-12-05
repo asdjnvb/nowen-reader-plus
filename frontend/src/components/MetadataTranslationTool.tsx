@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { CheckCircle2, Languages, X } from "lucide-react";
 import { apiPath } from "@/lib/base-path";
 
@@ -104,7 +105,7 @@ export default function MetadataTranslationTool({ onComplete }: { onComplete?: (
         <Languages className="h-4 w-4" />
         <span className="hidden md:inline">批量翻译</span>
       </button>
-      {open && (
+      {open && createPortal(
         <div className="fixed inset-0 z-[100] overflow-y-auto bg-black/60 p-3 sm:p-4" role="dialog" aria-modal="true" aria-labelledby="metadata-translation-title">
           <div className="flex min-h-full items-center justify-center">
             <div className="my-auto w-full max-w-md rounded-lg border border-border bg-card shadow-2xl">
@@ -149,7 +150,8 @@ export default function MetadataTranslationTool({ onComplete }: { onComplete?: (
               </div>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
     </>
   );
