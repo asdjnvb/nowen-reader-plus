@@ -13,6 +13,7 @@ import (
 	"math"
 	"math/rand"
 	"net/http"
+	"regexp"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -272,6 +273,10 @@ func getCachedTranslation(text, targetLang string, expireDays int, requireQualit
 
 func setCachedTranslation(text, targetLang, result, engine string) {
 	if strings.TrimSpace(result) == "" || result == text {
+		return
+	}
+	// 数字被译坏的译文绝不入缓存，否则同一个错误会被长期复用
+	if translationLooksCorrupted(text, result) {
 		return
 	}
 	loadTranslateCache()
@@ -627,7 +632,53 @@ func TranslateText(text, targetLang string, preferredEngine TranslateEngine) (*T
 }
 
 // TranslateMetadataFieldsMultiEngine 多引擎翻译元数据字段（替代原有的AI-only翻译）
+// TranslateMetadataFieldsMultiEngine 是批量翻译的唯一入口。
+// 引擎给出的译文会先过一道数字校验：源文本里的数字既不能凭空消失，也不能无端多出来。
 func TranslateMetadataFieldsMultiEngine(fields map[string]string, targetLang string, preferredEngine TranslateEngine) (*TranslateFieldsResult, error) {
+	result, err := translateMetadataFieldsMultiEngine(fields, targetLang, preferredEngine)
+	if err != nil || result == nil {
+		return result, err
+	}
+	rejected := 0
+	for key, value := range result.Fields {
+		if translationLooksCorrupted(fields[key], value) {
+			delete(result.Fields, key)
+			rejected++
+		}
+	}
+	if rejected > 0 {
+		result.Untranslated += rejected
+	}
+	return result, nil
+}
+
+// translationLooksCorrupted 判断译文是否把数字译坏。
+// 典型坏例：日文「杜鹃之女」被百度译成「杜405之女」，凭空多出 405，
+// 而「托卵の娘2」的卷号 2 也被吞进专有名词里。
+func translationLooksCorrupted(src, dst string) bool {
+	if strings.TrimSpace(dst) == "" {
+		return true
+	}
+	srcDigits := digitRuns(src)
+	for run, count := range digitRuns(dst) {
+		if srcDigits[run] < count {
+			return true
+		}
+	}
+	return false
+}
+
+func digitRuns(s string) map[string]int {
+	out := map[string]int{}
+	for _, run := range digitRunsPattern.FindAllString(s, -1) {
+		out[run]++
+	}
+	return out
+}
+
+var digitRunsPattern = regexp.MustCompile(`[0-9]+`)
+
+func translateMetadataFieldsMultiEngine(fields map[string]string, targetLang string, preferredEngine TranslateEngine) (*TranslateFieldsResult, error) {
 	if len(fields) == 0 {
 		return nil, nil
 	}

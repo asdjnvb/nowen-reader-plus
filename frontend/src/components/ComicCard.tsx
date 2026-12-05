@@ -2,7 +2,7 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import { memo, useState, type CSSProperties } from "react";
+import { memo, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { Comic } from "@/types/comic";
 import { BookOpen, Heart, Star, Info, GripVertical, Globe, Check, Layers, Loader2 } from "lucide-react";
 import NSFWCoverGuard from "@/components/NSFWCoverGuard";
@@ -117,6 +117,103 @@ function TagChip({ tag, tagObj }: { tag: string; tagObj?: ApiComicTag }) {
     >
       {name}
     </span>
+  );
+}
+
+/**
+ * 标签列表：最多显示 maxLines 行，超出部分折叠成 +N（悬停可看全部）
+ * 用真实布局测量，避免不同宽度下折叠数量不一致。
+ */
+function TagChips({
+  tags,
+  tagMap,
+  maxLines = 2,
+  className = "",
+}: {
+  tags?: string[] | null;
+  tagMap?: Map<string, ApiComicTag>;
+  maxLines?: number;
+  className?: string;
+}) {
+  const list = tags || [];
+  const ref = useRef<HTMLDivElement | null>(null);
+  const [visible, setVisible] = useState(list.length);
+  const passRef = useRef(0);
+  const widthRef = useRef(-1);
+  const tagsKey = list.join("\u0001");
+
+  // 标签集合变化：回到全显，重新测量
+  useEffect(() => {
+    passRef.current = 0;
+    setVisible(list.length);
+  }, [tagsKey, list.length]);
+
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const total = list.length;
+    if (total === 0) return;
+
+    const width = Math.round(el.clientWidth);
+    if (widthRef.current !== width) {
+      widthRef.current = width;
+      passRef.current = 0;
+      if (visible !== total) {
+        setVisible(total);
+        return;
+      }
+    }
+    if (passRef.current > 6) return;
+
+    const chips = Array.from(el.querySelectorAll<HTMLElement>("[data-tag-chip]"));
+    if (chips.length === 0) return;
+    const rowTops: number[] = [];
+    for (const chip of chips) {
+      const top = Math.round(chip.offsetTop);
+      if (!rowTops.includes(top)) rowTops.push(top);
+    }
+    rowTops.sort((a, b) => a - b);
+    const limitTop = rowTops[Math.min(maxLines, rowTops.length) - 1] ?? 0;
+    const fitting = chips.filter((chip) => Math.round(chip.offsetTop) <= limitTop).length;
+    const more = el.querySelector<HTMLElement>("[data-tag-more]");
+
+    if (visible < total) {
+      // 已折叠：只有 +N 被挤到下一行时才继续收
+      if (more && Math.round(more.offsetTop) > limitTop) {
+        passRef.current += 1;
+        setVisible(Math.max(1, visible - 1));
+      }
+      return;
+    }
+    if (rowTops.length > maxLines) {
+      passRef.current += 1;
+      // 预留一个位置给 +N
+      setVisible(Math.max(1, fitting - 1));
+    }
+  });
+
+  if (list.length === 0) return null;
+
+  const shown = list.slice(0, Math.min(visible, list.length));
+  const hiddenCount = list.length - shown.length;
+
+  return (
+    <div ref={ref} className={`flex flex-wrap items-center ${className}`}>
+      {shown.map((tag) => (
+        <span key={tag} data-tag-chip="1" className="flex max-w-full flex-shrink-0 items-center">
+          <TagChip tag={tag} tagObj={tagMap?.get(tag)} />
+        </span>
+      ))}
+      {hiddenCount > 0 && (
+        <span
+          data-tag-more="1"
+          className="inline-flex flex-shrink-0 items-center rounded-md border border-border/60 px-1.5 py-0.5 text-[10px] leading-normal font-medium text-muted"
+          title={list.slice(shown.length).join(" / ")}
+        >
+          +{hiddenCount}
+        </span>
+      )}
+    </div>
   );
 }
 
@@ -319,23 +416,12 @@ const ComicCard = memo(function ComicCard({
                       <span className="text-[10px] text-blue-400 dark:text-blue-300">{comic.externalRating}</span>
                     </div>
                   )}
-                  <div className="flex items-center gap-1 overflow-hidden">
-                    {(comic.tags || []).slice(0, 2).map((tag) => (
+                  <div className="flex flex-wrap items-center gap-1">
+                    {(comic.tags || []).map((tag) => (
                       <span key={tag} className="flex-shrink-0">
                         <TagChip tag={tag} tagObj={tagMap.get(tag)} />
                       </span>
                     ))}
-                    {(comic.tags || []).length > 2 && (
-                      <span className="flex-shrink-0 inline-flex items-center rounded-md bg-muted/10 px-1.5 py-0.5 text-[10px] leading-normal text-muted sm:hidden">
-                        +{(comic.tags || []).length - 2}
-                      </span>
-                    )}
-                    {/* 桌面端多显示一个标签 */}
-                    {(comic.tags || []).length > 2 && (
-                      <span className="flex-shrink-0 hidden sm:inline-block">
-                        <TagChip tag={(comic.tags || [])[2]} tagObj={tagMap.get((comic.tags || [])[2])} />
-                      </span>
-                    )}
                   </div>
                 </div>
               </div>
@@ -403,7 +489,7 @@ const ComicCard = memo(function ComicCard({
       {!hideMeta && !compact && ((comic.tags?.length ?? 0) > 0 || (comic.rating ?? 0) > 0 || comic.externalRating != null) && <div className="library-book-extra">
         {(comic.rating ?? 0) > 0 && <span className="library-book-rating text-amber-400" title={`${t.comicDetail.rating}: ${comic.rating}`}><Star size={11} fill="currentColor" />{comic.rating}</span>}
         {comic.externalRating != null && <span className="library-book-rating text-blue-400" title={`${t.comicDetail.externalRating}: ${comic.externalRating}${comic.externalRatingMax ? `/${comic.externalRatingMax}` : ""} · ${comic.externalRatingSource || ""}`}><Globe size={11} />{comic.externalRating}</span>}
-        {(comic.tags || []).slice(0, 2).map((tag) => <TagChip key={tag} tag={tag} tagObj={tagMap.get(tag)} />)}
+        <TagChips tags={comic.tags} tagMap={tagMap} maxLines={2} className="library-book-tags" />
       </div>}
       {batchMode ? <button type="button" className="library-select-target" aria-label={`${t.comicCard.select} ${comic.title}`} aria-pressed={Boolean(isSelected)} onClick={handleClick}>
         <span className="library-select-check" aria-hidden="true">{isSelected && <Check size={16} />}</span>
@@ -473,11 +559,7 @@ const ComicCard = memo(function ComicCard({
               {isOnlineComicId(comic.id) && comic.description && (
                 <p className="mb-2 line-clamp-2 text-[11px] leading-4 text-muted/70">{comic.description}</p>
               )}
-<div className="flex flex-wrap items-center gap-1.5">
-                {(comic.tags || []).slice(0, 3).map((tag) => (
-                  <TagChip key={tag} tag={tag} tagObj={tagMap.get(tag)} />
-                ))}
-              </div>
+<TagChips tags={comic.tags} tagMap={tagMap} maxLines={2} className="gap-1.5" />
             </div>
           </div>
         </div>
@@ -573,11 +655,7 @@ const ComicCard = memo(function ComicCard({
               ) : (
                 <h3 className={`mb-2 text-sm font-medium text-foreground/90 text-balance ${titleMaxLines === 1 ? "truncate" : `line-clamp-${titleMaxLines}`}`}>{comic.title}</h3>
               )}
-              <div className="flex flex-wrap items-center gap-1.5">
-                {(comic.tags || []).slice(0, 3).map((tag) => (
-                  <TagChip key={tag} tag={tag} tagObj={tagMap.get(tag)} />
-                ))}
-              </div>
+              <TagChips tags={comic.tags} tagMap={tagMap} maxLines={2} className="gap-1.5" />
             </div>
           </div>
 

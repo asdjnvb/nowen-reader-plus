@@ -653,6 +653,7 @@ func CollapseComicListIntoSeries(items []ComicListItem, userID string) ([]ComicL
 		}
 		collapsed = append(collapsed, seriesShelfItem(summary))
 	}
+	hydrateSeriesFallbackTags(collapsed)
 	return collapsed, nil
 }
 
@@ -1256,6 +1257,34 @@ func UpdateSeriesMetadata(id string, update SeriesMetadataUpdate) error {
 	args = append(args, id)
 	_, err := db.Exec(`UPDATE "ComicSeries" SET `+strings.Join(sets, ", ")+` WHERE "id" = ?`, args...)
 	return err
+}
+
+// SeriesTranslationRow 供批量翻译使用：只取标题与元数据锁定状态。
+type SeriesTranslationRow struct {
+	ID             string
+	Title          string
+	MetadataLocked bool
+}
+
+// GetSeriesForTranslation 返回所有有标题的系列。
+// 已锁定元数据的系列也会返回：批量翻译是用户的显式操作，应当生效。
+func GetSeriesForTranslation() ([]SeriesTranslationRow, error) {
+	rows, err := db.Query(`SELECT "id", COALESCE("title", ''), COALESCE("metadataLocked", 0)
+        FROM "ComicSeries" WHERE TRIM(COALESCE("title", '')) <> ''
+        ORDER BY "libraryId", "id"`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := []SeriesTranslationRow{}
+	for rows.Next() {
+		var row SeriesTranslationRow
+		if err := rows.Scan(&row.ID, &row.Title, &row.MetadataLocked); err != nil {
+			return nil, err
+		}
+		result = append(result, row)
+	}
+	return result, rows.Err()
 }
 
 func GetSeriesStoredCoverURL(id string) (string, error) {

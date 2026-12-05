@@ -291,21 +291,123 @@ func getAllComicsSeriesPage(opts ComicListOptions) (*ComicListResult, error) {
 			result.Comics[i].PreferredComicID = result.Comics[i].ID
 		}
 	}
+	hydrateSeriesFallbackTags(result.Comics)
 	return result, nil
 }
 
+// seriesShelfItem 把系列摘要映射成书架卡片。
+// 卡片与单本作品保持一致：标题只放系列名，作者进副标题（作者 · N 项），
+// 底部标签位只留给用户真实打的标签，不再用「N 项 / N 季」占位。
 func seriesShelfItem(summary SeriesSummary) ComicListItem {
-	tags := []ComicTagInfo{{Name: fmt.Sprintf("%d 项", summary.ItemCount), Color: ""}}
-	if summary.SectionCount > 0 {
-		tags = append(tags, ComicTagInfo{Name: fmt.Sprintf("%d 季/篇", summary.SectionCount), Color: ""})
-	}
+	author, title := splitSeriesAuthorPrefix(summary.Author, summary.Title)
+	tags := make([]ComicTagInfo, 0, len(summary.Tags))
 	for _, tag := range summary.Tags {
 		tags = append(tags, ComicTagInfo{Name: tag.Name, Color: tag.Color})
 	}
 	return ComicListItem{
-		ID: SeriesShelfIDPrefix + summary.ID, Filename: "__series__.cbz", Title: summary.Title, TitleSortKey: BuildTitleSortKey(summary.Title),
+		ID: SeriesShelfIDPrefix + summary.ID, Filename: "__series__.cbz", Title: title, TitleSortKey: BuildTitleSortKey(title),
+		Author:    author,
 		PageCount: summary.ItemCount, ComicCount: summary.ItemCount, FileSize: summary.FileSize, AddedAt: summary.CreatedAt, UpdatedAt: summary.UpdatedAt,
 		LastReadPage: summary.CompletedItemCount, LastReadAt: summary.LastReadAt, IsFavorite: summary.IsFavorite, TotalReadTime: summary.TotalReadTime,
 		CoverURL: summary.CoverURL, ComicType: "comic", LibraryID: summary.LibraryID, Tags: tags, Categories: summary.Categories,
 	}
+}
+
+// hydrateSeriesFallbackTags 给自身没有标签的系列卡补上系列第一本书的标签，
+// 让系列卡和单本作品的标签区保持一致。
+func hydrateSeriesFallbackTags(items []ComicListItem) {
+	ids := make([]string, 0, len(items))
+	for _, item := range items {
+		if strings.HasPrefix(item.ID, SeriesShelfIDPrefix) && len(item.Tags) == 0 {
+			ids = append(ids, strings.TrimPrefix(item.ID, SeriesShelfIDPrefix))
+		}
+	}
+	if len(ids) == 0 {
+		return
+	}
+	tagsBySeries, err := seriesFirstMemberTags(ids)
+	if err != nil || len(tagsBySeries) == 0 {
+		return
+	}
+	for i := range items {
+		if !strings.HasPrefix(items[i].ID, SeriesShelfIDPrefix) || len(items[i].Tags) > 0 {
+			continue
+		}
+		if tags, ok := tagsBySeries[strings.TrimPrefix(items[i].ID, SeriesShelfIDPrefix)]; ok {
+			items[i].Tags = tags
+		}
+	}
+}
+
+// seriesFirstMemberTags 返回每个系列首本成员（sortIndex 最小）的标签。
+func seriesFirstMemberTags(seriesIDs []string) (map[string][]ComicTagInfo, error) {
+	result := make(map[string][]ComicTagInfo, len(seriesIDs))
+	for start := 0; start < len(seriesIDs); start += seriesMembershipBatchSize {
+		end := start + seriesMembershipBatchSize
+		if end > len(seriesIDs) {
+			end = len(seriesIDs)
+		}
+		batch := seriesIDs[start:end]
+		placeholders := make([]string, len(batch))
+		args := make([]interface{}, len(batch))
+		for i, id := range batch {
+			placeholders[i] = "?"
+			args[i] = id
+		}
+		query := fmt.Sprintf(`SELECT si."seriesId", t."name", COALESCE(t."color", '')
+            FROM "ComicSeriesItem" si
+            JOIN "ComicTag" ct ON ct."comicId" = si."comicId"
+            JOIN "Tag" t ON t."id" = ct."tagId"
+            WHERE si."seriesId" IN (%s)
+              AND si."sortIndex" = (
+                  SELECT MIN(s2."sortIndex") FROM "ComicSeriesItem" s2 WHERE s2."seriesId" = si."seriesId"
+              )
+            ORDER BY si."seriesId", t."name"`, strings.Join(placeholders, ","))
+		rows, err := db.Query(query, args...)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var seriesID string
+			var tag ComicTagInfo
+			if err := rows.Scan(&seriesID, &tag.Name, &tag.Color); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			result[seriesID] = append(result[seriesID], tag)
+		}
+		err = rows.Err()
+		rows.Close()
+		if err != nil {
+			return nil, err
+		}
+	}
+	return result, nil
+}
+
+// splitSeriesAuthorPrefix 处理「[作者] 系列名」这类目录命名：
+// 把方括号里的作者移到副标题行，标题不再重复作者名。
+// 若标题前缀不是作者（例如汉化组），保持原标题不动，避免误伤。
+func splitSeriesAuthorPrefix(author, title string) (string, string) {
+	trimmed := strings.TrimSpace(title)
+	author = strings.TrimSpace(author)
+	if !strings.HasPrefix(trimmed, "[") {
+		return author, trimmed
+	}
+	closing := strings.Index(trimmed, "]")
+	if closing <= 1 {
+		return author, trimmed
+	}
+	prefix := strings.TrimSpace(trimmed[1:closing])
+	rest := strings.TrimSpace(trimmed[closing+1:])
+	if prefix == "" || rest == "" {
+		return author, trimmed
+	}
+	if author == "" {
+		return prefix, rest
+	}
+	if strings.EqualFold(author, prefix) {
+		return author, rest
+	}
+	return author, trimmed
 }

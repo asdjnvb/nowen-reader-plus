@@ -68,9 +68,10 @@
 .library-book-title a, .library-book-title > span { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .library-book-title a:hover { color: var(--color-accent); }
 .library-book-meta { flex-shrink: 0; margin: 0; min-height: 16px; color: var(--library-card-muted); font-size: 11px; line-height: 16px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.library-book-extra { display: flex; flex-shrink: 0; align-items: center; gap: 5px; overflow: hidden; margin-top: 5px; min-height: 20px; }
-.library-book-extra > span { flex-shrink: 0; }
-.library-book-extra > span:last-child { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.library-book-extra { display: flex; flex-wrap: wrap; flex-shrink: 0; align-items: center; gap: 5px; margin-top: 5px; min-height: 20px; }
+.library-book-extra > span { flex-shrink: 0; max-width: 100%; }
+/* 标签容器：最多两行，其余由 +N 折叠（行数由组件按真实布局测量） */
+.library-book-tags { flex: 1 1 auto; min-width: 0; gap: 5px; }
 .library-book-rating { display: inline-flex; align-items: center; gap: 2px; font-size: 10px; font-variant-numeric: tabular-nums; }
 
 .library-list-format, .library-list-progress { display: none; }

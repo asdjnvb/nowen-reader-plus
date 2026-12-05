@@ -617,7 +617,7 @@ const zhCN = {
     batchFailed: "失败",
     batchSkipped: "跳过",
     batchTranslateMetadata: "批量翻译元数据",
-    batchTranslateMetadataDesc: "将所有漫画的元数据（标题、简介、类型、合集名）翻译为当前语言",
+    batchTranslateMetadataDesc: "将所有漫画的元数据（标题、简介、类型、系列名）翻译为当前语言",
     startBatchTranslate: "开始翻译",
     batchTranslateComplete: "批量翻译完成",
     pageSize: "每页数量",

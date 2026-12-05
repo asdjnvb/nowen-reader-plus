@@ -620,7 +620,7 @@ const en: Translations = {
     batchFailed: "Failed",
     batchSkipped: "Skipped",
     batchTranslateMetadata: "Batch Translate Metadata",
-    batchTranslateMetadataDesc: "Translate all comic metadata (title, description, genre) to the current language",
+    batchTranslateMetadataDesc: "Translate all comic metadata (title, description, genre) and series names to the current language",
     startBatchTranslate: "Start Translating",
     batchTranslateComplete: "Batch translation complete",
     pageSize: "Items Per Page",
