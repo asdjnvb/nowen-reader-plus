@@ -86,7 +86,7 @@ func SaveOnlineChapter(comicID string, index int, payload OnlineChapterPayload) 
 		_ = os.Remove(tmp)
 		return err
 	}
-	_, err = db.Exec(`
+	_, err = writerDB().Exec(`
 		INSERT INTO "OnlineChapterCache" ("comicId", "chapterIndex", "title", "mimeType", "size", "cachedAt")
 		VALUES (?, ?, ?, ?, ?, ?)
 		ON CONFLICT("comicId", "chapterIndex") DO UPDATE SET
@@ -166,7 +166,7 @@ func DeleteOnlineChapter(comicID string, index int) error {
 		return errStoreClosed
 	}
 	_ = os.Remove(onlineChapterPath(comicID, index))
-	_, err := db.Exec(`DELETE FROM "OnlineChapterCache" WHERE "comicId" = ? AND "chapterIndex" = ?`, comicID, index)
+	_, err := writerDB().Exec(`DELETE FROM "OnlineChapterCache" WHERE "comicId" = ? AND "chapterIndex" = ?`, comicID, index)
 	return err
 }
 
@@ -181,7 +181,7 @@ func ClearOnlineChapters(comicID string) error {
 	if err := os.RemoveAll(filepath.Join(onlineChapterDir(), onlineChapterStem(comicID))); err != nil {
 		return err
 	}
-	_, err := db.Exec(`DELETE FROM "OnlineChapterCache" WHERE "comicId" = ?`, comicID)
+	_, err := writerDB().Exec(`DELETE FROM "OnlineChapterCache" WHERE "comicId" = ?`, comicID)
 	return err
 }
 
@@ -196,7 +196,7 @@ func SaveCacheJob(job OnlineCacheJob) error {
 	if job.UpdatedAt == "" {
 		job.UpdatedAt = time.Now().Format(time.RFC3339)
 	}
-	_, err := db.Exec(`
+	_, err := writerDB().Exec(`
 		INSERT INTO "OnlineCacheJob" ("comicId", "kind", "status", "total", "done", "failed", "message", "startedAt", "updatedAt")
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT("comicId") DO UPDATE SET
@@ -240,6 +240,6 @@ func ClearCacheJob(comicID string) error {
 	if db == nil {
 		return errStoreClosed
 	}
-	_, err := db.Exec(`DELETE FROM "OnlineCacheJob" WHERE "comicId" = ?`, comicID)
+	_, err := writerDB().Exec(`DELETE FROM "OnlineCacheJob" WHERE "comicId" = ?`, comicID)
 	return err
 }

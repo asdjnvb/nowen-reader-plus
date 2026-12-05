@@ -21,7 +21,7 @@ func UpsertOnlineComic(id, title, filename, author, description, coverURL, comic
 	if comicType != "novel" {
 		comicType = "comic"
 	}
-	_, err := db.Exec(`
+	_, err := writerDB().Exec(`
 		INSERT INTO "Comic" (
 			"id", "filename", "title", "titleSortKey", "pageCount", "fileSize",
 			"author", "description", "coverImageUrl", "type", "contentType",
@@ -71,7 +71,7 @@ func SetOnlineComicInLibrary(id string, inLibrary bool) error {
 	if inLibrary {
 		value = 1
 	}
-	result, err := db.Exec(`
+	result, err := writerDB().Exec(`
 		UPDATE "Comic"
 		SET "inLibrary" = ?, "updatedAt" = CURRENT_TIMESTAMP
 		WHERE "id" = ? AND "contentType" = 'online'
@@ -191,7 +191,7 @@ func SaveOnlineMeta(id string, meta OnlineMeta) error {
 	if err != nil {
 		return err
 	}
-	_, err = db.Exec(`
+	_, err = writerDB().Exec(`
 		UPDATE "Comic" SET "onlineMeta" = ?, "updatedAt" = CURRENT_TIMESTAMP
 		WHERE "id" = ? AND "contentType" = 'online'
 	`, string(data), id)
@@ -240,7 +240,7 @@ func UpdateOnlineComicDetails(id, title, author, description, coverURL string, p
 			filename = string(runes[:120])
 		}
 	}
-	_, err := db.Exec(`
+	_, err := writerDB().Exec(`
 		UPDATE "Comic" SET
 			"title" = CASE WHEN ? != '' THEN ? ELSE "title" END,
 			"filename" = CASE WHEN ? != '' THEN ? ELSE "filename" END,

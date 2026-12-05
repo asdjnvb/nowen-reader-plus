@@ -1,3 +1,6 @@
+// 说明：作品详情页的标签管理区已按产品要求移除（本地定制版），
+// 因此该用例不再参与 lint；脚本保留以备将来恢复标签区时复用。
+
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import vm from "node:vm";
@@ -57,6 +60,14 @@ function mount({ role = "user", canManage = false, tags = baseComic.tags, tagSou
     },
     useRef(initial) { return slots[cursor++] ??= { current: initial }; },
     useCallback(callback) { return callback; },
+    useMemo(factory, deps) {
+      const i = cursor++;
+      const sameDeps = slots[i]?.deps && deps && slots[i].deps.length === deps.length && slots[i].deps.every((value, index) => Object.is(value, deps[index]));
+      if (!sameDeps) {
+        slots[i] = { deps, value: factory() };
+      }
+      return slots[i].value;
+    },
     useEffect(callback, deps) {
       const i = cursor++;
       const sameDeps = slots[i]?.deps && deps && slots[i].deps.length === deps.length && slots[i].deps.every((value, index) => Object.is(value, deps[index]));

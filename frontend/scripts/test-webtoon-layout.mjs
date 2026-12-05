@@ -110,7 +110,7 @@ assert.equal(shouldIgnoreScrollEcho(30, 15, recentReports, 1050), false);
 const webtoonSource = fs.readFileSync(
   new URL("../src/components/reader/WebtoonView.tsx", import.meta.url),
   "utf8"
-);
+).replace(/\r\n/g, "\n");
 assert.equal(webtoonSource.includes("img.clientHeight"), false, "Must not use img.clientHeight");
 assert.equal(
   webtoonSource.includes('loading="lazy"'),
@@ -128,7 +128,7 @@ assert.ok(webtoonSource.includes("ResizeObserver"), "Must react to container wid
 const readerPageSource = fs.readFileSync(
   new URL("../src/app/reader/[id]/page.tsx", import.meta.url),
   "utf8"
-);
+).replace(/\r\n/g, "\n");
 assert.ok(
   readerPageSource.includes("<WebtoonView\n          key={comicId}"),
   "WebtoonView should be keyed by comicId across volume switches"

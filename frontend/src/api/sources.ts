@@ -1,4 +1,5 @@
 import { apiClient } from "@/lib/apiClient";
+import { apiPath } from "@/lib/base-path";
 
 export interface SourceDescriptor {
   id: string;
@@ -270,7 +271,7 @@ export function streamSearchSources(
 
   void (async () => {
     try {
-      const response = await fetch(`/api/sources/search/stream?${params.toString()}`, {
+      const response = await fetch(apiPath(`/api/sources/search/stream?${params.toString()}`), {
         credentials: "include",
         signal: controller.signal,
         headers: { Accept: "text/event-stream" },
