@@ -209,11 +209,31 @@ func (h *MetadataHandler) TranslateBatch(c *gin.Context) {
 	translated := 0
 	skipped := 0
 	failed := 0
+	// 已经是目标语言而无需处理的条目单独计数，方便前端解释"为什么没变"
+	alreadyTarget := 0
+	noEngine := 0
+
+	percentOf := func(index int) int {
+		if total <= 0 {
+			return 100
+		}
+		value := (index + 1) * 100 / total
+		if value > 100 {
+			value = 100
+		}
+		return value
+	}
 
 	for i, comic := range allComics {
+		percent := percentOf(i)
+		label := comic.Title
+		if label == "" {
+			label = comic.Filename
+		}
+
 		detail, err := store.GetComicByID(comic.ID)
 		if err != nil || detail == nil {
-			sendSSE(gin.H{"type": "progress", "current": i + 1, "total": total, "status": "skipped"})
+			sendSSE(gin.H{"type": "progress", "current": i + 1, "total": total, "percent": percent, "status": "skipped", "title": label, "reason": "not-found"})
 			skipped++
 			continue
 		}
@@ -231,7 +251,7 @@ func (h *MetadataHandler) TranslateBatch(c *gin.Context) {
 		}
 
 		if len(fields) == 0 {
-			sendSSE(gin.H{"type": "progress", "current": i + 1, "total": total, "status": "skipped"})
+			sendSSE(gin.H{"type": "progress", "current": i + 1, "total": total, "percent": percent, "status": "skipped", "title": label, "reason": "empty"})
 			skipped++
 			continue
 		}
@@ -240,16 +260,41 @@ func (h *MetadataHandler) TranslateBatch(c *gin.Context) {
 		result, err := service.TranslateMetadataFieldsMultiEngine(fields, body.TargetLang, body.Engine)
 		if err != nil {
 			sendSSE(gin.H{
-				"type": "progress", "current": i + 1, "total": total,
-				"status": "failed", "comicId": comic.ID, "error": err.Error(),
+				"type": "progress", "current": i + 1, "total": total, "percent": percent,
+				"status": "failed", "comicId": comic.ID, "title": label,
+				"error": err.Error(),
 			})
 			failed++
 			continue
 		}
 
+		if result == nil || len(result.Fields) == 0 {
+			// 区分"本来就无需翻译"和"需要翻译但没引擎可用"，后者要让用户去配置
+			if result != nil && result.Untranslated > 0 {
+				noEngine++
+				failed++
+				sendSSE(gin.H{
+					"type": "progress", "current": i + 1, "total": total, "percent": percent,
+					"status": "failed", "comicId": comic.ID, "title": label,
+					"reason": "engine-unavailable",
+					"error": "没有可用的翻译引擎，请在设置-站点配置-翻译引擎中配置或启用在线引擎",
+				})
+				continue
+			}
+			alreadyTarget++
+			skipped++
+			sendSSE(gin.H{
+				"type": "progress", "current": i + 1, "total": total, "percent": percent,
+				"status": "skipped", "comicId": comic.ID, "title": label,
+				"reason": "already-target-language",
+			})
+			continue
+		}
+
 		updates := map[string]interface{}{}
 		for k, v := range result.Fields {
-			if v != "" {
+			// 结果与原文一致时不要写库，避免无意义的更新时间变化
+			if v != "" && v != fields[k] {
 				updates[k] = v
 			}
 		}
@@ -258,22 +303,29 @@ func (h *MetadataHandler) TranslateBatch(c *gin.Context) {
 			_ = store.UpdateComicFields(comic.ID, updates)
 			translated++
 			sendSSE(gin.H{
-				"type": "progress", "current": i + 1, "total": total,
-				"status": "translated", "comicId": comic.ID,
+				"type": "progress", "current": i + 1, "total": total, "percent": percent,
+				"status": "translated", "comicId": comic.ID, "title": label,
 				"engine": string(result.Engine), "cached": result.Cached,
 			})
 		} else {
+			alreadyTarget++
 			skipped++
-			sendSSE(gin.H{"type": "progress", "current": i + 1, "total": total, "status": "skipped"})
+			sendSSE(gin.H{
+				"type": "progress", "current": i + 1, "total": total, "percent": percent,
+				"status": "skipped", "comicId": comic.ID, "title": label, "reason": "unchanged",
+			})
 		}
 	}
 
 	sendSSE(gin.H{
-		"type":       "done",
-		"total":      total,
-		"translated": translated,
-		"skipped":    skipped,
-		"failed":     failed,
+		"type":          "done",
+		"total":         total,
+		"translated":    translated,
+		"skipped":       skipped,
+		"failed":        failed,
+		"alreadyTarget": alreadyTarget,
+		"engineUnavailable": noEngine,
+		"percent":       100,
 	})
 }
 

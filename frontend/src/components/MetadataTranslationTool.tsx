@@ -18,8 +18,12 @@ interface TranslationProgress {
   percent?: number;
   title?: string;
   success?: number;
+  translated?: number;
   failed?: number;
   skipped?: number;
+  alreadyTarget?: number;
+  engineUnavailable?: number;
+  reason?: string;
 }
 
 export default function MetadataTranslationTool({ onComplete }: { onComplete?: () => void }) {
@@ -106,7 +110,7 @@ export default function MetadataTranslationTool({ onComplete }: { onComplete?: (
             <div className="flex items-center justify-between border-b border-border px-5 py-4">
               <div>
                 <h2 id="metadata-translation-title" className="text-base font-semibold text-foreground">批量翻译元数据</h2>
-                <p className="mt-1 text-xs text-muted">翻译标题、简介、类型和合集名称。</p>
+                <p className="mt-1 text-xs text-muted">翻译标题、简介和类型；已经是目标语言的内容会自动跳过。</p>
               </div>
               <button type="button" onClick={close} disabled={running} aria-label="关闭" className="flex h-9 w-9 items-center justify-center rounded-lg text-muted hover:bg-card-hover hover:text-foreground disabled:opacity-40"><X className="h-4 w-4" /></button>
             </div>
@@ -120,7 +124,16 @@ export default function MetadataTranslationTool({ onComplete }: { onComplete?: (
                   <div className="mt-2 flex justify-between gap-3 text-xs text-muted"><span className="truncate">{progress?.title || "准备翻译..."}</span><span className="shrink-0">{progress?.percent || 0}%</span></div>
                 </div>
               )}
-              {done && <div className="flex items-start gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/5 p-3 text-sm text-emerald-500"><CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" /><span>翻译完成：成功 {done.success || 0}，失败 {done.failed || 0}，跳过 {done.skipped || 0}</span></div>}
+              {done && (
+                <div className="space-y-2">
+                  <div className="flex items-start gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/5 p-3 text-sm text-emerald-500"><CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" /><span>翻译完成：成功 {done.translated ?? done.success ?? 0}，失败 {done.failed || 0}，跳过 {done.skipped || 0}{done.alreadyTarget ? `（其中 ${done.alreadyTarget} 本已是目标语言）` : ""}</span></div>
+                  {Boolean(done.engineUnavailable) && (
+                    <div className="rounded-lg border border-amber-500/30 bg-amber-500/5 p-3 text-xs leading-5 text-amber-600">
+                      有 {done.engineUnavailable} 本需要翻译但没有可用引擎，结果未写入。请到「设置 → 站点配置 → 翻译引擎」配置在线引擎，或先确认首选引擎是否可用。
+                    </div>
+                  )}
+                </div>
+              )}
               {error && <div className="rounded-lg border border-red-500/30 bg-red-500/5 p-3 text-sm text-red-500">{error}</div>}
             </div>
             <div className="flex justify-end gap-2 border-t border-border px-5 py-4">

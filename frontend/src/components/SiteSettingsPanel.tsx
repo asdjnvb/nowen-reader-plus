@@ -20,6 +20,7 @@ import {
 import { useTranslation } from "@/lib/i18n";
 import { invalidateSiteSettings } from "@/hooks/useSiteSettings";
 import { apiPath } from "@/lib/base-path";
+import { TranslationSettingsCard } from "@/components/TranslationSettingsCard";
 
 interface SiteConfig {
   siteName: string;
@@ -311,6 +312,8 @@ export function SiteSettingsPanel() {
           <select id="metadata-language" value={config.language} onChange={(event) => update("language", event.target.value)} className="mt-2 h-10 w-full rounded-lg border border-border bg-background px-3 text-sm outline-none focus:border-accent"><option value="auto">自动检测</option><option value="zh-CN">中文</option><option value="en">English</option></select>
         </label>
       </section>
+
+      <TranslationSettingsCard />
 
       <div className="sticky bottom-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-card/95 p-3 shadow-lg backdrop-blur">
         <p className="text-xs text-muted">{dirty ? "有尚未保存的修改" : "所有站点配置均已保存"}</p>

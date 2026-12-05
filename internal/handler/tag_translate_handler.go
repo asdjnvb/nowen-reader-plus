@@ -174,6 +174,8 @@ func (h *TagTranslateHandler) GetTranslateConfig(c *gin.Context) {
 		"cacheExpireDays":  cfg.CacheExpireDays,
 		"maxConcurrency":   cfg.MaxConcurrency,
 		"deeplFreeApi":     cfg.DeepLFreeAPI,
+		"skipSameLanguage": cfg.IsSkipSameLanguage(),
+		"cacheMaxEntries":  cfg.CacheMaxEntries,
 		"googleConfigured": cfg.GoogleAPIKey != "",
 		"baiduConfigured":  cfg.BaiduAppID != "" && cfg.BaiduSecret != "",
 		"deeplConfigured":  cfg.DeepLAPIKey != "",
@@ -205,6 +207,12 @@ func (h *TagTranslateHandler) UpdateTranslateConfig(c *gin.Context) {
 	}
 	if body.MaxConcurrency <= 0 {
 		body.MaxConcurrency = 3
+	}
+	if len(body.EnginePriority) == 0 {
+		body.EnginePriority = existing.EnginePriority
+	}
+	if body.CacheMaxEntries <= 0 {
+		body.CacheMaxEntries = existing.CacheMaxEntries
 	}
 
 	if err := service.SaveTranslateConfig(&body); err != nil {
@@ -264,5 +272,7 @@ func (h *TagTranslateHandler) TestEngine(c *gin.Context) {
 		"translated": result.Text,
 		"engine":     string(result.Engine),
 		"cached":     result.FromCache,
+		"skipped":    result.Skipped,
+		"sourceLang": result.SourceLang,
 	})
 }

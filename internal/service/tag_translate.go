@@ -2,7 +2,6 @@ package service
 
 import (
 	"strings"
-	"unicode"
 )
 
 // ============================================================
@@ -67,12 +66,7 @@ func init() {
 }
 
 func isChinese(s string) bool {
-	for _, r := range s {
-		if unicode.Is(unicode.Han, r) {
-			return true
-		}
-	}
-	return false
+	return DetectScript(s) == "zh"
 }
 
 func translateTagLocal(tag, targetLang string) string {
@@ -94,16 +88,8 @@ func translateTagLocal(tag, targetLang string) string {
 }
 
 func needsTranslation(tag, targetLang string) bool {
-	isTargetZh := strings.HasPrefix(targetLang, "zh")
-	tagIsChinese := isChinese(tag)
-
-	if isTargetZh && tagIsChinese {
-		return false
-	}
-	if !isTargetZh && !tagIsChinese {
-		return false
-	}
-	return true
+	// 统一走字符体系判定：日文汉字标签不会再被当成中文跳过
+	return NeedsTranslation(tag, targetLang)
 }
 
 // translateTagsWithAI uses Cloud LLM to translate unmapped tags.
