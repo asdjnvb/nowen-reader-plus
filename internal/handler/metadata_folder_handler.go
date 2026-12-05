@@ -23,11 +23,14 @@ func (h *MetadataHandler) FolderTree(c *gin.Context) {
 // POST /api/metadata/batch-folder — 按文件夹批量刮削
 func (h *MetadataHandler) BatchFolder(c *gin.Context) {
 	var body struct {
-		FolderPath string `json:"folderPath"` // 文件夹路径前缀
-		Mode       string `json:"mode"`       // "standard"
-		Scope      string `json:"scope"`      // "missing" | "all"
-		Lang       string `json:"lang"`
-		SkipCover  bool   `json:"skipCover"`
+		FolderPath  string   `json:"folderPath"` // 文件夹路径前缀
+		Mode        string   `json:"mode"`       // "standard"
+		Scope       string   `json:"scope"`      // "missing" | "all"
+		Lang        string   `json:"lang"`
+		SkipCover   bool     `json:"skipCover"`
+		UpdateTitle bool     `json:"updateTitle"`
+		Sources     []string `json:"sources"`   // 参与搜索的数据源；留空用默认公开源
+		WriteBack   *bool    `json:"writeBack"` // 成功后写回原文件；未传时默认开启
 	}
 	if err := c.ShouldBindJSON(&body); err != nil || body.FolderPath == "" {
 		c.JSON(400, gin.H{"error": "folderPath is required"})
@@ -35,6 +38,10 @@ func (h *MetadataHandler) BatchFolder(c *gin.Context) {
 	}
 	if body.Lang == "" {
 		body.Lang = "en"
+	}
+	writeBack := true
+	if body.WriteBack != nil {
+		writeBack = *body.WriteBack
 	}
 
 	// 获取该文件夹下的所有漫画
@@ -77,89 +84,45 @@ func (h *MetadataHandler) BatchFolder(c *gin.Context) {
 		c.Writer.Flush()
 	}
 
+	sendSSE(gin.H{"type": "start", "total": total})
+
+	opts := service.BatchScrapeOptions{
+		Lang:        body.Lang,
+		Sources:     body.Sources,
+		UpdateTitle: body.UpdateTitle,
+		SkipCover:   body.SkipCover,
+		WriteBack:   writeBack,
+	}
+
 	success := 0
+	review := 0
 	failed := 0
 
 	for i, comic := range comics {
-		var filePath string
-		if resolved, err := service.GlobalFileResolver.ResolveContentPath(comic.ID); err == nil {
-			filePath = resolved.AbsolutePath
-		}
-		if filePath == "" {
-			failed++
-			sendSSE(gin.H{
-				"type": "progress", "current": i + 1, "total": total,
-				"comicId": comic.ID, "filename": comic.Filename,
-				"status": "failed", "message": "File not found",
-			})
-			continue
-		}
-
 		sendSSE(gin.H{
 			"type": "progress", "current": i + 1, "total": total,
 			"comicId": comic.ID, "filename": comic.Filename,
 			"status": "processing", "step": "searching",
 		})
 
-		// 构建搜索查询
-		detail, _ := store.GetComicByID(comic.ID)
-		if detail == nil {
+		outcome := service.ScrapeOne(comic.ID, comic.Title, comic.Filename, opts)
+		sendSSE(scrapeProgressEvent(i+1, total, comic.ID, comic.Filename, outcome))
+
+		switch outcome.Status {
+		case "success":
+			success++
+		case "review":
+			review++
+		default:
 			failed++
-			continue
 		}
-
-		searchQuery := service.BuildSearchQuery(detail.Title, detail.Filename)
-		if searchQuery == "" {
-			failed++
-			sendSSE(gin.H{
-				"type": "progress", "current": i + 1, "total": total,
-				"comicId": comic.ID, "filename": comic.Filename,
-				"status": "failed", "message": "No search query",
-			})
-			continue
-		}
-
-		scanContentType := "comic"
-		if service.IsNovelFilename(comic.Filename) {
-			scanContentType = "novel"
-		}
-
-		results := service.SearchMetadata(searchQuery, nil, body.Lang, scanContentType)
-		if len(results) == 0 {
-			failed++
-			sendSSE(gin.H{
-				"type": "progress", "current": i + 1, "total": total,
-				"comicId": comic.ID, "filename": comic.Filename,
-				"status": "failed", "message": "No metadata found",
-			})
-			continue
-		}
-
-		_, err := service.ApplyMetadata(comic.ID, results[0], body.Lang, true, service.ApplyOption{SkipCover: body.SkipCover})
-		if err != nil {
-			failed++
-			sendSSE(gin.H{
-				"type": "progress", "current": i + 1, "total": total,
-				"comicId": comic.ID, "filename": comic.Filename,
-				"status": "failed", "message": err.Error(),
-			})
-			continue
-		}
-
-		success++
-		sendSSE(gin.H{
-			"type": "progress", "current": i + 1, "total": total,
-			"comicId": comic.ID, "filename": comic.Filename,
-			"status": "success", "source": results[0].Source,
-			"matchTitle": results[0].Title,
-		})
 	}
 
 	sendSSE(gin.H{
 		"type":    "complete",
 		"total":   total,
 		"success": success,
+		"review":  review,
 		"failed":  failed,
 	})
 }
-

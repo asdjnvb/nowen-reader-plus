@@ -230,7 +230,19 @@ func (h *ImageHandler) GetPageImage(c *gin.Context) {
 	if err := checkComicAccess(c, id); err != nil {
 		return
 	}
-	result, err := service.GetPageFile(id, pageIndex)
+	// 阅读页画质压缩：参数由前端按阅读器设置传入，这里只做范围夹取。
+	// 站点级总开关关闭时一律返回原图。
+	compressOpts := parsePageCompressOptions(c)
+	var pageResult *service.PageCompressResult
+	if compressOpts.Enabled {
+		pageResult, err = service.GetPageFileCompressed(id, pageIndex, compressOpts)
+	} else {
+		var original *service.PageFile
+		original, err = service.GetPageFile(id, pageIndex)
+		if err == nil {
+			pageResult = &service.PageCompressResult{File: original, OriginalSize: original.Size, CompressedSize: original.Size}
+		}
+	}
 	if err != nil {
 		errMsg := err.Error()
 		log.Printf("[page] GetPageImage failed for %s page %d: %v", id, pageIndex, err)
@@ -244,10 +256,11 @@ func (h *ImageHandler) GetPageImage(c *gin.Context) {
 		}
 		return
 	}
-	if result == nil {
+	if pageResult == nil || pageResult.File == nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "Page not found"})
 		return
 	}
+	result := pageResult.File
 
 	file, err := os.Open(result.Path)
 	if err != nil {
@@ -258,7 +271,62 @@ func (h *ImageHandler) GetPageImage(c *gin.Context) {
 	c.Header("Content-Type", result.MimeType)
 	c.Header("Cache-Control", "private, no-cache")
 	c.Header("ETag", result.ETag)
+	// 告诉前端这一页到底是不是压缩版，以及原图多大。
+	if pageResult.Compressed {
+		c.Header("X-Page-Compressed", "1")
+	} else {
+		c.Header("X-Page-Compressed", "0")
+	}
+	c.Header("X-Page-Original-Size", strconv.FormatInt(pageResult.OriginalSize, 10))
 	http.ServeContent(c.Writer, c.Request, filepath.Base(result.Path), result.ModTime, file)
+}
+
+// parsePageCompressOptions 解析页面压缩参数。
+//
+//	cz=1            开启压缩（缺省不压缩）
+//	cth=<KB>        触发阈值，缺省用站点设置
+//	cw=<px>         压缩后最大宽度，缺省用站点设置
+//	cq=<1-100>      质量档，缺省用站点设置
+//	ct=<KB>         目标体积；ct=0 显式关闭目标体积模式，缺省用站点设置
+//	orig=1          强制返回原图（「查看原图」入口）
+func parsePageCompressOptions(c *gin.Context) service.PageCompressOptions {
+	if !config.GetPageCompressEnabled() {
+		return service.PageCompressOptions{}
+	}
+	if c.Query("orig") == "1" {
+		return service.PageCompressOptions{}
+	}
+	if c.Query("cz") != "1" {
+		return service.PageCompressOptions{}
+	}
+
+	thresholdKB := config.GetPageCompressThresholdKB()
+	if v, err := strconv.Atoi(c.Query("cth")); err == nil && v > 0 {
+		thresholdKB = config.ClampPageCompressThresholdKB(v)
+	}
+	maxWidth := config.GetPageCompressMaxWidth()
+	if v, err := strconv.Atoi(c.Query("cw")); err == nil && v > 0 {
+		maxWidth = config.ClampPageCompressMaxWidth(v)
+	}
+	quality := config.GetPageCompressQuality()
+	if v, err := strconv.Atoi(c.Query("cq")); err == nil && v > 0 {
+		quality = config.ClampPageCompressQuality(v)
+	}
+	// 目标体积：显式传 ct=0 表示「这次不要目标体积模式」，不传则沿用站点默认。
+	targetKB := config.GetPageCompressTargetKB()
+	if raw, ok := c.GetQuery("ct"); ok {
+		if v, err := strconv.Atoi(raw); err == nil {
+			targetKB = config.ClampPageCompressTargetKB(v)
+		}
+	}
+
+	return service.PageCompressOptions{
+		Enabled:        true,
+		ThresholdBytes: int64(thresholdKB) * 1024,
+		MaxWidth:       maxWidth,
+		Quality:        quality,
+		TargetBytes:    int64(targetKB) * 1024,
+	}
 }
 
 // ============================================================

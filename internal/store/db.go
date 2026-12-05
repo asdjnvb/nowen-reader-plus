@@ -227,14 +227,18 @@ func CountComics() (int, error) {
 }
 
 // CloseDB closes both writer and reader database pools cleanly.
+//
+// The handles are deliberately kept after closing: a background chapter
+// prefetch can still be in flight when the process shuts down, and it would
+// dereference a nil pool between its "is the store open?" check and the actual
+// query. A closed *sql.DB answers with "sql: database is closed" instead, so
+// the race degrades into a normal error.
 func CloseDB() {
 	if writeDB != nil && writeDB != db {
 		_ = writeDB.Close()
 	}
-	writeDB = nil
 	if db != nil {
 		_ = db.Close()
-		db = nil
 	}
 }
 

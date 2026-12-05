@@ -8,6 +8,8 @@ import ComicCard from "@/components/ComicCard";
 import TagFilter from "@/components/TagFilter";
 import StatsBar from "@/components/StatsBar";
 import CategoryFilter from "@/components/CategoryFilter";
+import PublisherFilter from "@/components/PublisherFilter";
+import { fetchLibraryFacets, type FacetItem, type LibraryFacetParams } from "@/api/facets";
 import BatchToolbar from "@/components/BatchToolbar";
 import {
   useComics,
@@ -345,6 +347,10 @@ export default function BooksPage({ favoritesView = false }: { favoritesView?: b
     }
     return null;
   });
+  // 筛选行候选值：标签按分类/原作收窄，原作按分类/标签收窄（服务端计算）。
+  const [facetTags, setFacetTags] = useState<string[]>([]);
+  const [facetPublishers, setFacetPublishers] = useState<FacetItem[]>([]);
+  const [facetsTick, setFacetsTick] = useState(0);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const initializedRef = useRef(false);
 
@@ -748,11 +754,56 @@ export default function BooksPage({ favoritesView = false }: { favoritesView?: b
   if (useRealData && !initializedRef.current) {
     initializedRef.current = true;
   }
+  // 只有首次加载（还没拿到过任何数据）才显示骨架屏。切换筛选/翻页时保留工具栏和列表，
+  // 否则整块 UI 会被卸载重建：筛选行闪一下骨架、下拉面板关闭、滚动位置被重置。
+  const loadedOnceRef = useRef(false);
+  if (!loading && !loadedOnceRef.current) {
+    loadedOnceRef.current = true;
+  }
+  const initialLoading = loading && !loadedOnceRef.current;
   const displayComics: Comic[] = useMemo(() => {
     return apiComics.map(apiToComic);
   }, [apiComics]);
 
   const { tags: allTags, loaded: tagsLoaded, refresh: fetchTags } = useLibraryTags(user?.id);
+
+  // 标签被重命名/合并/删除后，筛选行候选值也要重新取一遍。
+  useEffect(() => {
+    const bump = () => setFacetsTick((value) => value + 1);
+    window.addEventListener("nowen:tags-updated", bump);
+    return () => window.removeEventListener("nowen:tags-updated", bump);
+  }, []);
+
+  // 书库筛选行候选值：分类/标签/原作三者互相约束，服务端已保证「不受自身已选值约束」。
+  useEffect(() => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      const params: LibraryFacetParams = {
+        category: selectedCategory,
+        tags: selectedTags,
+        publisher: publisherFilter,
+        contentType: onlineShelfActive ? "online" : undefined,
+        readingStatus: readingStatusFilter || undefined,
+        favoritesOnly,
+        uncategorized,
+        untagged,
+        libraryIds: effectiveLibraryIds,
+        directoryPath: effectiveDirectoryPath || null,
+      };
+      void fetchLibraryFacets(params, controller.signal)
+        .then((facets) => {
+          setFacetTags(facets.tags.map((item) => item.name));
+          setFacetPublishers(facets.publishers);
+        })
+        .catch(() => {
+          // 网络抖动时保留上一次候选值，避免筛选行突然清空
+        });
+    }, 120);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [selectedCategory, selectedTags, publisherFilter, onlineShelfActive, readingStatusFilter, favoritesOnly, uncategorized, untagged, effectiveLibraryIds, effectiveDirectoryPath, facetsTick]);
 
   // Renamed, merged or deleted selections must not leave an invisible, empty filter.
   // Only reconcile after a successful response, preserving filters while offline.
@@ -845,6 +896,17 @@ export default function BooksPage({ favoritesView = false }: { favoritesView?: b
       prev.includes(tag) ? prev.filter((t) => t !== tag) : [...prev, tag]
     );
   };
+
+  // 卡片上的标签：只看这一个（替换当前选择），再点一次取消。
+  // 只更新筛选状态，由列表原地刷新，不做整页跳转。
+  const handleCardTagClick = useCallback((tag: string) => {
+    setSelectedTags((prev) => (prev.length === 1 && prev[0] === tag ? [] : [tag]));
+  }, []);
+
+  // 卡片上的作者：按该作者筛选，同样原地刷新。
+  const handleCardAuthorClick = useCallback((author: string) => {
+    setAuthorFilter(author.trim());
+  }, []);
 
   // Upload handler
   const handleUpload = useCallback(() => {
@@ -1152,7 +1214,7 @@ export default function BooksPage({ favoritesView = false }: { favoritesView?: b
       <main className="min-w-0 space-y-4 pt-6 sm:pt-8">
         <h1 className="sr-only">{favoritesOnly ? t.home.favorites : "书库"}</h1>
         {/* Data Source Indicator — 空库提示 */}
-        {!loading && displayComics.length === 0 && libraryIsEmpty && (
+        {!initialLoading && displayComics.length === 0 && libraryIsEmpty && (
           <div className="mb-4 flex items-center gap-2 rounded-lg border border-amber-500/20 bg-amber-500/5 px-4 py-3">
             <span className="text-sm text-amber-400">
               {t.home.mockDataNotice}{" "}
@@ -1169,8 +1231,8 @@ export default function BooksPage({ favoritesView = false }: { favoritesView?: b
           </div>
         )}
 
-        {/* Loading — 骨架屏 */}
-        {loading && (
+        {/* Loading — 骨架屏（仅首次加载） */}
+        {initialLoading && (
           <div className="space-y-6">
             <section className="home-hero dashboard-glass rounded-2xl p-4 sm:p-6">
               <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
@@ -1209,7 +1271,7 @@ export default function BooksPage({ favoritesView = false }: { favoritesView?: b
           </div>
         )}
 
-        {!loading && (
+        {!initialLoading && (
           <>
             {/* Library Control Console */}
             <section className="rounded-xl dashboard-glass px-3 py-2.5 sm:px-4 sm:py-3 space-y-2">
@@ -1398,18 +1460,23 @@ export default function BooksPage({ favoritesView = false }: { favoritesView?: b
               </div>
             )}
 
+            {/* Publisher Filter — 「原作」 */}
+            <div className="mt-1.5">
+              <PublisherFilter
+                publishers={facetPublishers}
+                selectedPublisher={publisherFilter}
+                onSelect={setPublisherFilter}
+              />
+            </div>
+
             {/* Tag Filter */}
             <div className="mt-1.5">
               <TagFilter
-                allTags={allTags}
+                allTags={facetTags}
                 selectedTags={selectedTags}
                 onTagToggle={handleTagToggle}
                 onClearAll={() => setSelectedTags([])}
-                onTagsTranslated={() => {
-                  refetch();
-                  // Refresh global tags after translation
-                  fetchTags();
-                }}
+                emptyHint={selectedCategory ? t.tagFilter.emptyInScope : undefined}
               />
             </div>
 
@@ -1458,11 +1525,16 @@ export default function BooksPage({ favoritesView = false }: { favoritesView?: b
                       key={tag}
                       onClick={() => handleTagToggle(tag)}
                       className="motion-button inline-flex items-center gap-1 rounded-full border border-border/50 bg-card px-2.5 py-1 text-xs text-foreground"
-                      title={`${t.comicDetail?.tagsLabel || "标签"}: ${tag}`}
+                      title={`${t.comicDetail?.tagsLabel || "标签"}: ${tag}（点击移除）`}
                     >
                       {t.comicDetail?.tagsLabel || "标签"}: {tag} <span aria-hidden="true">×</span>
                     </button>
                   ))}
+                  {selectedTags.length > 1 && (
+                    <span className="text-xs text-muted" title="多选标签取交集：只显示同时拥有这些标签的作品">
+                      同时包含 {selectedTags.length} 个标签
+                    </span>
+                  )}
                 </div>
               )}
 
@@ -1673,7 +1745,7 @@ export default function BooksPage({ favoritesView = false }: { favoritesView?: b
                   {favoritesOnly
                     ? "我的收藏"
                     : onlineShelfActive
-                      ? "在线书源"
+                      ? "在线书库"
                       : activeDirectoryBreadcrumbs.length > 0
                         ? `${t.directoryNav?.allWorks || "全部作品"} / ${activeDirectoryBreadcrumbs.map((c) => c.name).join(" / ")}`
                         : t.directoryNav?.allWorks || "全部作品"}
@@ -1718,6 +1790,8 @@ export default function BooksPage({ favoritesView = false }: { favoritesView?: b
                       isDragOver={dragOverId === comic.id}
                       isDragging={dragId === comic.id}
                       tagData={comic.tagData}
+                      onAuthorClick={handleCardAuthorClick}
+                      onTagClick={handleCardTagClick}
                       animationIndex={index < 20 ? index : undefined}
                       isRemoving={removingIds.has(comic.id)}
                       onContextMenu={handleComicContextMenu}
@@ -1731,7 +1805,7 @@ export default function BooksPage({ favoritesView = false }: { favoritesView?: b
                   <span className="text-4xl">{favoritesOnly ? "❤️" : onlineShelfActive ? "🌐" : libraryIsEmpty ? "📚" : "🔍"}</span>
                 </div>
                 <h3 className="mb-2 text-lg font-medium text-foreground/80">
-                  {favoritesOnly ? "暂无匹配的收藏" : onlineShelfActive ? "在线书源书库还是空的" : libraryIsEmpty ? t.home.emptyLibrary : t.home.noMatchingComics}
+                  {favoritesOnly ? "暂无匹配的收藏" : onlineShelfActive ? "在线书库还是空的" : libraryIsEmpty ? t.home.emptyLibrary : t.home.noMatchingComics}
                 </h3>
                 <p className="max-w-sm text-sm text-muted mb-5">
                   {onlineShelfActive

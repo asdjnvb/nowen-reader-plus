@@ -242,13 +242,13 @@ function MoreMenu({
                 {((t as any).tagManager?.title) || "标签与分类管理"}
               </button>
 
-              {/* 阅读历史 */}
+              {/* 阅读记录（历史 + 统计） */}
               <button
                 onClick={() => handleAction(() => router.push("/history"))}
                 className="w-full px-3 py-2.5 text-left text-sm text-muted hover:bg-card-hover hover:text-foreground flex items-center gap-2.5"
               >
                 <Clock className="h-4 w-4" />
-                阅读历史
+                阅读记录
               </button>
 
               {/* 元数据刮削 — 启用时正常显示；未启用时灰显并跳转到设置 */}

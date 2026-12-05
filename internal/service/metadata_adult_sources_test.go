@@ -9,17 +9,48 @@ import (
 )
 
 func TestSearchBikaWithFixture(t *testing.T) {
+	var searchSeen bool
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/comics/search" || r.Method != http.MethodPost {
-			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
-		}
 		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprint(w, `{"comics":[{"_id":"1","title":"测试漫画","author":"测试作者","description":"简介","categories":["奇幻"],"thumb":{"fileServer":"https://img.invalid","path":"/static/cover.jpg"}}],"total":1}`)
+		switch r.URL.Path {
+		case "/auth/sign-in":
+			if r.Method != http.MethodPost {
+				t.Errorf("login must be POST, got %s", r.Method)
+			}
+			fmt.Fprint(w, `{"code":200,"message":"","data":{"token":"test-token"}}`)
+		case "/comics/advanced-search":
+			searchSeen = true
+			if r.Method != http.MethodPost {
+				t.Errorf("search must be POST, got %s", r.Method)
+			}
+			if page := r.URL.Query().Get("page"); page != "1" {
+				t.Errorf("unexpected page: %s", page)
+			}
+			for _, header := range []string{"signature", "time", "nonce", "api-key", "authorization"} {
+				if r.Header.Get(header) == "" {
+					t.Errorf("missing header %s", header)
+				}
+			}
+			if got := r.Header.Get("authorization"); got != "test-token" {
+				t.Errorf("unexpected authorization: %s", got)
+			}
+			fmt.Fprint(w, `{"code":200,"data":{"comics":{"docs":[{"_id":"1","title":"测试漫画","author":"测试作者","description":"简介","categories":["奇幻"],"tags":["热血"],"updated_at":"2024-05-01T00:00:00.000Z","thumb":{"fileServer":"https://storage-b.picacomic.com","path":"cover.jpg"}}],"total":1}}}`)
+		default:
+			http.NotFound(w, r)
+		}
 	}))
 	defer server.Close()
 
 	t.Setenv("NOWEN_BIKA_API", server.URL)
+	t.Setenv("NOWEN_BIKA_EMAIL", "user@example.com")
+	t.Setenv("NOWEN_BIKA_PASSWORD", "secret")
+	ResetBikaToken()
+	t.Cleanup(ResetBikaToken)
+
 	results := SearchBika("测试", "zh-CN")
+	if !searchSeen {
+		t.Fatal("search endpoint was never called")
+	}
 	if len(results) != 1 {
 		t.Fatalf("expected 1 result, got %d", len(results))
 	}
@@ -27,49 +58,17 @@ func TestSearchBikaWithFixture(t *testing.T) {
 	if result.Title != "测试漫画" || result.Author != "测试作者" {
 		t.Fatalf("unexpected metadata: %+v", result)
 	}
-	if result.CoverURL != "https://img.invalid/static/cover.jpg" {
-		t.Fatalf("unexpected cover URL: %s", result.CoverURL)
+	if result.Genre != "奇幻, 热血" {
+		t.Fatalf("unexpected genre: %s", result.Genre)
+	}
+	if result.Year == nil || *result.Year != 2024 {
+		t.Fatalf("unexpected year: %+v", result.Year)
+	}
+	if !strings.HasPrefix(result.CoverURL, BikaImageProxyPath+"?") {
+		t.Fatalf("cover must go through the proxy, got %s", result.CoverURL)
 	}
 	if result.Source != "bika" || !result.NSFW {
 		t.Fatalf("expected bika NSFW result, got %+v", result)
-	}
-}
-
-func TestSearchJMWithFixture(t *testing.T) {
-	const searchPage = `<html><body>
-		<a href="/album/123/"><img data-src="/cover/1.jpg" alt="测试本子"></a>
-		<a href="/album/456/"><img src="/cover/2.jpg" alt="第二本"></a>
-	</body></html>`
-	const detailPage = `<html><head><meta name="description" content="详细简介"></head><body>
-		<div>作者：测试作者</div><a href="/tag/科幻">科幻</a>
-	</body></html>`
-
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		switch {
-		case strings.HasPrefix(r.URL.Path, "/search"):
-			fmt.Fprint(w, searchPage)
-		case strings.HasPrefix(r.URL.Path, "/album/123/"):
-			fmt.Fprint(w, detailPage)
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	defer server.Close()
-
-	t.Setenv("NOWEN_JM_BASE", server.URL)
-	results := SearchJM("测试", "zh-CN")
-	if len(results) != 2 {
-		t.Fatalf("expected 2 results, got %d", len(results))
-	}
-	if results[0].Title != "测试本子" || !strings.HasSuffix(results[0].CoverURL, "/cover/1.jpg") {
-		t.Fatalf("unexpected first result: %+v", results[0])
-	}
-	if results[0].Author != "测试作者" || results[0].Description != "详细简介" {
-		t.Fatalf("detail enrichment failed: %+v", results[0])
-	}
-	if results[0].Genre != "科幻" || results[0].Source != "jm" || !results[0].NSFW {
-		t.Fatalf("unexpected tags/source: %+v", results[0])
 	}
 }
 

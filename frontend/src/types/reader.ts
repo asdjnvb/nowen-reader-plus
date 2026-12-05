@@ -42,6 +42,14 @@ export interface ReaderOptions {
   imageFilterPreset: string | null;
   // 真实翻页效果
   pageFlipEffect: "none" | "realistic";
+  // 画质压缩：单页原始体积超过阈值时，由后端等比缩小并重编码为 WebP
+  pageCompress: boolean;
+  // 触发压缩的单页体积阈值（KB）
+  pageCompressThresholdKB: number;
+  // 压缩后的最大宽度（像素）
+  pageCompressMaxWidth: number;
+  // 目标体积（KB）：-1 跟随站点默认，0 关闭目标体积模式，>0 指定目标体积
+  pageCompressTargetKB: number;
 }
 
 export const defaultReaderOptions: ReaderOptions = {
@@ -62,6 +70,10 @@ export const defaultReaderOptions: ReaderOptions = {
   imageGrayscale: 0,
   imageFilterPreset: null,
   pageFlipEffect: "none",
+  pageCompress: true,
+  pageCompressThresholdKB: 1024,
+  pageCompressMaxWidth: 1600,
+  pageCompressTargetKB: -1,
 };
 
 export interface ReaderSettings {

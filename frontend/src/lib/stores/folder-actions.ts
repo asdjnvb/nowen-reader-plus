@@ -77,6 +77,9 @@ export async function startFolderScrape(folderPath: string, scope: "missing" | "
         scope,
         lang,
         skipCover: state.skipCover,
+        updateTitle: state.updateTitle,
+        writeBack: state.writeBack,
+        sources: state.batchSources,
       }),
       signal: abort.signal,
     });

@@ -50,13 +50,15 @@ function getTagStyle(tag: string | ApiComicTag): { className?: string; style?: R
   const name = typeof tag === "string" ? tag : tag.name;
   const color = typeof tag === "string" ? "" : (tag.color || "");
 
-  // 如果DB中设置了自定义颜色（hex格式），使用内联样式
+  // 如果DB中设置了自定义颜色（hex格式），使用内联样式。
+  // 文字色走 CSS 变量而不是内联 color，这样 hover 时仍能被强调色覆盖。
   if (color && color.startsWith("#")) {
     return {
+      className: "tag-chip-ink",
       style: {
         background: `${color}26`, // 15% opacity
-        color: color,
-      },
+        "--tag-ink": color,
+      } as React.CSSProperties,
     };
   }
 
@@ -103,18 +105,45 @@ interface ComicCardProps {
   appearance?: "default" | "shelf";
   onToggleFavorite?: (id: string) => void;
   favoritePending?: boolean;
+  /** 书架卡片：点击作者名按该作者筛选（原地筛选，不刷新页面） */
+  onAuthorClick?: (author: string) => void;
+  /** 书架卡片：点击标签只看该标签 */
+  onTagClick?: (tag: string) => void;
 }
 
-/** 渲染标签chip */
-function TagChip({ tag, tagObj }: { tag: string; tagObj?: ApiComicTag }) {
+/** 渲染标签chip；传入 onClick 时整块可点（用于「只看这个标签」） */
+function TagChip({
+  tag,
+  tagObj,
+  onClick,
+}: {
+  tag: string;
+  tagObj?: ApiComicTag;
+  onClick?: (tag: string) => void;
+}) {
   const source = tagObj || tag;
   const { className, style } = getTagStyle(source);
   const name = typeof source === "string" ? source : source.name;
+  const chipClass = `inline-flex items-center rounded-md px-2 py-0.5 text-[10px] leading-normal font-medium ${className || ""}`;
+  if (onClick) {
+    return (
+      <button
+        type="button"
+        className={`tag-chip-link ${chipClass}`}
+        style={style}
+        title={`只看「${name}」`}
+        onClick={(event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          onClick(name);
+        }}
+      >
+        {name}
+      </button>
+    );
+  }
   return (
-    <span
-      className={`inline-flex items-center rounded-md px-2 py-0.5 text-[10px] leading-normal font-medium ${className || ""}`}
-      style={style}
-    >
+    <span className={chipClass} style={style}>
       {name}
     </span>
   );
@@ -129,11 +158,13 @@ function TagChips({
   tagMap,
   maxLines = 2,
   className = "",
+  onTagClick,
 }: {
   tags?: string[] | null;
   tagMap?: Map<string, ApiComicTag>;
   maxLines?: number;
   className?: string;
+  onTagClick?: (tag: string) => void;
 }) {
   const list = tags || [];
   const ref = useRef<HTMLDivElement | null>(null);
@@ -201,7 +232,7 @@ function TagChips({
     <div ref={ref} className={`flex flex-wrap items-center ${className}`}>
       {shown.map((tag) => (
         <span key={tag} data-tag-chip="1" className="flex max-w-full flex-shrink-0 items-center">
-          <TagChip tag={tag} tagObj={tagMap?.get(tag)} />
+          <TagChip tag={tag} tagObj={tagMap?.get(tag)} onClick={onTagClick} />
         </span>
       ))}
       {hiddenCount > 0 && (
@@ -244,6 +275,8 @@ const ComicCard = memo(function ComicCard({
   appearance = "default",
   onToggleFavorite,
   favoritePending = false,
+  onAuthorClick,
+  onTagClick,
 }: ComicCardProps) {
 
   // 构建 tag name → ApiComicTag 的映射
@@ -456,7 +489,8 @@ const ComicCard = memo(function ComicCard({
     const state = libraryCardState(comic);
     const unit = state.unit === "item" ? t.comicCard.itemUnit : state.unit === "chapter" ? (t.continueReading.chapterUnit || t.continueReading.chapter) : t.continueReading.pageUnit;
     const progressLabel = state.finished ? t.home.statusFinished : !state.started ? t.dashboard.unread : `${state.progress}%`;
-    const metadata = [comic.author, state.total > 0 ? `${state.total} ${unit}` : ""].filter(Boolean).join(" · ");
+    const sizeLabel = state.total > 0 ? `${state.total} ${unit}` : "";
+    const metadata = [comic.author, sizeLabel].filter(Boolean).join(" · ");
     const favoriteLabel = comic.isFavorite ? (t.contextMenu?.unfavorite || t.batch.unfavorite) : (t.contextMenu?.favorite || t.batch.favorite);
     const cover = <>
       {!coverLoaded && <div className="absolute inset-0 skeleton-shimmer" aria-hidden="true" />}
@@ -485,11 +519,30 @@ const ComicCard = memo(function ComicCard({
       <h3 className="library-book-title" title={comic.title}>
         {isReal && !batchMode ? <Link href={state.detailUrl} aria-label={`${t.comicCard.detail} ${comic.title}`}>{comic.title}</Link> : <span>{comic.title}</span>}
       </h3>
-      <p className="library-book-meta" title={metadata}>{metadata}</p>
+      <p className="library-book-meta" title={metadata}>
+        {comic.author && (onAuthorClick ? (
+          <button
+            type="button"
+            className="library-book-meta-link"
+            title={`只看作者：${comic.author}`}
+            onClick={(event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              onAuthorClick(comic.author!);
+            }}
+          >
+            {comic.author}
+          </button>
+        ) : (
+          <span>{comic.author}</span>
+        ))}
+        {comic.author && sizeLabel ? <span aria-hidden="true"> · </span> : null}
+        {sizeLabel}
+      </p>
       {!hideMeta && !compact && ((comic.tags?.length ?? 0) > 0 || (comic.rating ?? 0) > 0 || comic.externalRating != null) && <div className="library-book-extra">
         {(comic.rating ?? 0) > 0 && <span className="library-book-rating text-amber-400" title={`${t.comicDetail.rating}: ${comic.rating}`}><Star size={11} fill="currentColor" />{comic.rating}</span>}
         {comic.externalRating != null && <span className="library-book-rating text-blue-400" title={`${t.comicDetail.externalRating}: ${comic.externalRating}${comic.externalRatingMax ? `/${comic.externalRatingMax}` : ""} · ${comic.externalRatingSource || ""}`}><Globe size={11} />{comic.externalRating}</span>}
-        <TagChips tags={comic.tags} tagMap={tagMap} maxLines={2} className="library-book-tags" />
+        <TagChips tags={comic.tags} tagMap={tagMap} maxLines={2} className="library-book-tags" onTagClick={onTagClick} />
       </div>}
       {batchMode ? <button type="button" className="library-select-target" aria-label={`${t.comicCard.select} ${comic.title}`} aria-pressed={Boolean(isSelected)} onClick={handleClick}>
         <span className="library-select-check" aria-hidden="true">{isSelected && <Check size={16} />}</span>

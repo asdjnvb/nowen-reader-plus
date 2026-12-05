@@ -65,6 +65,8 @@ export interface SourceHit {
   latestChapter?: string;
   /** 该站点的章节总数，和 latestChapter 一起回填。 */
   chapterCount?: number;
+  /** 该书源最近几次请求的平均耗时（毫秒）；缺省表示还没测到速度。 */
+  latencyMs?: number;
 }
 
 /** 跨书源合并后的作品。 */

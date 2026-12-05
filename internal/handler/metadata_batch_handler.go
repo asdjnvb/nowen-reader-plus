@@ -3,9 +3,7 @@ package handler
 import (
 	"encoding/json"
 	"fmt"
-	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/nowen-reader/nowen-reader/internal/service"
@@ -14,10 +12,12 @@ import (
 
 func (h *MetadataHandler) Batch(c *gin.Context) {
 	var body struct {
-		Mode        string `json:"mode"` // "all" or "missing"
-		Lang        string `json:"lang"`
-		UpdateTitle bool   `json:"updateTitle"` // 是否同时更新书名/漫画名
-		SkipCover   bool   `json:"skipCover"`   // P2-A: 不替换封面
+		Mode        string   `json:"mode"` // "all" or "missing"
+		Lang        string   `json:"lang"`
+		UpdateTitle bool     `json:"updateTitle"` // 是否同时更新书名/漫画名
+		SkipCover   bool     `json:"skipCover"`   // P2-A: 不替换封面
+		Sources     []string `json:"sources"`     // 参与搜索的数据源；留空用默认公开源
+		WriteBack   *bool    `json:"writeBack"`   // 成功后写回原文件；未传时默认开启
 	}
 	if err := c.ShouldBindJSON(&body); err != nil {
 		body.Mode = "all"
@@ -25,6 +25,10 @@ func (h *MetadataHandler) Batch(c *gin.Context) {
 	}
 	if body.Lang == "" {
 		body.Lang = "en"
+	}
+	writeBack := true
+	if body.WriteBack != nil {
+		writeBack = *body.WriteBack
 	}
 
 	// Get all comics
@@ -64,112 +68,63 @@ func (h *MetadataHandler) Batch(c *gin.Context) {
 
 	sendSSE(gin.H{"type": "start", "total": total})
 
+	opts := service.BatchScrapeOptions{
+		Lang:        body.Lang,
+		Sources:     body.Sources,
+		UpdateTitle: body.UpdateTitle,
+		SkipCover:   body.SkipCover,
+		WriteBack:   writeBack,
+	}
+
 	success := 0
+	review := 0
 	failed := 0
 
 	for i, comic := range comics {
-		progress := gin.H{
-			"type":     "progress",
-			"current":  i + 1,
-			"total":    total,
-			"comicId":  comic.ID,
-			"filename": comic.Filename,
-		}
+		outcome := service.ScrapeOne(comic.ID, comic.Title, comic.Filename, opts)
+		sendSSE(scrapeProgressEvent(i+1, total, comic.ID, comic.Filename, outcome))
 
-		resolved, err := service.GlobalFileResolver.ResolveContentPath(comic.ID)
-		if err != nil || resolved.AbsolutePath == "" {
+		switch outcome.Status {
+		case "success":
+			success++
+		case "review":
+			review++
+		default:
 			failed++
-			continue
 		}
-		filePath := resolved.AbsolutePath
-
-		isNovel := service.IsNovelFilename(comic.Filename)
-
-		// 如果是文件夹漫画，跳过：优先尝试从 EPUB OPF 提取本地元数据
-		if isNovel && filePath != "" {
-			ext := strings.ToLower(filepath.Ext(comic.Filename))
-			if ext == ".epub" {
-				epubMeta, err := service.ExtractEpubMetadata(filePath)
-				if err == nil && epubMeta != nil && epubMeta.Title != "" {
-					_, err := service.ApplyMetadata(comic.ID, *epubMeta, body.Lang, body.UpdateTitle, service.ApplyOption{SkipCover: body.SkipCover})
-					if err == nil {
-						progress["status"] = "success"
-						progress["source"] = "epub_opf"
-						if body.UpdateTitle && epubMeta.Title != "" {
-							progress["matchTitle"] = epubMeta.Title
-						}
-						sendSSE(progress)
-						success++
-						continue
-					}
-				}
-			}
-		}
-
-		// 漫画文件：尝试从 ComicInfo.xml 提取
-		if !isNovel && filePath != "" {
-			comicInfo, _ := service.ExtractComicInfoFromArchive(filePath)
-			if comicInfo != nil && comicInfo.Title != "" {
-				_, err := service.ApplyMetadata(comic.ID, *comicInfo, body.Lang, body.UpdateTitle, service.ApplyOption{SkipCover: body.SkipCover})
-				if err == nil {
-					progress["status"] = "success"
-					progress["source"] = "comicinfo"
-					if body.UpdateTitle && comicInfo.Title != "" {
-						progress["matchTitle"] = comicInfo.Title
-					}
-					sendSSE(progress)
-					success++
-					continue
-				}
-			}
-		}
-
-		// Online search fallback — 优先使用标题
-		searchQuery := service.BuildSearchQuery(comic.Title, comic.Filename)
-		if searchQuery == "" {
-			progress["status"] = "skipped"
-			progress["message"] = "No search query"
-			sendSSE(progress)
-			failed++
-			continue
-		}
-
-		// 批量在线搜索限流：每次请求之间间隔 1.5 秒，避免触发外部 API 的 429
-		time.Sleep(1500 * time.Millisecond)
-
-		// 根据文件名自动判断内容类型
-		batchContentType := "comic"
-		if service.IsNovelFilename(comic.Filename) {
-			batchContentType = "novel"
-		}
-
-		results := service.SearchMetadata(searchQuery, nil, body.Lang, batchContentType)
-		if len(results) > 0 {
-			_, err := service.ApplyMetadata(comic.ID, results[0], body.Lang, body.UpdateTitle, service.ApplyOption{SkipCover: body.SkipCover})
-			if err == nil {
-				progress["status"] = "success"
-				progress["source"] = results[0].Source
-				if body.UpdateTitle && results[0].Title != "" {
-					progress["matchTitle"] = results[0].Title
-				}
-				sendSSE(progress)
-				success++
-				continue
-			}
-		}
-
-		progress["status"] = "failed"
-		progress["message"] = "No metadata found"
-		sendSSE(progress)
-		failed++
 	}
 
 	sendSSE(gin.H{
 		"type":    "complete",
 		"total":   total,
 		"success": success,
+		"review":  review,
 		"failed":  failed,
 	})
+}
+
+// scrapeProgressEvent 把单本刮削结论转成前端消费的 SSE 进度事件。
+func scrapeProgressEvent(current, total int, comicID, filename string, outcome service.BatchScrapeOutcome) gin.H {
+	event := gin.H{
+		"type":           "progress",
+		"current":        current,
+		"total":          total,
+		"comicId":        comicID,
+		"filename":       filename,
+		"status":         outcome.Status,
+		"reason":         outcome.Reason,
+		"message":        outcome.Message,
+		"source":         outcome.Source,
+		"score":          outcome.Score,
+		"matchTitle":     outcome.MatchTitle,
+		"query":          outcome.Query,
+		"writtenBack":    outcome.WrittenBack,
+		"writeBackError": outcome.WriteBackError,
+	}
+	if len(outcome.Candidates) > 0 {
+		event["candidates"] = outcome.Candidates
+	}
+	return event
 }
 
 // POST /api/metadata/translate-batch — SSE stream（多引擎支持）
@@ -552,6 +507,11 @@ func splitSeriesTitlePrefix(title string) (string, string) {
 		return "", trimmed
 	}
 	return prefix, body
+}
+
+// GET /api/metadata/providers — 可用于刮削的数据源列表
+func (h *MetadataHandler) Providers(c *gin.Context) {
+	c.JSON(200, gin.H{"providers": service.ListMetadataProviders()})
 }
 
 // GET /api/metadata/stats — 元数据统计概览

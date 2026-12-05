@@ -201,6 +201,30 @@ func splitGenreNames(value string) []string {
 }
 
 // comicListFilter builds the shared FROM suffix and positional arguments.
+// uniqueTagNames 去重并去掉空白标签名，保持原有顺序。
+//
+// 标签计数依赖「命中标签数 == 所选标签数」，重复的标签名会让计数永远对不上，
+// 所以先归一化再拼 SQL。
+func uniqueTagNames(names []string) []string {
+	if len(names) == 0 {
+		return nil
+	}
+	seen := make(map[string]struct{}, len(names))
+	out := make([]string, 0, len(names))
+	for _, name := range names {
+		trimmed := strings.TrimSpace(name)
+		if trimmed == "" {
+			continue
+		}
+		if _, ok := seen[trimmed]; ok {
+			continue
+		}
+		seen[trimmed] = struct{}{}
+		out = append(out, trimmed)
+	}
+	return out
+}
+
 func comicListFilter(opts ComicListOptions) (joinClause, whereClause string, joinArgs, args []interface{}) {
 	// Shared by physical and logical shelves so filters retain identical semantics.
 	// Online books live in a separate shelf and are only listed when the caller
@@ -276,28 +300,43 @@ func comicListFilter(opts ComicListOptions) (joinClause, whereClause string, joi
 		args = append(args, strings.ToLower(value), lower+",%", "%,"+lower+",%", "%,"+lower)
 	}
 
-	// Tag filtering: find comics that have ANY of the specified tags
-	if len(opts.Tags) > 0 {
-		placeholders := make([]string, len(opts.Tags))
-		for i, t := range opts.Tags {
+	// Tag filtering: 多选标签为「交集」语义——只保留同时拥有全部所选标签的作品。
+	// 以前用 IN 是并集，多选会把「只带其中一个标签」的作品也带出来，越点越多；
+	// 现在按 comicId 分组后要求命中数等于所选标签数，多选是逐步收窄。
+	// 只选一个标签时两种写法结果一致。
+	if tags := uniqueTagNames(opts.Tags); len(tags) > 0 {
+		placeholders := make([]string, len(tags))
+		for i := range tags {
 			placeholders[i] = "?"
-			args = append(args, t)
 		}
+		inList := strings.Join(placeholders, ",")
+		tagArgs := make([]interface{}, 0, len(tags))
+		for _, name := range tags {
+			tagArgs = append(tagArgs, name)
+		}
+		args = append(args, tagArgs...)
 		tagCondition := fmt.Sprintf(
-			`c."id" IN (SELECT ct."comicId" FROM "ComicTag" ct JOIN "Tag" t ON ct."tagId" = t."id" WHERE t."name" IN (%s))`,
-			strings.Join(placeholders, ","),
+			`c."id" IN (
+				SELECT ct."comicId" FROM "ComicTag" ct
+				JOIN "Tag" t ON ct."tagId" = t."id"
+				WHERE t."name" IN (%s)
+				GROUP BY ct."comicId"
+				HAVING COUNT(DISTINCT t."name") = %d
+			)`,
+			inList, len(tags),
 		)
 		if opts.MatchSeriesTags {
+			// 折叠成目录作品时，作品自身或其所属目录只要「拥有全部所选标签」即可命中。
 			tagCondition = "(" + tagCondition + fmt.Sprintf(` OR EXISTS (
 				SELECT 1 FROM "ComicSeriesItem" si_tag
 				JOIN "ComicSeries" s_tag ON s_tag."id" = si_tag."seriesId" AND s_tag."libraryId" = c."libraryId"
 				JOIN "ComicSeriesTag" st_tag ON st_tag."seriesId" = s_tag."id"
 				JOIN "Tag" t_tag ON t_tag."id" = st_tag."tagId"
 				WHERE si_tag."comicId" = c."id" AND t_tag."name" IN (%s)
-			))`, strings.Join(placeholders, ","))
-			for _, name := range opts.Tags {
-				args = append(args, name)
-			}
+				GROUP BY s_tag."id"
+				HAVING COUNT(DISTINCT t_tag."name") = %d
+			))`, inList, len(tags))
+			args = append(args, tagArgs...)
 		}
 		conditions = append(conditions, tagCondition)
 	}

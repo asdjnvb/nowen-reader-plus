@@ -70,7 +70,14 @@ export default function SourceAlternativesList({
   const dark = variant === "dark";
   const [expanded, setExpanded] = useState(false);
 
-  const visible = hits.filter((hit) => hit.instanceId !== currentInstanceId);
+  // 服务端已按延迟排序，这里再排一次：浏览器缓存里的旧快照可能还是老顺序。
+  const visible = hits
+    .filter((hit) => hit.instanceId !== currentInstanceId)
+    .sort((a, b) => {
+      const left = a.latencyMs && a.latencyMs > 0 ? a.latencyMs : Number.POSITIVE_INFINITY;
+      const right = b.latencyMs && b.latencyMs > 0 ? b.latencyMs : Number.POSITIVE_INFINITY;
+      return left - right;
+    });
   if (visible.length === 0) return null;
 
   const shown = expanded ? visible : visible.slice(0, initialVisible);
@@ -105,6 +112,9 @@ export default function SourceAlternativesList({
               <div className="mt-0.5 flex min-w-0 items-center gap-1.5">
                 <span className={`truncate ${metaClass}`}>{hit.book.author || "未知作者"}</span>
                 <span className={siteClass}>{hit.instanceName}</span>
+                <span className={`shrink-0 ${metaClass}`}>
+                  {hit.latencyMs && hit.latencyMs > 0 ? `${hit.latencyMs} ms` : "未测速"}
+                </span>
               </div>
               <p className={`mt-0.5 truncate ${chapterClass}`}>
                 {hit.latestChapter ? (

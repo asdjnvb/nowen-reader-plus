@@ -160,6 +160,8 @@ export async function startBatchSelected() {
         updateTitle: state.updateTitle,
         mode: state.batchMode,
         skipCover: state.skipCover,
+        writeBack: state.writeBack,
+        sources: state.batchSources,
       }),
       signal: abort.signal,
     });
@@ -186,7 +188,7 @@ export async function startBatchSelected() {
             notify();
           } else if (data.type === "progress") {
             s.currentProgress = data;
-            if (data.status === "success" || data.status === "failed" || data.status === "skipped" || data.status === "warning") {
+            if (data.status === "success" || data.status === "failed" || data.status === "skipped" || data.status === "warning" || data.status === "review") {
               s.completedItems = [
                 ...s.completedItems,
                 { ...data, id: `${data.comicId}-${Date.now()}` },

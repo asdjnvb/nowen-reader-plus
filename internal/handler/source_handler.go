@@ -811,6 +811,9 @@ func (h *SourceHandler) workFor(ctx context.Context, id, instanceID, bookRef str
 // currently being read and re-checking shelf membership (which changes often,
 // so it is never part of the cached value).
 func (h *SourceHandler) alternativesFor(hits []source.SourceHit, currentInstanceID string, limit int) []source.SourceHit {
+	// Latency is re-read here so both the cached and the freshly scanned list
+	// come back fastest first, and the limit keeps the fastest candidates.
+	source.RefreshHitLatency(hits)
 	out := make([]source.SourceHit, 0, limit)
 	ids := make([]string, 0, limit)
 	for _, hit := range hits {
@@ -1345,6 +1348,11 @@ func (h *SourceHandler) SetOnlineLibrary(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "Online book not found"})
 		return
 	}
+	if *payload.InLibrary {
+		// The row now marks the book as shelved, so a background pass can move
+		// detail and catalog into the durable shard before the first open.
+		h.manager.WarmBook(instanceID, bookRef)
+	}
 	c.JSON(http.StatusOK, response)
 }
 
@@ -1463,6 +1471,11 @@ func (h *SourceHandler) ClearChapterCache(c *gin.Context) {
 		return
 	}
 	_ = store.ClearCacheJob(id)
+	// Cached chapter bodies also live in the source cache; dropping only the
+	// database rows would keep serving the old text on the next read.
+	if instanceID, bookRef, ok := source.ParseVirtualID(id); ok {
+		source.DefaultManager.DropBookContents(instanceID, bookRef)
+	}
 	c.JSON(http.StatusOK, gin.H{"success": true})
 }
 

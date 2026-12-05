@@ -1,7 +1,7 @@
 "use client";
 
 import { useTranslation } from "@/lib/i18n";
-import { X, ChevronDown, Monitor, Wrench, Cog, SlidersHorizontal, RotateCcw } from "lucide-react";
+import { X, ChevronDown, Monitor, Wrench, Cog, SlidersHorizontal, RotateCcw, ImageDown } from "lucide-react";
 import type {
   ReaderOptions,
   FitMode,
@@ -21,6 +21,13 @@ interface ReaderOptionsPanelProps {
   hasSeriesOverride?: boolean;
   hasComicOverride?: boolean;
   onResetOverride?: (scope: "series" | "comic") => void;
+  /** 站点级压缩总开关；关闭时面板里的开关不可用。 */
+  siteCompressEnabled?: boolean;
+  /** 站点默认目标体积（KB），0 表示站点未启用目标体积模式。 */
+  siteCompressTargetKB?: number;
+  /** 「查看原图」开关与其切换。 */
+  showOriginal?: boolean;
+  onToggleOriginal?: (v: boolean) => void;
 }
 
 export default function ReaderOptionsPanel({
@@ -33,6 +40,10 @@ export default function ReaderOptionsPanel({
   hasSeriesOverride = false,
   hasComicOverride = false,
   onResetOverride,
+  siteCompressEnabled = true,
+  siteCompressTargetKB = 0,
+  showOriginal = false,
+  onToggleOriginal,
 }: ReaderOptionsPanelProps) {
   const t = useTranslation();
   const ro = t.readerOptions;
@@ -659,6 +670,116 @@ export default function ReaderOptionsPanel({
                 desc={ro.defaultOverlayDesc}
               />
 
+            </Group>
+
+            {/* 画质压缩 */}
+            <Group
+              id="quality"
+              icon={<ImageDown className="h-4 w-4" />}
+              title={ro.groupQuality}
+            >
+              {!siteCompressEnabled && (
+                <p className="rounded-lg bg-amber-500/10 px-3 py-2 text-[11px] leading-relaxed text-amber-300">
+                  {ro.compressDisabledBySite}
+                </p>
+              )}
+
+              <Toggle
+                checked={options.pageCompress && siteCompressEnabled}
+                onToggle={(v) => onChange({ pageCompress: v })}
+                label={ro.pageCompress}
+                desc={ro.pageCompressDesc}
+              />
+
+              {options.pageCompress && siteCompressEnabled && (
+                <>
+                  <div>
+                    <Label>{ro.compressThreshold}</Label>
+                    <p className="mb-1.5 text-[11px] text-white/35">{ro.compressThresholdDesc}</p>
+                    <InputWithApply
+                      value={String(options.pageCompressThresholdKB)}
+                      onValueChange={(v) => {
+                        const n = Number(v);
+                        if (Number.isFinite(n) && n > 0) {
+                          onChange({ pageCompressThresholdKB: Math.min(51200, Math.max(64, Math.round(n))) });
+                        }
+                      }}
+                      onApply={() => {}}
+                      placeholder="1024"
+                    />
+                  </div>
+
+                  <div>
+                    <Label>{ro.compressMaxWidth}</Label>
+                    <p className="mb-1.5 text-[11px] text-white/35">{ro.compressMaxWidthDesc}</p>
+                    <InputWithApply
+                      value={String(options.pageCompressMaxWidth)}
+                      onValueChange={(v) => {
+                        const n = Number(v);
+                        if (Number.isFinite(n) && n > 0) {
+                          onChange({ pageCompressMaxWidth: Math.min(4096, Math.max(320, Math.round(n))) });
+                        }
+                      }}
+                      onApply={() => {}}
+                      placeholder="1600"
+                    />
+                  </div>
+
+                  {/* 目标体积模式：优先于上面的固定宽度/质量 */}
+                  <Toggle
+                    checked={options.pageCompressTargetKB !== 0}
+                    onToggle={(v) =>
+                      onChange({
+                        // 打开时优先跟随站点默认值；站点没配就落到 300KB 起步。
+                        pageCompressTargetKB: v ? (siteCompressTargetKB > 0 ? -1 : 300) : 0,
+                      })
+                    }
+                    label={ro.compressTargetMode}
+                    desc={ro.compressTargetModeDesc}
+                  />
+
+                  {options.pageCompressTargetKB !== 0 && (
+                    <div>
+                      <Label>{ro.compressTargetKB}</Label>
+                      <p className="mb-1.5 text-[11px] text-white/35">{ro.compressTargetKBDesc}</p>
+                      <InputWithApply
+                        value={String(
+                          options.pageCompressTargetKB > 0
+                            ? options.pageCompressTargetKB
+                            : siteCompressTargetKB > 0
+                            ? siteCompressTargetKB
+                            : 300
+                        )}
+                        onValueChange={(v) => {
+                          const n = Number(v);
+                          if (Number.isFinite(n) && n > 0) {
+                            onChange({ pageCompressTargetKB: Math.min(10240, Math.max(32, Math.round(n))) });
+                          }
+                        }}
+                        onApply={() => {}}
+                        placeholder="300"
+                      />
+                      {siteCompressTargetKB > 0 && options.pageCompressTargetKB !== -1 && (
+                        <button
+                          onClick={() => onChange({ pageCompressTargetKB: -1 })}
+                          className="mt-1.5 text-[11px] text-blue-400/80 hover:text-blue-300 transition-colors"
+                        >
+                          {ro.compressTargetFollowSite.replace("{kb}", String(siteCompressTargetKB))}
+                        </button>
+                      )}
+                    </div>
+                  )}
+
+                  {onToggleOriginal && (
+                    <Toggle
+                      checked={showOriginal}
+                      onToggle={onToggleOriginal}
+                      label={ro.viewOriginal}
+                      desc={ro.viewOriginalDesc}
+                    />
+                  )}
+                </>
+              )}
             </Group>
           </div>
         </div>

@@ -2,8 +2,10 @@ package handler
 
 import (
 	"net/http"
+	"strings"
 
 	"github.com/gin-gonic/gin"
+	"github.com/nowen-reader/nowen-reader/internal/config"
 	"github.com/nowen-reader/nowen-reader/internal/store"
 )
 
@@ -13,6 +15,32 @@ type TagHandler struct{}
 // NewTagHandler creates a new TagHandler.
 func NewTagHandler() *TagHandler {
 	return &TagHandler{}
+}
+
+// POST /api/tags/convert-script — 把库里已有标签批量转成目标字形（繁↔简）
+//
+// 请求体可选 {"mode":"t2s"}；缺省时使用站点配置里的「标签繁简」。
+// 目标标签已存在时会自动合并，不会留下两个同名标签。
+func (h *TagHandler) ConvertScript(c *gin.Context) {
+	var body struct {
+		Mode string `json:"mode"`
+	}
+	_ = c.ShouldBindJSON(&body)
+
+	mode := strings.ToLower(strings.TrimSpace(body.Mode))
+	if mode == "" {
+		mode = config.GetTagScript()
+	}
+	if mode == "" || mode == "off" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "标签繁简转换未启用"})
+		return
+	}
+	result, err := store.ConvertTagScript(mode)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "转换失败", "detail": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, result)
 }
 
 // GET /api/tags — List all tags

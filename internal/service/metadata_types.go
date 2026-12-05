@@ -31,9 +31,48 @@ type ComicMetadata struct {
 	ExternalRatingUpdatedAt *time.Time `json:"externalRatingUpdatedAt,omitempty"` // 评分更新时间
 }
 
+// 可单独勾选的字段名。前端差异预览按这些 key 逐项勾选，
+// 后端只写入被勾选的字段。
+const (
+	FieldTitle       = "title"
+	FieldAuthor      = "author"
+	FieldPublisher   = "publisher"
+	FieldYear        = "year"
+	FieldDescription = "description"
+	FieldLanguage    = "language"
+	FieldGenre       = "genre"
+	FieldCover       = "cover"
+	FieldSource      = "source"
+	FieldRating      = "rating"
+)
+
+// AllApplyFields 是可勾选字段的完整列表，供前端渲染差异预览使用。
+var AllApplyFields = []string{
+	FieldTitle, FieldAuthor, FieldPublisher, FieldYear,
+	FieldDescription, FieldLanguage, FieldGenre, FieldCover,
+	FieldSource, FieldRating,
+}
+
 // ApplyOption 控制 ApplyMetadata 的可选行为。
 type ApplyOption struct {
 	SkipCover bool // 为 true 时跳过封面更新（用户反馈：刮削的封面大多是日版，而资源一般是台版）
+
+	// Fields 为空时写入所有非空字段（保持旧行为）；
+	// 非空时只写入列出的字段，用于前端的字段级勾选。
+	Fields []string
+}
+
+// FieldAllowed 判断某字段是否在本次写入范围内。
+func (o ApplyOption) FieldAllowed(field string) bool {
+	if len(o.Fields) == 0 {
+		return true
+	}
+	for _, f := range o.Fields {
+		if f == field {
+			return true
+		}
+	}
+	return false
 }
 
 // ============================================================

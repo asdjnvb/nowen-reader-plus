@@ -1,11 +1,15 @@
 package handler
 
 import (
+	"database/sql"
+	"errors"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/nowen-reader/nowen-reader/internal/source"
 	"github.com/nowen-reader/nowen-reader/internal/store"
 )
 
@@ -138,6 +142,64 @@ func (h *StatsHandler) EndSession(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"success": true})
 }
 
+// onlineHistoryAccessible 判断虚拟书 ID 背后的书源实例当前是否可用。
+//
+// 书源可能被禁用或从实例表里移除，此时该虚拟书无法打开；历史记录里应当优先
+// 选择仍然可用的副本，否则卡片既打不开、又容易让用户误以为删除失败。
+func onlineHistoryAccessible(id string) bool {
+	instanceID, _, ok := source.ParseVirtualID(id)
+	if !ok {
+		return false
+	}
+	_, _, err := source.DefaultManager.Resolve(instanceID)
+	return err == nil
+}
+
+// dedupeOnlineHistory 按「标题 + 类型」去重，保留最近阅读的一条。
+//
+// 同名书优先保留「书源可用」的副本，其次保留已加入在线书库的那条。
+func dedupeOnlineHistory(items []store.OnlineReadingHistoryItem, limit int) []store.OnlineReadingHistoryItem {
+	if len(items) < 2 && (limit <= 0 || len(items) <= limit) {
+		return items
+	}
+	kept := make([]store.OnlineReadingHistoryItem, 0, len(items))
+	index := make(map[string]int, len(items))
+	accessible := make(map[string]bool, len(items))
+	check := func(id string) bool {
+		if v, ok := accessible[id]; ok {
+			return v
+		}
+		v := onlineHistoryAccessible(id)
+		accessible[id] = v
+		return v
+	}
+	for _, item := range items {
+		key := strings.ToLower(strings.TrimSpace(item.Title)) + "|" + item.Type
+		if key == "|" {
+			kept = append(kept, item)
+			continue
+		}
+		pos, seen := index[key]
+		if !seen {
+			index[key] = len(kept)
+			kept = append(kept, item)
+			continue
+		}
+		rep := kept[pos]
+		candOK, repOK := check(item.ID), check(rep.ID)
+		switch {
+		case candOK && !repOK:
+			kept[pos] = item
+		case candOK == repOK && item.InLibrary && !rep.InLibrary:
+			kept[pos] = item
+		}
+	}
+	if limit > 0 && len(kept) > limit {
+		kept = kept[:limit]
+	}
+	return kept
+}
+
 // GET /api/stats/enhanced — 增强版阅读统计
 func (h *StatsHandler) GetEnhancedStats(c *gin.Context) {
 	stats, err := store.GetEnhancedReadingStats(getUserID(c))
@@ -146,6 +208,55 @@ func (h *StatsHandler) GetEnhancedStats(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, stats)
+}
+
+// GET /api/reading/online-history — 在线书库阅读历史
+//
+// 在线书（书源虚拟书）不在 /api/comics 的默认书架里，阅读历史页需要单独取一次。
+func (h *StatsHandler) GetOnlineReadingHistory(c *gin.Context) {
+	limit := 200
+	if raw := c.Query("limit"); raw != "" {
+		if parsed, err := strconv.Atoi(raw); err == nil && parsed > 0 {
+			limit = parsed
+		}
+	}
+	// 先取全部换源副本，再按「书源是否可用」挑代表，避免同一本书挑到已禁用书源。
+	copies, err := store.ListOnlineReadingHistoryCopies(getUserID(c), 500)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to load online reading history"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"items": dedupeOnlineHistory(copies, limit)})
+}
+
+// DELETE /api/reading/history?id=xxx — 从阅读记录中移除一本书（保留阅读进度）
+//
+// 只清「最近阅读时间」，书本身与阅读进度都不动；删除后重新阅读会再次出现在记录里。
+func (h *StatsHandler) DeleteReadingHistory(c *gin.Context) {
+	comicID := strings.TrimSpace(c.Query("id"))
+	if comicID == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "id required"})
+		return
+	}
+	if source.IsVirtualID(comicID) {
+		// 删除阅读记录只清本地进度，不会访问上游站点，所以不校验书源实例是否可用：
+		// 否则某本书源被禁用后，它在历史里留下的记录会永远删不掉。
+		if _, _, ok := source.ParseVirtualID(comicID); !ok {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid id"})
+			return
+		}
+	} else if err := checkComicAccess(c, comicID); err != nil {
+		return
+	}
+	if err := store.ClearReadingHistoryEntry(getUserID(c), comicID); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "Record not found"})
+			return
+		}
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to delete reading history"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true})
 }
 
 // GET /api/stats/files — 文件统计

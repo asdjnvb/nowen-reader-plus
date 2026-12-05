@@ -118,11 +118,14 @@ func (m *Manager) FindInCachedSearch(title, author string, limit int) ([]SourceH
 				}
 				seen[hit.InstanceID] = true
 				hits = append(hits, hit)
-				if len(hits) >= limit {
-					return hits, at, true
-				}
 			}
 		}
+	}
+	// The snapshot's order is whatever it was when it was stored; the switch
+	// source panel wants the fastest source first, as of now.
+	RefreshHitLatency(hits)
+	if len(hits) > limit {
+		hits = hits[:limit]
 	}
 	return hits, at, len(hits) > 0
 }

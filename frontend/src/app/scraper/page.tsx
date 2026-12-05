@@ -58,6 +58,11 @@ import {
   setShowResults,
   setUpdateTitle,
   setSkipCover,
+  setWriteBack,
+  toggleBatchSource,
+  setBatchSources,
+  loadProviders,
+  applyReviewCandidate,
   loadLibrary,
   setLibrarySearch,
   setLibraryMetaFilter,
@@ -121,7 +126,7 @@ import {
   clearCleanupResult,
   clearDirtyIssues,
 } from "@/lib/scraper-store";
-import type { LibraryItem, BatchEditNameEntry, CollectionGroup, CollectionGroupDetail, MetadataFolderNode, ViewMode, ScraperGroup, GroupMetaFilter, GroupSortBy, GroupDirtyIssue, GroupCleanupResult, BatchScrapePreviewItem, BatchScrapeResultSummary, MetaFilter, LibrarySortBy } from "@/lib/scraper-store";
+import type { LibraryItem, BatchEditNameEntry, CollectionGroup, CollectionGroupDetail, MetadataFolderNode, ViewMode, ScraperGroup, GroupMetaFilter, GroupSortBy, GroupDirtyIssue, GroupCleanupResult, BatchScrapePreviewItem, BatchScrapeResultSummary, MetaFilter, LibrarySortBy, MetadataCandidate } from "@/lib/scraper-store";
 import { FolderOpen, FolderPlus, Layers, Plus, Minus, FolderTree, Folder, List } from "lucide-react";
 import { useResizablePanel } from "@/hooks/useResizablePanel";
 import { ResizeDivider } from "@/components/ResizeDivider";
@@ -167,6 +172,9 @@ export default function ScraperPage() {
     scrapeScope,
     updateTitle,
     skipCover,
+    writeBack,
+    batchSources,
+    providers,
     currentProgress,
     batchDone,
     completedItems,
@@ -248,11 +256,39 @@ export default function ScraperPage() {
 
   const isAdmin = user?.role === "admin";
   const [detailRefreshKey, setDetailRefreshKey] = useState(0);
+  /** 「待确认」条目正在应用的 id，以及已经人工确认过的 id。 */
+  const [reviewApplying, setReviewApplying] = useState<string | null>(null);
+  const [reviewApplied, setReviewApplied] = useState<Set<string>>(new Set());
+  const [reviewError, setReviewError] = useState<string | null>(null);
+
+  const handleApplyCandidate = async (itemId: string, comicId: string, candidate: MetadataCandidate) => {
+    setReviewApplying(itemId);
+    setReviewError(null);
+    try {
+      await applyReviewCandidate(comicId, candidate, { skipCover });
+      setReviewApplied((prev) => new Set(prev).add(itemId));
+      loadLibrary();
+      loadStats();
+    } catch (err) {
+      setReviewError(err instanceof Error ? err.message : "应用失败");
+    } finally {
+      setReviewApplying(null);
+    }
+  };
+
+  // 新一轮刮削开始时清掉上一轮的人工确认标记
+  useEffect(() => {
+    if (batchRunning) {
+      setReviewApplied(new Set());
+      setReviewError(null);
+    }
+  }, [batchRunning]);
 
   // 首次挂载加载
   useEffect(() => {
     if (!stats && !statsLoading) loadStats();
     loadLibrary();
+    loadProviders();
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // 监听来自详情页/其他标签页的同步事件，自动刷新列表
@@ -1489,6 +1525,60 @@ export default function ScraperPage() {
                     </button>
                   </div>
 
+                  {/* 数据源多选：全部取消等同「用默认公开源」 */}
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs text-muted">
+                        {scraperT.sourcesLabel || "数据源"}
+                        {batchSources.length === 0 && (
+                          <span className="ml-1 text-[10px] text-muted/70">
+                            {scraperT.sourcesDefault || "（未选＝默认公开源）"}
+                          </span>
+                        )}
+                      </span>
+                      {batchSources.length > 0 && (
+                        <button
+                          disabled={batchRunning}
+                          onClick={() => setBatchSources([])}
+                          className="text-[10px] text-muted hover:text-foreground disabled:opacity-50"
+                        >
+                          {scraperT.sourcesClear || "清空"}
+                        </button>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap gap-1">
+                      {providers.map((p) => {
+                        const checked = batchSources.includes(p.id);
+                        return (
+                          <button
+                            key={p.id}
+                            disabled={batchRunning || !p.enabled}
+                            title={
+                              p.enabled
+                                ? p.displayName
+                                : `${p.displayName}（未启用：需在站点设置里开启成人向来源或补全账号）`
+                            }
+                            onClick={() => toggleBatchSource(p.id)}
+                            className={`rounded-md px-1.5 py-1 text-[10px] transition-all ${
+                              checked
+                                ? "bg-accent text-white"
+                                : p.enabled
+                                  ? "bg-card-hover text-muted hover:text-foreground"
+                                  : "bg-card-hover/40 text-muted/40 cursor-not-allowed"
+                            } disabled:opacity-50`}
+                          >
+                            {p.displayName}
+                          </button>
+                        );
+                      })}
+                      {providers.length === 0 && (
+                        <span className="text-[10px] text-muted/60">
+                          {scraperT.sourcesEmpty || "正在读取数据源…"}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
                   {/* 更新书名 toggle */}
                   <div className="flex items-center justify-between">
                     <span className="text-xs text-muted">{scraperT.updateTitleLabel || "同时更新书名"}</span>
@@ -1500,6 +1590,22 @@ export default function ScraperPage() {
                       }`}
                     >
                       <span className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${updateTitle ? "translate-x-4" : "translate-x-0"}`} />
+                    </button>
+                  </div>
+
+                  {/* 写回原文件 toggle */}
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs text-muted" title={scraperT.writeBackDesc || "把刮削结果写入 zip/cbz 的 ComicInfo.xml 或 epub 的 OPF，换库或重新扫描不会丢元数据"}>
+                      {scraperT.writeBackLabel || "写回原文件"}
+                    </span>
+                    <button
+                      disabled={batchRunning}
+                      onClick={() => setWriteBack(!writeBack)}
+                      className={`relative inline-flex h-5 w-9 flex-shrink-0 rounded-full border-2 border-transparent transition-colors disabled:opacity-50 ${
+                        writeBack ? "bg-accent" : "bg-border"
+                      }`}
+                    >
+                      <span className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${writeBack ? "translate-x-4" : "translate-x-0"}`} />
                     </button>
                   </div>
 
@@ -1607,10 +1713,14 @@ export default function ScraperPage() {
 
                   {/* 完成摘要 */}
                   {batchDone && (
-                    <div className="grid grid-cols-3 gap-2">
+                    <div className="grid grid-cols-4 gap-2">
                       <div className="rounded-lg bg-emerald-500/10 p-2 text-center">
                         <div className="text-base font-bold text-emerald-500">{batchDone.success}</div>
                         <div className="text-[10px] text-muted">{scraperT.resultSuccess || "成功"}</div>
+                      </div>
+                      <div className="rounded-lg bg-amber-500/10 p-2 text-center">
+                        <div className="text-base font-bold text-amber-500">{batchDone.review ?? 0}</div>
+                        <div className="text-[10px] text-muted">{scraperT.resultReview || "待确认"}</div>
                       </div>
                       <div className="rounded-lg bg-red-500/10 p-2 text-center">
                         <div className="text-base font-bold text-red-500">{batchDone.failed}</div>
@@ -1642,38 +1752,90 @@ export default function ScraperPage() {
 
                   {showResults && (
                     <div className="divide-y divide-border/10 max-h-[400px] overflow-y-auto">
+                      {reviewError && (
+                        <div className="px-3 py-2 text-[10px] text-red-500">{reviewError}</div>
+                      )}
                       {completedItems.map((item) => (
-                        <div key={item.id} className="flex items-center gap-2 px-3 py-2 hover:bg-card-hover/30 transition-colors">
-                          <div className="flex-shrink-0">
-                            {item.status === "success" ? (
-                              <CheckCircle className="h-3.5 w-3.5 text-emerald-500" />
-                            ) : item.status === "skipped" ? (
-                              <AlertCircle className="h-3.5 w-3.5 text-amber-500" />
-                            ) : item.status === "warning" ? (
-                              <AlertCircle className="h-3.5 w-3.5 text-orange-500" />
-                            ) : (
-                              <XCircle className="h-3.5 w-3.5 text-red-500" />
-                            )}
-                          </div>
-                          <div className="relative h-8 w-6 flex-shrink-0 overflow-hidden rounded border border-border/30 bg-muted/10">
-                            <Image
-                              src={apiPath(`/api/comics/${item.comicId}/thumbnail`)}
-                              alt=""
-                              fill
-                              className="object-cover"
-                              sizes="24px"
-                              unoptimized
-                            />
-                          </div>
-                          <div className="flex-1 min-w-0">
-                            <div className="text-xs font-medium text-foreground truncate">{item.matchTitle || item.filename}</div>
-                            <div className="flex items-center gap-1 mt-0.5">
-                              {item.source && (
-                                <span className="rounded bg-accent/10 px-1 py-0.5 text-[9px] text-accent">{item.source}</span>
+                        <div key={item.id} className="px-3 py-2 hover:bg-card-hover/30 transition-colors">
+                          <div className="flex items-center gap-2">
+                            <div className="flex-shrink-0">
+                              {item.status === "success" ? (
+                                <CheckCircle className="h-3.5 w-3.5 text-emerald-500" />
+                              ) : item.status === "review" ? (
+                                <AlertTriangle className="h-3.5 w-3.5 text-amber-500" />
+                              ) : item.status === "skipped" ? (
+                                <AlertCircle className="h-3.5 w-3.5 text-amber-500" />
+                              ) : item.status === "warning" ? (
+                                <AlertCircle className="h-3.5 w-3.5 text-orange-500" />
+                              ) : (
+                                <XCircle className="h-3.5 w-3.5 text-red-500" />
                               )}
-                              {item.message && <span className="text-[9px] text-muted truncate">{item.message}</span>}
+                            </div>
+                            <div className="relative h-8 w-6 flex-shrink-0 overflow-hidden rounded border border-border/30 bg-muted/10">
+                              <Image
+                                src={apiPath(`/api/comics/${item.comicId}/thumbnail`)}
+                                alt=""
+                                fill
+                                className="object-cover"
+                                sizes="24px"
+                                unoptimized
+                              />
+                            </div>
+                            <div className="flex-1 min-w-0">
+                              <div className="text-xs font-medium text-foreground truncate">{item.matchTitle || item.filename}</div>
+                              <div className="flex flex-wrap items-center gap-1 mt-0.5">
+                                {item.source && (
+                                  <span className="rounded bg-accent/10 px-1 py-0.5 text-[9px] text-accent">{item.source}</span>
+                                )}
+                                {typeof item.score === "number" && item.score > 0 && (
+                                  <span className="rounded bg-muted/20 px-1 py-0.5 text-[9px] text-muted">
+                                    {scraperT.matchScore || "匹配度"} {item.score}
+                                  </span>
+                                )}
+                                {item.writtenBack && (
+                                  <span className="rounded bg-emerald-500/10 px-1 py-0.5 text-[9px] text-emerald-500">
+                                    {scraperT.writtenBack || "已写回文件"}
+                                  </span>
+                                )}
+                                {item.writeBackError && (
+                                  <span className="rounded bg-amber-500/10 px-1 py-0.5 text-[9px] text-amber-500" title={item.writeBackError}>
+                                    {scraperT.writeBackFailed || "写回失败"}
+                                  </span>
+                                )}
+                                {item.message && <span className="text-[9px] text-muted truncate">{item.message}</span>}
+                              </div>
                             </div>
                           </div>
+
+                          {/* 待确认：列出候选，由人工挑选后写入 */}
+                          {item.status === "review" && item.candidates && item.candidates.length > 0 && (
+                            <div className="mt-1.5 ml-6 space-y-1">
+                              {reviewApplied.has(item.id) ? (
+                                <div className="text-[10px] text-emerald-500">
+                                  {scraperT.reviewApplied || "已按人工选择写入"}
+                                </div>
+                              ) : (
+                                item.candidates.map((candidate, idx) => (
+                                  <button
+                                    key={`${item.id}-${idx}`}
+                                    disabled={reviewApplying === item.id}
+                                    onClick={() => handleApplyCandidate(item.id, item.comicId, candidate)}
+                                    className="flex w-full items-center gap-1.5 rounded border border-border/30 px-2 py-1 text-left transition-colors hover:border-accent/50 hover:bg-accent/5 disabled:opacity-50"
+                                  >
+                                    <span className="text-[10px] font-medium text-foreground truncate">
+                                      {candidate.title || "（无标题）"}
+                                    </span>
+                                    {candidate.author && (
+                                      <span className="text-[9px] text-muted truncate">{candidate.author}</span>
+                                    )}
+                                    <span className="ml-auto flex-shrink-0 rounded bg-accent/10 px-1 py-0.5 text-[9px] text-accent">
+                                      {candidate.source}
+                                    </span>
+                                  </button>
+                                ))
+                              )}
+                            </div>
+                          )}
                         </div>
                       ))}
                     </div>

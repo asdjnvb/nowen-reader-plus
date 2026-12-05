@@ -53,7 +53,7 @@ import {
 import { useTranslation, useLocale } from "@/lib/i18n";
 import ForbiddenPage from "@/components/ForbiddenPage";
 import { useToast } from "@/components/Toast";
-import { MetadataSearch } from "@/components/MetadataSearch";
+import { MetadataScrapeModal } from "@/components/MetadataScrapeModal";
 import { SimilarComics } from "@/components/Recommendations";
 import { fetchGroupedComicMap, fetchGroupDetail } from "@/api/groups";
 import type { ComicGroupDetail, GroupComicItem } from "@/hooks/useComicTypes";
@@ -69,6 +69,22 @@ import {
 import { formatFileSize, getReaderUrl, getDetailUrl, isNovelComic } from "@/lib/comic-utils";
 import { apiPath } from "@/lib/base-path";
 import { tagFilterHref, authorFilterHref, publisherFilterHref, categoryFilterHref, genreFilterHref, stripAuthorLabel } from "@/lib/tag-navigation";
+import { isOnlineComicId, onlineComicId, onlineInstanceId } from "@/lib/online-id";
+import SourceAlternativesList from "@/components/SourceAlternativesList";
+import {
+  fetchAlternativeChapters,
+  fetchOnlineAlternatives,
+  fetchOnlineBook,
+  type OnlineBookMeta,
+  type SourceHit,
+} from "@/api/sources";
+import {
+  clearAlternativesCache,
+  loadAlternativesCache,
+  needsChapterInfo,
+  saveAlternativesCache,
+  shouldEnrichChapters,
+} from "@/lib/source-alternatives-cache";
 
 export default function ComicDetailPage() {
   const params = useParams();
@@ -151,10 +167,127 @@ export default function ComicDetailPage() {
   const [coverPickerMode, setCoverPickerMode] = useState<"page" | "embedded">("page");
   const [embeddedImages, setEmbeddedImages] = useState<{ index: number; path: string }[]>([]);
   const [metadataTranslating, setMetadataTranslating] = useState(false);
+  const [showScrapeModal, setShowScrapeModal] = useState(false);
   const [translateEngine, setTranslateEngine] = useState<string>("");
   const [showEngineMenu, setShowEngineMenu] = useState(false);
   const [translateEngines, setTranslateEngines] = useState<{id: string; name: string; available: boolean; speed: string; quality: string}[]>([]);
   const [lastTranslateEngine, setLastTranslateEngine] = useState<string>("");
+
+  // ── 在线书源：最新章节 + 切换书源 ────────────────────────────────
+  // 在线书没有本地文件，「页数」其实是章节数，删除动作也不涉及磁盘文件。
+  const isOnline = isOnlineComicId(comicId);
+  const [onlineMeta, setOnlineMeta] = useState<OnlineBookMeta | null>(null);
+  const [alternatives, setAlternatives] = useState<SourceHit[]>([]);
+  const [sourcesLoading, setSourcesLoading] = useState(false);
+  const [sourcesSearched, setSourcesSearched] = useState(false);
+  const [chaptersLoading, setChaptersLoading] = useState(false);
+  const alternativesRef = useRef<SourceHit[]>([]);
+
+  useEffect(() => {
+    alternativesRef.current = alternatives;
+  }, [alternatives]);
+
+  // 「最新章节」来自书源快照；书库里的在线书走持久缓存，不会重新去抓上游。
+  useEffect(() => {
+    if (!isOnline || !comicId) return;
+    let cancelled = false;
+    fetchOnlineBook(comicId)
+      .then((detail) => {
+        if (!cancelled) setOnlineMeta(detail.meta ?? null);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [isOnline, comicId]);
+
+  /** 只为候选补「最新章节」，列表本身已经先渲染出来了。 */
+  const enrichChapters = useCallback(async () => {
+    if (!comicId) return;
+    setChaptersLoading(true);
+    try {
+      const items = await fetchAlternativeChapters(comicId);
+      if (items.length === 0) return;
+      const byId = new Map(items.map((item) => [item.id, item]));
+      const current = alternativesRef.current;
+      if (current.length === 0) return;
+      const next = current.map((hit) => {
+        const extra = byId.get(onlineComicId(hit.instanceId, hit.book.id));
+        if (!extra) return hit;
+        return {
+          ...hit,
+          latestChapter: extra.latestChapter || hit.latestChapter,
+          chapterCount: extra.chapterCount ?? hit.chapterCount,
+        };
+      });
+      setAlternatives(next);
+      saveAlternativesCache({
+        bookId: comicId,
+        title: comic?.title,
+        author: comic?.author,
+        hits: next,
+        instanceName: onlineMeta?.instanceName,
+        chaptersAt: Date.now(),
+      });
+    } catch {
+      // 最新章节只是补充信息，拿不到就保持「—」，不影响换源。
+    } finally {
+      setChaptersLoading(false);
+    }
+  }, [comicId, comic?.title, comic?.author, onlineMeta?.instanceName]);
+
+  const findSources = useCallback(
+    async (force = false) => {
+      if (!comicId || sourcesLoading) return;
+      const title = comic?.title || "";
+      const author = comic?.author || "";
+
+      // 先用浏览器缓存秒开：详情页/阅读页/其它书源之间共用同一份结果。
+      if (!force) {
+        const cached = loadAlternativesCache({ bookId: comicId, title, author });
+        if (cached) {
+          setAlternatives(cached.hits);
+          setSourcesSearched(true);
+          if (shouldEnrichChapters(cached)) void enrichChapters();
+          return;
+        }
+      } else {
+        clearAlternativesCache({ bookId: comicId, title, author });
+      }
+
+      setSourcesLoading(true);
+      try {
+        const response = await fetchOnlineAlternatives(comicId, 8, force);
+        const hits = response.alternatives || [];
+        setAlternatives(hits);
+        setSourcesSearched(true);
+        saveAlternativesCache({
+          bookId: comicId,
+          title,
+          author,
+          hits,
+          origin: response.origin,
+          instanceName: response.instanceName,
+        });
+        if (needsChapterInfo(hits)) void enrichChapters();
+      } catch (sourceError) {
+        toast.error(sourceError instanceof Error ? sourceError.message : "查找其它书源失败");
+      } finally {
+        setSourcesLoading(false);
+      }
+    },
+    [comicId, sourcesLoading, comic?.title, comic?.author, enrichChapters, toast],
+  );
+
+  // 回到详情页时若有缓存，直接显示上次的换源结果，不再等一次网络往返。
+  useEffect(() => {
+    if (!isOnline || !comic?.title) return;
+    const cached = loadAlternativesCache({ bookId: comicId, title: comic.title, author: comic.author });
+    if (!cached) return;
+    setAlternatives(cached.hits);
+    setSourcesSearched(true);
+    if (shouldEnrichChapters(cached)) void enrichChapters();
+  }, [isOnline, comicId, comic?.title, comic?.author, enrichChapters]);
 
   // 合集信息 state
   const [comicGroups, setComicGroups] = useState<{ id: number; name: string; coverUrl: string; comicCount: number; comics: GroupComicItem[] }[]>([]);
@@ -1218,7 +1351,7 @@ export default function ComicDetailPage() {
                         </dd>
                       </div>
                       <div>
-                        <dt className="text-muted/70">页数</dt>
+                        <dt className="text-muted/70">章节</dt>
                         <dd className="text-foreground">{comic.pageCount && comic.pageCount > 0 ? comic.pageCount : "--"}</dd>
                       </div>
                       <div>
@@ -1423,6 +1556,21 @@ export default function ComicDetailPage() {
                 <p className="mt-1 text-base sm:text-lg font-semibold text-foreground">{comic.pageCount > 0 ? comic.pageCount : "--"}</p>
               </div>
 
+              {isOnline && (
+                <div className="surface-card rounded-xl p-3 sm:p-4">
+                  <div className="flex items-center gap-1.5 sm:gap-2 text-muted">
+                    <Layers className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
+                    <span className="text-[11px] sm:text-xs">最新章节</span>
+                  </div>
+                  <p
+                    className="mt-1 line-clamp-2 text-xs sm:text-sm font-semibold text-foreground"
+                    title={onlineMeta?.latestChapter || undefined}
+                  >
+                    {onlineMeta?.latestChapter || "—"}
+                  </p>
+                </div>
+              )}
+
               <div className="surface-card rounded-xl p-3 sm:p-4">
                 <div className="flex items-center gap-1.5 sm:gap-2 text-muted">
                   <HardDrive className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
@@ -1433,15 +1581,18 @@ export default function ComicDetailPage() {
                 </p>
               </div>
 
-              <div className="surface-card rounded-xl p-3 sm:p-4">
-                <div className="flex items-center gap-1.5 sm:gap-2 text-muted">
-                  <Calendar className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
-                  <span className="text-[11px] sm:text-xs">{t.comicDetail.addedAt}</span>
+              {/* 在线书没有本地文件，「添加时间」没有意义，不显示 */}
+              {!isOnline && (
+                <div className="surface-card rounded-xl p-3 sm:p-4">
+                  <div className="flex items-center gap-1.5 sm:gap-2 text-muted">
+                    <Calendar className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
+                    <span className="text-[11px] sm:text-xs">{t.comicDetail.addedAt}</span>
+                  </div>
+                  <p className="mt-1 text-xs sm:text-sm font-semibold text-foreground">
+                    {new Date(comic.addedAt).toLocaleDateString(locale)}
+                  </p>
                 </div>
-                <p className="mt-1 text-xs sm:text-sm font-semibold text-foreground">
-                  {new Date(comic.addedAt).toLocaleDateString(locale)}
-                </p>
-              </div>
+              )}
 
               <div className="surface-card rounded-xl p-3 sm:p-4">
                 <div className="flex items-center gap-1.5 sm:gap-2 text-muted">
@@ -1480,6 +1631,52 @@ export default function ComicDetailPage() {
               )}
             </div>
 
+
+            {/* 在线书源：切换书源 */}
+            {isOnline && (
+              <div className="surface-card rounded-xl p-4">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Layers className="h-4 w-4 text-accent" />
+                  <h3 className="text-sm font-semibold text-foreground">切换书源</h3>
+                  {onlineMeta?.instanceName && (
+                    <span className="text-xs text-muted">当前：{onlineMeta.instanceName}</span>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => void findSources(true)}
+                    disabled={sourcesLoading}
+                    className="ml-auto inline-flex items-center gap-1.5 rounded-lg border border-border px-3 py-1.5 text-xs text-muted transition hover:border-accent hover:text-accent disabled:opacity-40"
+                  >
+                    {sourcesLoading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Layers className="h-3.5 w-3.5" />}
+                    {sourcesSearched ? "重新查找" : "查找其它书源"}
+                  </button>
+                </div>
+
+                {sourcesLoading && <p className="mt-3 text-xs text-muted">正在整理其它书源…</p>}
+                {!sourcesSearched && !sourcesLoading && (
+                  <p className="mt-3 text-xs leading-5 text-muted">
+                    同一部作品在其它书源的版本，可以直接换源阅读；优先复用刚才的聚合搜索结果，不会重复搜一遍。
+                  </p>
+                )}
+                {sourcesSearched && !sourcesLoading && alternatives.length === 0 && (
+                  <p className="mt-3 text-xs text-muted">没有找到其它书源的同名同作者版本。</p>
+                )}
+                {sourcesSearched && alternatives.length > 0 && (
+                  <div className="mt-3">
+                    <SourceAlternativesList
+                      hits={alternatives}
+                      currentInstanceId={onlineInstanceId(comicId)}
+                      chaptersLoading={chaptersLoading}
+                      onRead={(hit) => {
+                        const virtualId = onlineComicId(hit.instanceId, hit.book.id);
+                        router.push((hit.book.type || "novel") === "comic" ? `/reader/${virtualId}` : `/novel/${virtualId}`);
+                      }}
+                      onDetail={(hit) => router.push(`/comic/${onlineComicId(hit.instanceId, hit.book.id)}`)}
+                    />
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* Collection / 合集信息 */}
             {comicGroups.length > 0 && comicGroups.map((group) => {
@@ -1573,30 +1770,45 @@ export default function ComicDetailPage() {
             })}
 
             {/* Metadata Scraping */}
-            <div>
-              <h3 className="mb-3 text-xs font-medium uppercase tracking-wider text-muted">
-                {t.metadata?.scrapeMetadata || "Scrape Metadata"}
-              </h3>
-              <MetadataSearch
-                comicId={comic.id}
-                comicTitle={comic.title}
-                filename={comic.filename}
-                comicType={comic.type}
-                onApplied={() => {
-                  invalidateSwCache(`/api/comics/${comic.id}/thumbnail`);
-                  invalidateComicsCache();
-                  setCoverKey(Date.now());
-                  refetch();
-                  emitScrapeApplied(comic.id, "detail");
-                }}
-              />
-            </div>
+            {canManage && (
+              <div>
+                <h3 className="mb-3 text-xs font-medium uppercase tracking-wider text-muted">
+                  {t.metadata?.scrapeMetadata || "Scrape Metadata"}
+                </h3>
+                <button
+                  onClick={() => setShowScrapeModal(true)}
+                  className="flex w-full items-center justify-center gap-2 rounded-xl border border-border/40 bg-card/50 px-3 py-2.5 text-sm text-foreground/80 transition-colors hover:border-accent/50 hover:bg-card-hover hover:text-foreground"
+                >
+                  <Database className="h-4 w-4 text-accent" />
+                  <span>{t.metadata?.openScrapeModal || "打开刮削面板"}</span>
+                </button>
+                <p className="mt-1.5 text-[11px] text-muted">
+                  {t.metadata?.scrapeModalHint || "搜索、预览差异、按字段勾选写入"}
+                </p>
+              </div>
+            )}
 
             {/* Similar Comics */}
             <SimilarComics comicId={comic.id} />
           </div>
         </div>
       </main>
+
+      {/* 刮削弹窗 */}
+      {showScrapeModal && (
+        <MetadataScrapeModal
+          comic={comic}
+          open={showScrapeModal}
+          onClose={() => setShowScrapeModal(false)}
+          onApplied={() => {
+            invalidateSwCache(`/api/comics/${comic.id}/thumbnail`);
+            invalidateComicsCache();
+            setCoverKey(Date.now());
+            refetch();
+            emitScrapeApplied(comic.id, "detail");
+          }}
+        />
+      )}
 
       {/* Delete Confirm Modal */}
       {showDeleteConfirm && (

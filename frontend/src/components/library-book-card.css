@@ -113,3 +113,25 @@ html.light .library-book-card { --library-card-border: #d7dce3; --library-card-b
 }
 @media (hover: none) { .library-book-favorite { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .library-book-card, .library-book-favorite { transition: none; } }
+
+/* 作者名可点：与标题一致，hover 变强调色（原地筛选，不刷新页面） */
+.library-book-meta-link {
+  display: inline;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  line-height: inherit;
+  cursor: pointer;
+  transition: color 0.15s;
+}
+.library-book-meta-link:hover { color: var(--color-accent); }
+
+/* 标签 chip 可点：hover 变强调色 */
+.tag-chip-link { cursor: pointer; transition: color 0.15s; }
+.tag-chip-link:hover { color: var(--color-accent) !important; }
+
+/* DB 自定义颜色的标签：文字色走变量，便于 hover 覆盖 */
+.tag-chip-ink { color: var(--tag-ink); }

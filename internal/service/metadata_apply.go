@@ -67,39 +67,43 @@ func ApplyMetadata(comicID string, meta ComicMetadata, lang string, overwrite bo
 		return overwrite || current == ""
 	}
 
-	if meta.Title != "" && shouldUpdate(existing.Title) {
+	// 字段级勾选：opt.Fields 为空时保持旧行为（全写），非空时只写被勾选的字段。
+	if meta.Title != "" && opt.FieldAllowed(FieldTitle) && shouldUpdate(existing.Title) {
 		updates["title"] = meta.Title
 	}
-	if meta.Author != "" && shouldUpdate(existing.Author) {
+	if meta.Author != "" && opt.FieldAllowed(FieldAuthor) && shouldUpdate(existing.Author) {
 		updates["author"] = meta.Author
 	}
-	if meta.Publisher != "" && shouldUpdate(existing.Publisher) {
+	if meta.Publisher != "" && opt.FieldAllowed(FieldPublisher) && shouldUpdate(existing.Publisher) {
 		updates["publisher"] = meta.Publisher
 	}
-	if meta.Description != "" && shouldUpdate(existing.Description) {
+	if meta.Description != "" && opt.FieldAllowed(FieldDescription) && shouldUpdate(existing.Description) {
 		updates["description"] = meta.Description
 	}
-	if meta.Language != "" && shouldUpdate(existing.Language) {
+	if meta.Language != "" && opt.FieldAllowed(FieldLanguage) && shouldUpdate(existing.Language) {
 		updates["language"] = meta.Language
 	}
-	if meta.Genre != "" && shouldUpdate(existing.Genre) {
+	if meta.Genre != "" && opt.FieldAllowed(FieldGenre) && shouldUpdate(existing.Genre) {
 		updates["genre"] = meta.Genre
 	}
-	if meta.Year != nil {
+	if meta.Year != nil && opt.FieldAllowed(FieldYear) {
 		if overwrite || existing.Year == nil {
 			updates["year"] = *meta.Year
 		}
 	}
-	if meta.Source != "" {
+	if meta.Source != "" && opt.FieldAllowed(FieldSource) {
 		updates["metadataSource"] = meta.Source
 	}
 	// P2-A: 当 skipCover 为 true 时，跳过封面更新
-	if meta.CoverURL != "" && !opt.SkipCover {
+	coverWanted := meta.CoverURL != "" && !opt.SkipCover && opt.FieldAllowed(FieldCover)
+	if coverWanted {
 		updates["coverImageUrl"] = meta.CoverURL
 	}
 	// External rating
-	for k, v := range BuildRatingUpdates(meta) {
-		updates[k] = v
+	if opt.FieldAllowed(FieldRating) {
+		for k, v := range BuildRatingUpdates(meta) {
+			updates[k] = v
+		}
 	}
 
 	if len(updates) > 0 {
@@ -110,7 +114,7 @@ func ApplyMetadata(comicID string, meta ComicMetadata, lang string, overwrite bo
 
 	// Download cover image as thumbnail（仅在不跳过封面时）。
 	// 先清理旧缓存，避免前端在后台下载完成前继续命中旧封面。
-	if meta.CoverURL != "" && !opt.SkipCover {
+	if coverWanted {
 		archive.ClearThumbnailCache(comicID)
 		go func() {
 			if err := cacheCoverAsThumbnail(comicID, meta.CoverURL); err != nil {
@@ -120,7 +124,7 @@ func ApplyMetadata(comicID string, meta ComicMetadata, lang string, overwrite bo
 	}
 
 	// Add genres as tags
-	if meta.Genre != "" {
+	if meta.Genre != "" && opt.FieldAllowed(FieldGenre) {
 		genres := strings.Split(meta.Genre, ",")
 		var tagNames []string
 		for _, g := range genres {
@@ -144,6 +148,48 @@ func downloadCoverAsThumbnail(comicID, coverURL string) {
 	}
 }
 
+// fetchCoverBytes 下载封面原始字节。
+// 哔咔封面是本项目的代理地址，需要登录态，交给专用通道；其余来源按普通外链下载。
+func fetchCoverBytes(coverURL string) ([]byte, error) {
+	if strings.HasPrefix(coverURL, BikaImageProxyPath) {
+		data, _, err := BikaImageFromProxyURL(coverURL)
+		return data, err
+	}
+	if strings.HasPrefix(coverURL, JMImageProxyPath) {
+		data, _, err := JMImageFromProxyURL(coverURL)
+		return data, err
+	}
+
+	client := &http.Client{Timeout: 30 * time.Second}
+	req, err := http.NewRequest("GET", coverURL, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("User-Agent", "NowenReader/1.0")
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode != 200 {
+		resp.Body.Close()
+		return nil, fmt.Errorf("download cover returned HTTP %d", resp.StatusCode)
+	}
+	defer resp.Body.Close()
+
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxCoverDownloadBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) == 0 {
+		return nil, fmt.Errorf("empty cover response")
+	}
+	if len(data) > maxCoverDownloadBytes {
+		return nil, fmt.Errorf("cover download too large")
+	}
+	return data, nil
+}
+
 func cacheCoverAsThumbnail(comicID, coverURL string) error {
 	// Bangumi 等源可能返回 http:// URL，Go HTTP 客户端会跟随重定向，
 	// 但显式转为 https 更安全
@@ -154,31 +200,9 @@ func cacheCoverAsThumbnail(comicID, coverURL string) error {
 		return err
 	}
 
-	client := &http.Client{Timeout: 30 * time.Second}
-	req, err := http.NewRequest("GET", coverURL, nil)
+	imgData, err := fetchCoverBytes(coverURL)
 	if err != nil {
 		return err
-	}
-	req.Header.Set("User-Agent", "NowenReader/1.0")
-
-	resp, err := client.Do(req)
-	if err != nil || resp.StatusCode != 200 {
-		if err != nil {
-			return err
-		}
-		return fmt.Errorf("download cover returned HTTP %d", resp.StatusCode)
-	}
-	defer resp.Body.Close()
-
-	imgData, err := io.ReadAll(io.LimitReader(resp.Body, maxCoverDownloadBytes+1))
-	if err != nil || len(imgData) == 0 {
-		if err != nil {
-			return err
-		}
-		return fmt.Errorf("empty cover response")
-	}
-	if len(imgData) > maxCoverDownloadBytes {
-		return fmt.Errorf("cover download too large")
 	}
 
 	webpData, _, err := archive.ResizeImageToWebP(imgData, config.GetThumbnailWidth(), config.GetThumbnailHeight(), 85)

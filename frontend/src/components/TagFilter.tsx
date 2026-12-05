@@ -1,17 +1,16 @@
 ﻿"use client";
 
-import { apiPath } from "@/lib/base-path";
-import { useRef, useState, useEffect, useCallback, useMemo } from "react";
-import { Tag, ChevronLeft, ChevronRight, Languages, Search, X } from "lucide-react";
-import { useTranslation, useLocale } from "@/lib/i18n";
-import { emitTagsUpdated } from "@/lib/sync-event";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Tag, Search, X } from "lucide-react";
+import { useTranslation } from "@/lib/i18n";
 
 interface TagFilterProps {
   allTags: string[];
   selectedTags: string[];
   onTagToggle: (tag: string) => void;
   onClearAll: () => void;
-  onTagsTranslated?: () => void;
+  /** 当前分类等范围下没有任何标签时的提示 */
+  emptyHint?: string;
 }
 
 const tagColorMap: Record<string, string> = {
@@ -40,125 +39,131 @@ const tagActiveColorMap: Record<string, string> = {
   Mystery: "bg-rose-500/20 border-rose-500/50 text-rose-600 dark:text-rose-300",
 };
 
+/** 「更多」下拉的三段状态：单行 → 两行 → 全部 */
+type MoreState = "closed" | "two" | "all";
+
+const TWO_ROW_MAX_HEIGHT = 68; // 两行标签（含行距）的大致高度
+
 export default function TagFilter({
   allTags,
   selectedTags,
   onTagToggle,
   onClearAll,
-  onTagsTranslated,
+  emptyHint,
 }: TagFilterProps) {
   const t = useTranslation();
-  const { locale } = useLocale();
+  const rootRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
-  const [canScrollLeft, setCanScrollLeft] = useState(false);
-  const [canScrollRight, setCanScrollRight] = useState(false);
-  const [translating, setTranslating] = useState(false);
-  const [showAll, setShowAll] = useState(false);
-  const [searchQuery, setSearchQuery] = useState("");
   const searchRef = useRef<HTMLInputElement>(null);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [moreState, setMoreState] = useState<MoreState>("closed");
+  const [overflowing, setOverflowing] = useState(false);
+
+  const tagsKey = allTags.join("\u0001");
   const normalizedQuery = searchQuery.trim().toLowerCase();
   const isSearching = normalizedQuery.length > 0;
+
+  // 已选标签即使不在当前分类范围内也要保留在列表里（允许筛出空结果），
+  // 并固定排在前面，方便直接点掉。
+  const mergedTags = useMemo(() => {
+    const outside = selectedTags.filter((tag) => !allTags.includes(tag));
+    return [...outside, ...allTags];
+  }, [allTags, selectedTags]);
+
   const matchingTags = useMemo(
-    () => allTags.filter((tag) => tag.toLowerCase().includes(normalizedQuery)),
-    [allTags, normalizedQuery]
+    () => mergedTags.filter((tag) => tag.toLowerCase().includes(normalizedQuery)),
+    [mergedTags, normalizedQuery]
   );
 
-  const MAX_VISIBLE_TAGS = 50;
-  // Search the full list, including tags beyond the default first 50.
-  const visibleTags = isSearching ? matchingTags : showAll ? allTags : allTags.slice(0, MAX_VISIBLE_TAGS);
-  const hasMore = allTags.length > MAX_VISIBLE_TAGS;
-
-  // 超过 10 个标签时默认折叠（仅首次渲染时）
-  const [collapsed, setCollapsed] = useState(true);
-  const FOLD_THRESHOLD = 10;
-
-  const checkScroll = useCallback(() => {
+  const checkOverflow = useCallback(() => {
     const el = scrollRef.current;
     if (!el) return;
-    setCanScrollLeft(el.scrollLeft > 0);
-    setCanScrollRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 1);
+    setOverflowing(el.scrollWidth > el.clientWidth + 1);
   }, []);
 
   useEffect(() => {
-    checkScroll();
+    checkOverflow();
     const el = scrollRef.current;
     if (!el) return;
-    el.addEventListener("scroll", checkScroll, { passive: true });
-    const ro = new ResizeObserver(checkScroll);
-    ro.observe(el);
+    const observer = new ResizeObserver(checkOverflow);
+    observer.observe(el);
+    window.addEventListener("resize", checkOverflow);
     return () => {
-      el.removeEventListener("scroll", checkScroll);
-      ro.disconnect();
+      observer.disconnect();
+      window.removeEventListener("resize", checkOverflow);
     };
-  }, [checkScroll, allTags, collapsed, showAll, isSearching]);
+  }, [checkOverflow, tagsKey, isSearching]);
 
-  const scroll = (dir: "left" | "right") => {
-    const el = scrollRef.current;
-    if (!el) return;
-    const amount = el.clientWidth * 0.6;
-    el.scrollBy({ left: dir === "left" ? -amount : amount, behavior: "smooth" });
+  // 点击面板外或按 Esc 收起。
+  useEffect(() => {
+    if (moreState === "closed") return;
+    const onPointerDown = (event: MouseEvent | TouchEvent) => {
+      const target = event.target as Element | null;
+      // 用 DOM 归属判断而不是 ref，避免重渲染/重挂载瞬间 ref 指向旧节点导致误判关闭。
+      if (!target || !target.closest?.("[data-tag-filter]")) setMoreState("closed");
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setMoreState("closed");
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    document.addEventListener("touchstart", onPointerDown, { passive: true });
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("touchstart", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [moreState]);
+
+  const cycleMore = () => {
+    setMoreState((prev) => (prev === "closed" ? "two" : prev === "two" ? "all" : "closed"));
   };
 
-  const handleTranslate = useCallback(async () => {
-    if (translating) return;
-    setTranslating(true);
-    try {
-      const res = await fetch(apiPath("/api/tags/translate"), {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ targetLang: locale }),
-      });
-      if (res.ok) {
-        const data = await res.json();
-        if (data.success) {
-          // renamed > 0 表示有标签被实际重命名，需要清除选中状态（因为旧标签名已不存在）
-          if (data.renamed > 0) {
-            onClearAll();
-          }
-          // 无论是否有实际重命名，都刷新标签列表以确保显示最新数据。
-          // 同时通知其他标签页，避免它们继续显示翻译前的标签名。
-          emitTagsUpdated("*", "tag-manager");
-          onTagsTranslated?.();
-        }
-      }
-    } catch {
-      // ignore
-    } finally {
-      setTranslating(false);
-    }
-  }, [translating, locale, onClearAll, onTagsTranslated]);
+  const renderChip = (tag: string) => {
+    const isActive = selectedTags.includes(tag);
+    return (
+      <button
+        key={tag}
+        type="button"
+        onClick={(event) => {
+          // 多选追加场景下要让面板保持打开，避免选一个就被外层点击判定收起。
+          event.stopPropagation();
+          onTagToggle(tag);
+        }}
+        aria-pressed={isActive}
+        className={`shrink-0 rounded-lg border px-3 py-1.5 text-xs font-medium transition-all duration-200 whitespace-nowrap ${
+          isActive
+            ? tagActiveColorMap[tag] || "bg-accent/15 border-accent/40 text-accent"
+            : tagColorMap[tag] || "border-border/60 text-muted hover:text-foreground hover:border-border"
+        }`}
+      >
+        {tag}
+      </button>
+    );
+  };
+
+  const allButton = (
+    <button
+      type="button"
+      onClick={onClearAll}
+      className={`shrink-0 rounded-lg border px-3 py-1.5 text-xs font-medium transition-all duration-200 ${
+        selectedTags.length === 0
+          ? "bg-accent/20 border-accent/50 text-accent"
+          : "border-border/60 text-muted hover:text-foreground hover:border-border"
+      }`}
+    >
+      {t.common.all}
+    </button>
+  );
 
   return (
-    <div className="relative space-y-2">
+    <div ref={rootRef} className="relative space-y-2" data-tag-filter="">
       <div className="flex flex-wrap items-center gap-2">
-        {/* Label + Translate + Fold Toggle */}
         <div className="flex items-center gap-1.5 shrink-0 pt-0.5">
           <div className="flex items-center gap-1.5 text-muted">
             <Tag className="h-3.5 w-3.5" />
             <span className="text-xs font-medium whitespace-nowrap">{t.tagFilter.label}</span>
           </div>
-          {allTags.length > 0 && (
-            <button
-              onClick={handleTranslate}
-              disabled={translating}
-              className="flex h-6 items-center gap-1 rounded-md border border-border/40 bg-card/50 px-1.5 text-[10px] font-medium text-muted transition-all hover:text-foreground hover:border-border disabled:opacity-50 disabled:pointer-events-none"
-              title={t.tagFilter.translate}
-            >
-              <Languages className="h-3 w-3" />
-              <span>{translating ? t.tagFilter.translating : t.tagFilter.translate}</span>
-            </button>
-          )}
-          {/* 折叠/展开切换 */}
-          {!isSearching && allTags.length > FOLD_THRESHOLD && (
-            <button
-              onClick={() => setCollapsed(!collapsed)}
-              aria-expanded={!collapsed}
-              className="flex h-6 items-center gap-0.5 rounded-md border border-border/40 bg-card/50 px-1.5 text-[10px] font-medium text-muted transition-all hover:text-foreground hover:border-border"
-            >
-              <ChevronRight className={`h-3 w-3 transition-transform ${collapsed ? "" : "rotate-90"}`} />
-              <span>{collapsed ? `${allTags.length}` : t.common.collapse}</span>
-            </button>
-          )}
         </div>
         <div className="relative ml-auto min-w-36 flex-1 sm:max-w-60">
           <Search aria-hidden="true" className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted" />
@@ -188,158 +193,60 @@ export default function TagFilter({
         </div>
       </div>
 
-      <div className="flex min-w-0 items-center gap-2">
-        {isSearching && visibleTags.length === 0 ? (
-          <span role="status" className="text-xs text-muted">{t.tagFilter.noMatches}</span>
-        ) : allTags.length === 0 ? (
-          /* 无标签时：显示空状态提示 */
-          <span className="text-[11px] text-muted/60 italic">
-              {t.tagFilter.empty || "暂无标签"}
-            </span>
-        ) : !isSearching && collapsed && allTags.length > FOLD_THRESHOLD ? (
-          /* 折叠时：仅显示已选中标签 + 数量提示 */
-          <div className="flex items-center gap-2 flex-wrap">
-            {selectedTags.length > 0 ? (
-              selectedTags.map((tag) => (
-                <button
-                  key={tag}
-                  onClick={() => onTagToggle(tag)}
-                  className={`shrink-0 rounded-lg border px-3 py-1.5 text-xs font-medium transition-all duration-200 whitespace-nowrap ${
-                    tagActiveColorMap[tag] || "bg-accent/15 border-accent/40 text-accent"
-                  }`}
-                >
-                  {tag} ×
-                </button>
-              ))
-            ) : (
-              <span className="text-xs text-muted">
-                {allTags.length} {t.tagFilter.label}
-              </span>
-            )}
+      {isSearching ? (
+        <div className="flex flex-wrap items-center gap-2 max-h-48 overflow-y-auto pr-1" style={{ scrollbarWidth: "thin" }}>
+          {allButton}
+          {matchingTags.map(renderChip)}
+          {matchingTags.length === 0 && (
+            <span role="status" className="text-xs text-muted">{t.tagFilter.noMatches}</span>
+          )}
+        </div>
+      ) : mergedTags.length === 0 ? (
+        <span className="text-[11px] text-muted/60 italic">{emptyHint || t.tagFilter.empty}</span>
+      ) : (
+        <div className="flex min-w-0 items-center gap-2">
+          <div
+            ref={scrollRef}
+            className="flex min-w-0 flex-1 items-center gap-2 overflow-x-auto scrollbar-hide scroll-smooth"
+            style={{ scrollbarWidth: "none", msOverflowStyle: "none" }}
+          >
+            {allButton}
+            {mergedTags.map(renderChip)}
           </div>
-        ) : showAll || isSearching ? (
-          /* Expanded/search results: wrap mode with max height */
-          <div className="flex flex-wrap items-center gap-2 max-h-48 overflow-y-auto pr-1" style={{ scrollbarWidth: "thin" }}>
-            {/* All Tag */}
-            <button
-              onClick={onClearAll}
-              className={`shrink-0 rounded-lg border px-3 py-1.5 text-xs font-medium transition-all duration-200 ${
-                selectedTags.length === 0
-                  ? "bg-accent/20 border-accent/50 text-accent"
-                  : "border-border/60 text-muted hover:text-foreground hover:border-border"
-              }`}
-            >
-              {t.common.all}
-            </button>
-
-            {visibleTags.map((tag) => {
-              const isActive = selectedTags.includes(tag);
-              return (
-                <button
-                  key={tag}
-                  onClick={() => onTagToggle(tag)}
-                  className={`shrink-0 rounded-lg border px-3 py-1.5 text-xs font-medium transition-all duration-200 whitespace-nowrap ${
-                    isActive
-                      ? tagActiveColorMap[tag] || "bg-accent/15 border-accent/40 text-accent"
-                      : tagColorMap[tag] || "border-border/60 text-muted hover:text-foreground hover:border-border"
-                  }`}
-                >
-                  {tag}
-                </button>
-              );
-            })}
-
-            {/* Collapse button */}
-            {!isSearching && hasMore && (
+          {overflowing && (
+            <>
+              <div className="pointer-events-none relative -ml-6 h-8 w-6 shrink-0 bg-gradient-to-l from-background to-transparent" aria-hidden="true" />
               <button
-                onClick={() => setShowAll(false)}
-                className="shrink-0 rounded-lg border border-dashed border-border/60 px-3 py-1.5 text-xs font-medium text-muted transition-all hover:text-foreground hover:border-border"
-              >
-                {`← ${t.common?.collapse || "收起"}`}
-              </button>
-            )}
-          </div>
-        ) : (
-          /* Collapsed: single-line scroll mode */
-          <div className="relative flex-1 min-w-0">
-            {/* Left arrow */}
-            {canScrollLeft && (
-              <button
-                onClick={() => scroll("left")}
-                className="absolute left-0 top-1/2 -translate-y-1/2 z-10 flex h-6 w-6 items-center justify-center rounded-full bg-background/90 border border-border/60 text-muted hover:text-foreground shadow-sm backdrop-blur-sm transition-all"
-                aria-label="Scroll left"
-              >
-                <ChevronLeft className="h-3.5 w-3.5" />
-              </button>
-            )}
-
-            <div
-              ref={scrollRef}
-              className="flex items-center gap-2 overflow-x-auto scrollbar-hide scroll-smooth"
-              style={{ scrollbarWidth: "none", msOverflowStyle: "none" }}
-            >
-              {/* All Tag */}
-              <button
-                onClick={onClearAll}
-                className={`shrink-0 rounded-lg border px-3 py-1.5 text-xs font-medium transition-all duration-200 ${
-                  selectedTags.length === 0
-                    ? "bg-accent/20 border-accent/50 text-accent"
-                    : "border-border/60 text-muted hover:text-foreground hover:border-border"
+                type="button"
+                onClick={cycleMore}
+                aria-expanded={moreState !== "closed"}
+                className={`shrink-0 rounded-lg border border-dashed px-2.5 py-1.5 text-xs font-medium transition-all ${
+                  moreState === "closed"
+                    ? "border-border/60 text-muted hover:text-foreground hover:border-border"
+                    : "border-accent/50 bg-accent/10 text-accent hover:text-foreground"
                 }`}
               >
-                {t.common.all}
+                {moreState === "closed"
+                  ? t.common.more
+                  : moreState === "two"
+                    ? t.tagFilter.showAll
+                    : t.common.collapse}
               </button>
+            </>
+          )}
+        </div>
+      )}
 
-              {visibleTags.map((tag) => {
-                const isActive = selectedTags.includes(tag);
-                return (
-                  <button
-                    key={tag}
-                    onClick={() => onTagToggle(tag)}
-                    className={`shrink-0 rounded-lg border px-3 py-1.5 text-xs font-medium transition-all duration-200 whitespace-nowrap ${
-                      isActive
-                        ? tagActiveColorMap[tag] || "bg-accent/15 border-accent/40 text-accent"
-                        : tagColorMap[tag] || "border-border/60 text-muted hover:text-foreground"
-                    }`}
-                  >
-                    {tag}
-                  </button>
-                );
-              })}
-
-              {/* Show more button */}
-              {hasMore && (
-                <button
-                  onClick={() => setShowAll(true)}
-                  className="shrink-0 rounded-lg border border-dashed border-border/60 px-3 py-1.5 text-xs font-medium text-muted transition-all hover:text-foreground hover:border-border"
-                >
-                  {`+${allTags.length - MAX_VISIBLE_TAGS} ${t.common?.more || "更多"}`}
-                </button>
-              )}
-            </div>
-
-            {/* Right arrow */}
-            {canScrollRight && (
-              <button
-                onClick={() => scroll("right")}
-                className="absolute right-0 top-1/2 -translate-y-1/2 z-10 flex h-6 w-6 items-center justify-center rounded-full bg-background/90 border border-border/60 text-muted hover:text-foreground shadow-sm backdrop-blur-sm transition-all"
-                aria-label="Scroll right"
-              >
-                <ChevronRight className="h-3.5 w-3.5" />
-              </button>
-            )}
-
-            {/* Left fade */}
-            {canScrollLeft && (
-              <div className="pointer-events-none absolute left-0 top-0 bottom-0 w-6 bg-gradient-to-r from-background to-transparent z-[5]" />
-            )}
-            {/* Right fade */}
-            {canScrollRight && (
-              <div className="pointer-events-none absolute right-0 top-0 bottom-0 w-6 bg-gradient-to-l from-background to-transparent z-[5]" />
-            )}
+      {moreState !== "closed" && !isSearching && (
+        <div className="absolute left-0 right-0 top-full z-30 mt-1 overflow-hidden rounded-xl border border-border/60 bg-card/95 shadow-xl backdrop-blur-sm">
+          <div
+            className="flex flex-wrap items-center gap-2 overflow-y-auto p-2"
+            style={{ maxHeight: moreState === "two" ? TWO_ROW_MAX_HEIGHT : "50vh", scrollbarWidth: "thin" }}
+          >
+            {mergedTags.map(renderChip)}
           </div>
-        )}
-      </div>
+        </div>
+      )}
     </div>
   );
 }

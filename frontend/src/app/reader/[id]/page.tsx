@@ -26,6 +26,8 @@ import { useTranslation, useLocale } from "@/lib/i18n";
 import ForbiddenPage from "@/components/ForbiddenPage";
 import { useReaderOptions } from "@/hooks/useReaderOptions";
 import { useComicBookmarks } from "@/hooks/useComicBookmarks";
+import { useSiteSettings } from "@/hooks/useSiteSettings";
+import { buildPageCompressQuery, withCompressQuery } from "@/lib/page-compress";
 import { useCoverAmbientColor } from "@/hooks/useCoverAmbientColor";
 import BookmarkPanel from "@/components/reader/BookmarkPanel";
 const RealisticBookView = lazy(() => import("@/components/reader/RealisticBookView"));
@@ -87,11 +89,50 @@ export default function ReaderPage() {
   // 在受限浏览器中 PDF 使用后端图片渲染，不走 PdfView
   const usePdfView = isPdf && !isRestrictedBrowser;
 
+  // 画质压缩：站点级总开关 + 阅读器个人设置共同决定；
+  // showOriginal 为「查看原图」开关，打开时强制取原图。
+  const siteSettings = useSiteSettings();
+  const [showOriginal, setShowOriginal] = useState(false);
+  const compressQuery = useMemo(
+    () =>
+      buildPageCompressQuery(
+        {
+          pageCompress: readerOpts.pageCompress,
+          pageCompressThresholdKB: readerOpts.pageCompressThresholdKB,
+          pageCompressMaxWidth: readerOpts.pageCompressMaxWidth,
+          pageCompressTargetKB: readerOpts.pageCompressTargetKB,
+        },
+        {
+          enabled: siteSettings.pageCompressEnabled,
+          thresholdKB: siteSettings.pageCompressThresholdKB,
+          maxWidth: siteSettings.pageCompressMaxWidth,
+          targetKB: siteSettings.pageCompressTargetKB,
+        },
+        showOriginal
+      ),
+    [
+      readerOpts.pageCompress,
+      readerOpts.pageCompressThresholdKB,
+      readerOpts.pageCompressMaxWidth,
+      readerOpts.pageCompressTargetKB,
+      siteSettings.pageCompressEnabled,
+      siteSettings.pageCompressThresholdKB,
+      siteSettings.pageCompressMaxWidth,
+      siteSettings.pageCompressTargetKB,
+      showOriginal,
+    ]
+  );
+
   // Determine data source
   const [pdfTotalPages, setPdfTotalPages] = useState<number | null>(null);
-  const pages = pdfTotalPages && usePdfView
-    ? Array.from({ length: pdfTotalPages }, (_, i) => apiPath(`/api/comics/${comicId}/page/${i}`))
-    : apiPages;
+  const pages = useMemo(() => {
+    const base =
+      pdfTotalPages && usePdfView
+        ? Array.from({ length: pdfTotalPages }, (_, i) => apiPath(`/api/comics/${comicId}/page/${i}`))
+        : apiPages;
+    if (!compressQuery) return base;
+    return base.map((url) => withCompressQuery(url, compressQuery));
+  }, [pdfTotalPages, usePdfView, comicId, apiPages, compressQuery]);
   const title = apiTitle || t.reader.unknownComic;
   const isLoading = apiLoading;
   const useRealData = pages.length > 0 || (comicDetail !== null);
@@ -914,6 +955,10 @@ export default function ReaderPage() {
           hasSeriesOverride={hasSeriesOverride}
           hasComicOverride={hasComicOverride}
           onResetOverride={resetOverride}
+          siteCompressEnabled={siteSettings.pageCompressEnabled}
+          siteCompressTargetKB={siteSettings.pageCompressTargetKB}
+          showOriginal={showOriginal}
+          onToggleOriginal={setShowOriginal}
         />
       )}
 

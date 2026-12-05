@@ -5,7 +5,7 @@
  * ID 冲突的前缀，选中后前端把请求切到 contentType=online 并清空书库过滤。
  */
 export const ONLINE_SHELF_ID = "__online_shelf__";
-export const ONLINE_SHELF_NAME = "在线书源";
+export const ONLINE_SHELF_NAME = "在线书库";
 
 export function isOnlineShelfId(id: string | undefined | null): boolean {
   return id === ONLINE_SHELF_ID;

@@ -5,6 +5,19 @@
  */
 
 /* ── 基础类型 ── */
+export interface MetadataCandidate {
+  title?: string;
+  author?: string;
+  publisher?: string;
+  year?: number;
+  description?: string;
+  language?: string;
+  genre?: string;
+  coverUrl?: string;
+  source: string;
+  nsfw?: boolean;
+}
+
 export interface ProgressItem {
   type: string;
   current: number;
@@ -13,9 +26,21 @@ export interface ProgressItem {
   filename: string;
   step?: string;
   status?: string;
+  /** 结论原因代码：file-missing / no-query / no-results / low-confidence / ambiguous / apply-failed */
+  reason?: string;
   source?: string;
   message?: string;
   matchTitle?: string;
+  /** 命中结果的匹配度（0~100） */
+  score?: number;
+  /** 实际使用的搜索词 */
+  query?: string;
+  /** 是否已把字段写回原文件 */
+  writtenBack?: boolean;
+  /** 写回失败原因（不影响已入库的结果） */
+  writeBackError?: string;
+  /** status=review 时的候选，供人工确认 */
+  candidates?: MetadataCandidate[];
   resultsCount?: number;
   parsed?: {
     title?: string;
@@ -36,7 +61,18 @@ export interface BatchDone {
   type: string;
   total: number;
   success: number;
+  /** 匹配度不足或存在歧义、未自动写入、等待人工确认的数量 */
+  review?: number;
   failed: number;
+}
+
+/** 可用于刮削的数据源。 */
+export interface MetadataProviderInfo {
+  id: string;
+  displayName: string;
+  contentType: string;
+  enabled: boolean;
+  adult: boolean;
 }
 
 export interface MetadataStats {
@@ -271,6 +307,13 @@ export interface ScraperState {
   scrapeScope: ScrapeScope;
   updateTitle: boolean;
   skipCover: boolean;
+  /** 刮削成功后把字段写回原文件（zip/cbz 的 ComicInfo.xml、epub 的 OPF） */
+  writeBack: boolean;
+  /** 参与批量刮削的数据源；空数组表示用默认公开源 */
+  batchSources: string[];
+  /** 服务端注册的全部数据源 */
+  providers: MetadataProviderInfo[];
+  providersLoading: boolean;
   // 进度
   currentProgress: ProgressItem | null;
   batchDone: BatchDone | null;

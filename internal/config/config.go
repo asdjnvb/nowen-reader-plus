@@ -31,8 +31,11 @@ type SiteConfig struct {
 	AdultSourcesEnabled *bool          `json:"adultSourcesEnabled,omitempty"` // 是否启用成人向书源/刮削源，默认 false
 	// LocalMetadataEnabled 控制「自动读取本地内嵌元数据」：新入库时读包内 ComicInfo.xml / epub OPF，
 	// 以及启动时对历史作品做一次回填。默认开启（nil 视为 true）。
-	LocalMetadataEnabled *bool            `json:"localMetadataEnabled,omitempty"`
-	ScanRules            *ScanRulesConfig `json:"scanRules,omitempty"` // 扫描期统一规则（自动归类、目录整理等）
+	LocalMetadataEnabled *bool `json:"localMetadataEnabled,omitempty"`
+	// TagScript 控制入库标签的繁简转换方向：「off」不转换（默认）、「t2s」繁体转简体、
+	// 「s2t」简体转繁体。只作用于标签名，便于同一书库里繁体源与简体源的标签合并。
+	TagScript string           `json:"tagScript,omitempty"`
+	ScanRules *ScanRulesConfig `json:"scanRules,omitempty"` // 扫描期统一规则（自动归类、目录整理等）
 
 	// PdfRendererPath 指定 PDF 渲染外部工具所在目录或具体可执行文件路径。
 	// 接受三种写法：
@@ -41,6 +44,31 @@ type SiteConfig struct {
 	//   3. 多路径：用 ; (Windows) 或 : (Linux) 分隔，逐个尝试
 	// 留空时回退到系统 PATH 查找。
 	PdfRendererPath string `json:"pdfRendererPath,omitempty"`
+
+	// Bika（哔咔）刮削源凭据。哔咔 API 必须登录才能搜索与取图，
+	// 账号密码只保存在本地 site-config.json，接口返回时永不回显密码。
+	BikaEmail    string `json:"bikaEmail,omitempty"`
+	BikaPassword string `json:"bikaPassword,omitempty"`
+	// BikaAPI 可选：自定义 API 基址；留空时按「go2778 中转优先、官方回退」策略。
+	BikaAPI string `json:"bikaApi,omitempty"`
+
+	// 禁漫（JM）刮削源的可选域名覆盖。留空时使用内置域名轮询 +
+	// 域名服务器兜底；域名变动时可在站点设置里手工指定。
+	JmAPI   string `json:"jmApi,omitempty"`
+	JmImage string `json:"jmImage,omitempty"`
+
+	// 阅读页画质压缩：单页原始体积超过阈值时，
+	// 查看时等比缩小并重编码为 WebP，以节省带宽。
+	// PageCompressEnabled 是总开关（nil 视为 true）；关闭时前端传来的参数一律忽略。
+	PageCompressEnabled *bool `json:"pageCompressEnabled,omitempty"`
+	// PageCompressThresholdKB 触发压缩的单页体积阈值（KB），默认 1024。
+	PageCompressThresholdKB int `json:"pageCompressThresholdKB,omitempty"`
+	// PageCompressMaxWidth 压缩后的最大宽度（像素），默认 1600。
+	PageCompressMaxWidth int `json:"pageCompressMaxWidth,omitempty"`
+	// PageCompressQuality 压缩质量档（1~100），默认 75。
+	PageCompressQuality int `json:"pageCompressQuality,omitempty"`
+	// PageCompressTargetKB 目标体积（KB），0 表示不启用目标体积模式（沿用固定宽度+质量）。
+	PageCompressTargetKB int `json:"pageCompressTargetKB,omitempty"`
 
 	// StorageThreshold 存储用量预警阈值（数据管理模块）。
 	// 任一字段为 0 表示不启用对应阈值。
@@ -435,6 +463,96 @@ func GetThumbnailHeight() int {
 	return 560
 }
 
+// 阅读页压缩的默认值与可取范围。
+const (
+	DefaultPageCompressThresholdKB = 1024
+	DefaultPageCompressMaxWidth    = 1600
+	DefaultPageCompressQuality     = 75
+
+	MinPageCompressThresholdKB = 64
+	MaxPageCompressThresholdKB = 51200
+	MinPageCompressMaxWidth    = 320
+	MaxPageCompressMaxWidth    = 4096
+	MinPageCompressQuality     = 30
+	MaxPageCompressQuality     = 95
+
+	// 目标体积模式：0 表示关闭。
+	DefaultPageCompressTargetKB = 0
+	MinPageCompressTargetKB     = 32
+	MaxPageCompressTargetKB     = 10240
+)
+
+// GetPageCompressEnabled 返回站点级压缩总开关，缺省开启。
+func GetPageCompressEnabled() bool {
+	cfg := loadSiteConfig()
+	return cfg.PageCompressEnabled == nil || *cfg.PageCompressEnabled
+}
+
+// GetPageCompressThresholdKB 返回站点级默认阈值（KB）。
+func GetPageCompressThresholdKB() int {
+	if v := loadSiteConfig().PageCompressThresholdKB; v > 0 {
+		return clampInt(v, MinPageCompressThresholdKB, MaxPageCompressThresholdKB)
+	}
+	return DefaultPageCompressThresholdKB
+}
+
+// GetPageCompressMaxWidth 返回站点级默认最大宽度。
+func GetPageCompressMaxWidth() int {
+	if v := loadSiteConfig().PageCompressMaxWidth; v > 0 {
+		return clampInt(v, MinPageCompressMaxWidth, MaxPageCompressMaxWidth)
+	}
+	return DefaultPageCompressMaxWidth
+}
+
+// GetPageCompressQuality 返回站点级默认质量档。
+func GetPageCompressQuality() int {
+	if v := loadSiteConfig().PageCompressQuality; v > 0 {
+		return clampInt(v, MinPageCompressQuality, MaxPageCompressQuality)
+	}
+	return DefaultPageCompressQuality
+}
+
+func clampInt(v, min, max int) int {
+	if v < min {
+		return min
+	}
+	if v > max {
+		return max
+	}
+	return v
+}
+
+// ClampPageCompressThresholdKB 把前端传来的阈值夹到合法范围内。
+func ClampPageCompressThresholdKB(v int) int {
+	return clampInt(v, MinPageCompressThresholdKB, MaxPageCompressThresholdKB)
+}
+
+// ClampPageCompressMaxWidth 把前端传来的最大宽度夹到合法范围内。
+func ClampPageCompressMaxWidth(v int) int {
+	return clampInt(v, MinPageCompressMaxWidth, MaxPageCompressMaxWidth)
+}
+
+// ClampPageCompressQuality 把前端传来的质量档夹到合法范围内。
+func ClampPageCompressQuality(v int) int {
+	return clampInt(v, MinPageCompressQuality, MaxPageCompressQuality)
+}
+
+// GetPageCompressTargetKB 返回站点级默认目标体积（KB），0 表示未启用目标体积模式。
+func GetPageCompressTargetKB() int {
+	if v := loadSiteConfig().PageCompressTargetKB; v > 0 {
+		return clampInt(v, MinPageCompressTargetKB, MaxPageCompressTargetKB)
+	}
+	return DefaultPageCompressTargetKB
+}
+
+// ClampPageCompressTargetKB 夹取目标体积；非正数一律视为「关闭目标体积模式」。
+func ClampPageCompressTargetKB(v int) int {
+	if v <= 0 {
+		return 0
+	}
+	return clampInt(v, MinPageCompressTargetKB, MaxPageCompressTargetKB)
+}
+
 // GetPageSize returns configured items per page.
 func GetPageSize() int {
 	if ps := loadSiteConfig().PageSize; ps > 0 {
@@ -496,6 +614,61 @@ func IsLocalMetadataEnabled() bool {
 		return *cfg.LocalMetadataEnabled
 	}
 	return true
+}
+
+// GetTagScript 返回标签繁简转换方向：""/"off" 不转换、"t2s" 繁转简、"s2t" 简转繁。
+func GetTagScript() string {
+	cfg := loadSiteConfig()
+	switch strings.ToLower(strings.TrimSpace(cfg.TagScript)) {
+	case "t2s":
+		return "t2s"
+	case "s2t":
+		return "s2t"
+	default:
+		return ""
+	}
+}
+
+// GetBikaCredentials 返回哔咔刮削源账号密码。
+// 优先级：环境变量 NOWEN_BIKA_EMAIL / NOWEN_BIKA_PASSWORD > site-config.json。
+func GetBikaCredentials() (email, password string) {
+	email = strings.TrimSpace(os.Getenv("NOWEN_BIKA_EMAIL"))
+	password = os.Getenv("NOWEN_BIKA_PASSWORD")
+	cfg := loadSiteConfig()
+	if email == "" {
+		email = strings.TrimSpace(cfg.BikaEmail)
+	}
+	if password == "" {
+		password = cfg.BikaPassword
+	}
+	return email, password
+}
+
+// GetBikaAPIOverride 返回自定义哔咔 API 基址；留空表示使用默认线路策略。
+func GetBikaAPIOverride() string {
+	if v := strings.TrimSpace(os.Getenv("NOWEN_BIKA_API")); v != "" {
+		return strings.TrimRight(v, "/")
+	}
+	return strings.TrimRight(strings.TrimSpace(loadSiteConfig().BikaAPI), "/")
+}
+
+// GetJMAPIOverride 返回自定义禁漫 API 基址；留空表示使用内置域名轮询。
+// 环境变量 NOWEN_JM_API 优先；NOWEN_JM_BASE 是旧版 HTML 实现的遗留变量，这里兼容。
+func GetJMAPIOverride() string {
+	for _, key := range []string{"NOWEN_JM_API", "NOWEN_JM_BASE"} {
+		if value := strings.TrimSpace(os.Getenv(key)); value != "" {
+			return strings.TrimRight(value, "/")
+		}
+	}
+	return strings.TrimRight(strings.TrimSpace(loadSiteConfig().JmAPI), "/")
+}
+
+// GetJMImageOverride 返回自定义禁漫图床基址；留空表示使用内置图床列表。
+func GetJMImageOverride() string {
+	if value := strings.TrimSpace(os.Getenv("NOWEN_JM_IMAGE")); value != "" {
+		return strings.TrimRight(value, "/")
+	}
+	return strings.TrimRight(strings.TrimSpace(loadSiteConfig().JmImage), "/")
 }
 
 // GetPdfRendererPath 返回用户配置的 PDF 渲染工具路径（目录或可执行文件）。

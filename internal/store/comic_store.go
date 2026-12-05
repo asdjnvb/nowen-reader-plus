@@ -466,8 +466,11 @@ func GetAllTags() ([]TagWithCount, error) {
 }
 
 // AddTagsToComic 为漫画添加标签（upsert）。
+//
+// 标签名在这里统一按站点配置做繁简转换（设置 → 元数据默认值 → 标签繁简），
+// 保证繁体源与简体源写入的标签落到同一条记录上。
 func AddTagsToComic(comicID string, tagNames []string) error {
-	for _, name := range tagNames {
+	for _, name := range normalizeTagNames(tagNames) {
 		// Upsert tag
 		_, err := db.Exec(`INSERT INTO "Tag" ("name") VALUES (?) ON CONFLICT("name") DO NOTHING`, name)
 		if err != nil {
@@ -556,6 +559,10 @@ func ClearAllTagsFromComic(comicID string) error {
 
 // UpdateTagColor 更新标签颜色，标签不存在时自动创建。
 func UpdateTagColor(tagName, color string) error {
+	tagName = normalizeTagName(tagName)
+	if tagName == "" {
+		return nil
+	}
 	_, err := db.Exec(`INSERT INTO "Tag" ("name", "color") VALUES (?, ?) ON CONFLICT("name") DO UPDATE SET "color" = excluded."color"`, tagName, color)
 	return err
 }

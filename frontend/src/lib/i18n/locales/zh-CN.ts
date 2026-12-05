@@ -82,6 +82,8 @@ const zhCN = {
     translate: "翻译标签",
     translating: "翻译中...",
     empty: "暂无标签，可在标签与分类管理页面添加",
+    emptyInScope: "当前分类下暂无标签",
+    showAll: "显示全部",
     searchPlaceholder: "搜索全部标签…",
     clearSearch: "清除标签搜索",
     noMatches: "没有匹配的标签",
@@ -150,14 +152,14 @@ const zhCN = {
     backToShelf: "返回书库",
     continueReading: "继续阅读 (第 {page} 页)",
     startReading: "开始阅读",
-    deleteComic: "删除漫画",
+    deleteComic: "删除书籍",
     rating: "评分",
     readingStatus: "阅读状态",
     statusWant: "想读",
     statusReading: "在读",
     statusFinished: "已读完",
     statusClear: "清除状态",
-    pages: "页数",
+    pages: "章节",
     fileSize: "文件大小",
     addedAt: "添加时间",
     readTime: "阅读时长",
@@ -411,6 +413,21 @@ const zhCN = {
     showTranslate: "页面翻译",
     showTranslateDesc: "显示页面翻译按钮，用于翻译阅读页文字",
     groupImageFilters: "图片滤镜",
+    groupQuality: "画质压缩",
+    pageCompress: "压缩超大页面",
+    pageCompressDesc: "单页原始体积超过阈值时，等比缩小并转为 WebP，网络不好时加载更快",
+    compressThreshold: "触发阈值 (KB)",
+    compressThresholdDesc: "单页原始大小超过这个值才会被压缩，小图保持原画质",
+    compressMaxWidth: "压缩后最大宽度 (像素)",
+    compressMaxWidthDesc: "超过该宽度的页面会等比缩小，不会被裁切",
+    compressTargetMode: "按目标体积压缩",
+    compressTargetModeDesc: "开启后优先保证「每页不超过多少 KB」，系统会自动逐级降画质与分辨率直到达标",
+    compressTargetKB: "目标体积 (KB)",
+    compressTargetKBDesc: "单页压缩后的体积上限，范围 32~10240；达不到时会尽量压到最小",
+    compressTargetFollowSite: "改回跟随站点默认（{kb} KB）",
+    compressDisabledBySite: "站点管理员已在站点设置里关闭了页面压缩，此处的开关不生效。",
+    viewOriginal: "查看原图",
+    viewOriginalDesc: "临时关闭压缩，直接加载未处理的原始大图",
     imageBrightness: "亮度",
     imageContrast: "对比度",
     imageGrayscale: "灰度",
@@ -502,6 +519,33 @@ const zhCN = {
     editMetadata: "编辑",
     editingMetadata: "编辑元数据",
     skipCover: "不替换书籍封面",
+    searching: "搜索中...",
+    searchHint: "输入关键词后搜索，选中一条结果可预览差异",
+    sourcesLoading: "加载数据源...",
+    sourceDisabled: "该数据源未启用",
+    matchScore: "匹配度",
+    diffPreview: "差异预览",
+    diffHint: "在左侧选中一条结果，这里会列出字段差异",
+    selectAll: "全选",
+    clearAll: "清空",
+    changed: "有变化",
+    sameValue: "相同",
+    emptyValue: "（空）",
+    fieldTitle: "标题",
+    fieldCover: "封面",
+    fieldRating: "外部评分",
+    coverWillReplace: "将替换当前封面",
+    noFieldSelected: "请至少选择一个字段",
+    applySelected: "应用所选字段",
+    applyCoverOnly: "仅换封面",
+    appliedFields: "已应用所选字段",
+    appliedCover: "已替换封面",
+    writeBackLabel: "写回原文件",
+    writeBackDesc: "（ComicInfo.xml / OPF）",
+    writtenBack: "已写回原文件",
+    writeBackFailed: "写回失败",
+    openScrapeModal: "打开刮削面板",
+    scrapeModalHint: "搜索、预览差异、按字段勾选写入",
   },
 
   // Recommendations
@@ -961,6 +1005,17 @@ autoDetect: "智能合集",
     skipCoverLabel: "不替换书籍封面",
     skipCoverDesc: "开启后刮削时不会替换现有封面（适用于资源封面与刮削源不一致的情况）",
     skipCover: "不替换书籍封面",
+    writeBackLabel: "写回原文件",
+    writeBackDesc: "把刮削结果写入 zip/cbz 的 ComicInfo.xml 或 epub 的 OPF，换库或重新扫描不会丢元数据",
+    sourcesLabel: "数据源",
+    sourcesDefault: "（未选＝默认公开源）",
+    sourcesClear: "清空",
+    sourcesEmpty: "正在读取数据源…",
+    resultReview: "待确认",
+    matchScore: "匹配度",
+    writtenBack: "已写回文件",
+    writeBackFailed: "写回失败",
+    reviewApplied: "已按人工选择写入",
     tabScrape: "刮削",
     tabLibrary: "书库管理",
     libSearchPlaceholder: "搜索书名、文件名...",
@@ -1303,6 +1358,8 @@ export interface Translations {
     translate: string;
     translating: string;
     empty: string;
+    emptyInScope: string;
+    showAll: string;
     searchPlaceholder: string;
     clearSearch: string;
     noMatches: string;
@@ -1608,6 +1665,21 @@ export interface Translations {
     showTranslate: string;
     showTranslateDesc: string;
     groupImageFilters: string;
+    groupQuality: string;
+    pageCompress: string;
+    pageCompressDesc: string;
+    compressThreshold: string;
+    compressThresholdDesc: string;
+    compressMaxWidth: string;
+    compressMaxWidthDesc: string;
+    compressTargetMode: string;
+    compressTargetModeDesc: string;
+    compressTargetKB: string;
+    compressTargetKBDesc: string;
+    compressTargetFollowSite: string;
+    compressDisabledBySite: string;
+    viewOriginal: string;
+    viewOriginalDesc: string;
     imageBrightness: string;
     imageContrast: string;
     imageGrayscale: string;
@@ -1693,6 +1765,33 @@ export interface Translations {
     editMetadata: string;
     editingMetadata: string;
     skipCover: string;
+    searching: string;
+    searchHint: string;
+    sourcesLoading: string;
+    sourceDisabled: string;
+    matchScore: string;
+    diffPreview: string;
+    diffHint: string;
+    selectAll: string;
+    clearAll: string;
+    changed: string;
+    sameValue: string;
+    emptyValue: string;
+    fieldTitle: string;
+    fieldCover: string;
+    fieldRating: string;
+    coverWillReplace: string;
+    noFieldSelected: string;
+    applySelected: string;
+    applyCoverOnly: string;
+    appliedFields: string;
+    appliedCover: string;
+    writeBackLabel: string;
+    writeBackDesc: string;
+    writtenBack: string;
+    writeBackFailed: string;
+    openScrapeModal: string;
+    scrapeModalHint: string;
   };
   recommend: {
     title: string;
@@ -2120,6 +2219,17 @@ export interface Translations {
     skipCoverLabel?: string;
     skipCoverDesc?: string;
     skipCover?: string;
+    writeBackLabel?: string;
+    writeBackDesc?: string;
+    sourcesLabel?: string;
+    sourcesDefault?: string;
+    sourcesClear?: string;
+    sourcesEmpty?: string;
+    resultReview?: string;
+    matchScore?: string;
+    writtenBack?: string;
+    writeBackFailed?: string;
+    reviewApplied?: string;
     tabScrape: string;
     tabLibrary: string;
     libSearchPlaceholder: string;

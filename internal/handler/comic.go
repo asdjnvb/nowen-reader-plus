@@ -324,6 +324,11 @@ func (h *ComicHandler) DeleteComic(c *gin.Context) {
 		if strings.HasPrefix(tid, "online:") {
 			_ = store.ClearOnlineChapters(tid)
 			_ = store.ClearCacheJob(tid)
+			// The shelf keeps durable snapshots (detail/menu/chapter text) per
+			// book; they must not survive the row they belong to.
+			if instanceID, bookRef, ok := source.ParseVirtualID(tid); ok {
+				source.DefaultManager.DropBook(instanceID, bookRef)
+			}
 		}
 	}
 	if key := source.NormalizeBookKey(comicData.Title, comicData.Author); key != "" {

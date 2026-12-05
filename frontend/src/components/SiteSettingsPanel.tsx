@@ -10,6 +10,7 @@ import {
   Database,
   Globe,
   Image,
+  ImageDown,
   ImagePlus,
   Languages,
   RefreshCw,
@@ -32,6 +33,21 @@ interface SiteConfig {
   adultSourcesEnabled: boolean;
   localMetadataEnabled: boolean;
   ebookTypeAutoDetect: "off" | "comics" | "all";
+  tagScript: "off" | "t2s" | "s2t";
+  // 哔咔刮削源：密码只回传「是否已配置」，输入框留空表示不修改。
+  bikaEmail: string;
+  bikaPasswordSet: boolean;
+  bikaApi: string;
+  // 禁漫（JM）可选域名覆盖；留空使用内置域名轮询。
+  jmApi: string;
+  jmImage: string;
+  // 阅读页画质压缩：总开关与站点级默认值。
+  pageCompressEnabled: boolean;
+  pageCompressThresholdKB: number;
+  pageCompressMaxWidth: number;
+  pageCompressQuality: number;
+  /** 站点默认目标体积（KB），0 表示不启用目标体积模式。 */
+  pageCompressTargetKB: number;
 }
 
 const DEFAULT_CONFIG: SiteConfig = {
@@ -44,6 +60,17 @@ const DEFAULT_CONFIG: SiteConfig = {
   adultSourcesEnabled: false,
   localMetadataEnabled: true,
   ebookTypeAutoDetect: "comics",
+  tagScript: "off",
+  bikaEmail: "",
+  bikaPasswordSet: false,
+  bikaApi: "",
+  jmApi: "",
+  jmImage: "",
+  pageCompressEnabled: true,
+  pageCompressThresholdKB: 1024,
+  pageCompressMaxWidth: 1600,
+  pageCompressQuality: 75,
+  pageCompressTargetKB: 0,
 };
 
 function normalizeConfig(data: Partial<SiteConfig>): SiteConfig {
@@ -61,6 +88,10 @@ export function SiteSettingsPanel() {
   const [error, setError] = useState<string | null>(null);
   const [uploadingIcon, setUploadingIcon] = useState(false);
   const [iconMessage, setIconMessage] = useState<{ type: "ok" | "error"; text: string } | null>(null);
+  const [converting, setConverting] = useState(false);
+  // 哔咔密码只存在输入框里，保存成功后清空，不进入 config 状态。
+  const [bikaPassword, setBikaPassword] = useState("");
+  const [convertMessage, setConvertMessage] = useState<{ type: "ok" | "error"; text: string } | null>(null);
   const iconInputRef = useRef<HTMLInputElement>(null);
   const scraperRef = useRef<HTMLDivElement>(null);
 
@@ -124,12 +155,33 @@ export function SiteSettingsPanel() {
           adultSourcesEnabled: config.adultSourcesEnabled,
           localMetadataEnabled: config.localMetadataEnabled,
           ebookTypeAutoDetect: config.ebookTypeAutoDetect,
+          tagScript: config.tagScript,
+          bikaEmail: config.bikaEmail.trim(),
+          bikaApi: config.bikaApi.trim(),
+          jmApi: config.jmApi.trim(),
+          jmImage: config.jmImage.trim(),
+          pageCompressEnabled: config.pageCompressEnabled,
+          pageCompressThresholdKB: config.pageCompressThresholdKB,
+          pageCompressMaxWidth: config.pageCompressMaxWidth,
+          pageCompressQuality: config.pageCompressQuality,
+          pageCompressTargetKB: config.pageCompressTargetKB,
+          // 留空表示不修改已保存的密码。
+          ...(bikaPassword ? { bikaPassword } : {}),
         }),
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const next = { ...config, siteName: config.siteName.trim() || DEFAULT_CONFIG.siteName };
+      const next = {
+        ...config,
+        siteName: config.siteName.trim() || DEFAULT_CONFIG.siteName,
+        bikaEmail: config.bikaEmail.trim(),
+        bikaApi: config.bikaApi.trim(),
+        jmApi: config.jmApi.trim(),
+        jmImage: config.jmImage.trim(),
+        bikaPasswordSet: config.bikaPasswordSet || bikaPassword !== "",
+      };
       setConfig(next);
       setSavedConfig(next);
+      setBikaPassword("");
       setSaved(true);
       invalidateSiteSettings();
       window.setTimeout(() => setSaved(false), 2000);
@@ -137,6 +189,35 @@ export function SiteSettingsPanel() {
       setError(err instanceof Error ? err.message : "保存失败");
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleConvertExistingTags = async () => {
+    if (!config || config.tagScript === "off") return;
+    setConverting(true);
+    setConvertMessage(null);
+    try {
+      const res = await fetch(apiPath("/api/tags/convert-script"), {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mode: config.tagScript }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      const renamed = Number(data.renamed || 0);
+      const merged = Number(data.merged || 0);
+      setConvertMessage({
+        type: "ok",
+        text:
+          renamed === 0
+            ? "没有需要转换的标签"
+            : `已转换 ${renamed} 个标签${merged > 0 ? `，其中 ${merged} 个与已有标签合并` : ""}`,
+      });
+    } catch (err) {
+      setConvertMessage({ type: "error", text: err instanceof Error ? err.message : "转换失败" });
+    } finally {
+      setConverting(false);
     }
   };
 
@@ -307,10 +388,99 @@ export function SiteSettingsPanel() {
           <div><div className="text-sm font-medium text-foreground">启用成人向刮削源</div><p className="mt-1 text-xs leading-5 text-muted">默认关闭。开启后才会使用 Bika / 禁漫等成人向元数据来源，结果会标记为成人内容。</p></div>
           <button type="button" role="switch" aria-label="启用成人向刮削源" aria-checked={config.adultSourcesEnabled} onClick={() => update("adultSourcesEnabled", !config.adultSourcesEnabled)} className={`relative h-6 w-11 shrink-0 rounded-full transition-colors ${config.adultSourcesEnabled ? "bg-accent" : "bg-muted/40"}`}><span className={`absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-white transition-transform ${config.adultSourcesEnabled ? "translate-x-5" : "translate-x-0"}`} /></button>
         </div>
+        {config.adultSourcesEnabled && (
+          <div className="mt-4 space-y-3 border-t border-border/50 pt-4">
+            <div className="text-sm font-medium text-foreground">哔咔（Bika）账号</div>
+            <p className="text-xs leading-5 text-muted">哔咔接口必须登录才能搜索与取封面。账号密码只保存在本机配置里，接口不会回显密码。默认走 go2778 中转，中转不可用时自动回退官方直连。</p>
+            <label className="block text-xs text-muted" htmlFor="bika-email">
+              邮箱
+              <input id="bika-email" type="email" autoComplete="off" value={config.bikaEmail} onChange={(event) => update("bikaEmail", event.target.value)} className="mt-1 h-10 w-full rounded-lg border border-border bg-background px-3 text-sm text-foreground outline-none focus:border-accent" />
+            </label>
+            <label className="block text-xs text-muted" htmlFor="bika-password">
+              密码
+              <input id="bika-password" type="password" autoComplete="new-password" value={bikaPassword} onChange={(event) => setBikaPassword(event.target.value)} placeholder={config.bikaPasswordSet ? "已配置，留空则不修改" : "未配置"} className="mt-1 h-10 w-full rounded-lg border border-border bg-background px-3 text-sm text-foreground outline-none focus:border-accent" />
+            </label>
+            <label className="block text-xs text-muted" htmlFor="bika-api">
+              自定义 API 地址（可选，留空用默认中转线路）
+              <input id="bika-api" type="url" value={config.bikaApi} onChange={(event) => update("bikaApi", event.target.value)} placeholder="https://picaapi.go2778.com" className="mt-1 h-10 w-full rounded-lg border border-border bg-background px-3 text-sm text-foreground outline-none focus:border-accent" />
+            </label>
+            <div className="border-t border-border/50 pt-3">
+              <div className="text-sm font-medium text-foreground">禁漫（JM）线路</div>
+              <p className="mt-1 text-xs leading-5 text-muted">禁漫游客即可搜索与取封面，无需账号。内置多个域名自动轮询，全部失效时会自动拉取最新域名。下面两项一般不用填，只在域名被封时手工指定。</p>
+            </div>
+            <label className="block text-xs text-muted" htmlFor="jm-api">
+              自定义 API 地址（可选）
+              <input id="jm-api" type="url" value={config.jmApi} onChange={(event) => update("jmApi", event.target.value)} placeholder="https://www.cdnutc.club" className="mt-1 h-10 w-full rounded-lg border border-border bg-background px-3 text-sm text-foreground outline-none focus:border-accent" />
+            </label>
+            <label className="block text-xs text-muted" htmlFor="jm-image">
+              自定义图床地址（可选）
+              <input id="jm-image" type="url" value={config.jmImage} onChange={(event) => update("jmImage", event.target.value)} placeholder="https://cdn-msp.jmdanjonproxy.vip" className="mt-1 h-10 w-full rounded-lg border border-border bg-background px-3 text-sm text-foreground outline-none focus:border-accent" />
+            </label>
+          </div>
+        )}
         <label className="mt-5 block text-sm text-foreground" htmlFor="metadata-language">
           <span className="flex items-center gap-2"><Languages className="h-4 w-4 text-muted" />元数据默认语言</span>
           <select id="metadata-language" value={config.language} onChange={(event) => update("language", event.target.value)} className="mt-2 h-10 w-full rounded-lg border border-border bg-background px-3 text-sm outline-none focus:border-accent"><option value="auto">自动检测</option><option value="zh-CN">中文</option><option value="en">English</option></select>
         </label>
+        <label className="mt-5 block text-sm text-foreground" htmlFor="metadata-tag-script">
+          <span className="flex items-center gap-2"><Languages className="h-4 w-4 text-muted" />标签繁简</span>
+          <select id="metadata-tag-script" value={config.tagScript} onChange={(event) => { update("tagScript", event.target.value as SiteConfig["tagScript"]); setConvertMessage(null); }} className="mt-2 h-10 w-full rounded-lg border border-border bg-background px-3 text-sm outline-none focus:border-accent">
+            <option value="off">不转换（保留原字形）</option>
+            <option value="t2s">繁体转简体（入库即转换）</option>
+            <option value="s2t">简体转繁体（入库即转换）</option>
+          </select>
+          <p className="mt-2 text-xs leading-5 text-muted">作用于入库写入的标签名：开启后繁体书源刮削出的「歷史」，会直接入库为「历史」，与简体标签合并成同一个。</p>
+        </label>
+        <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center">
+          <button
+            type="button"
+            disabled={config.tagScript === "off" || converting}
+            onClick={handleConvertExistingTags}
+            className="inline-flex min-h-9 items-center gap-2 rounded-lg border border-border px-3 text-xs text-muted transition-colors hover:border-accent/50 hover:text-foreground disabled:opacity-40"
+          >
+            {converting ? <RefreshCw className="h-3.5 w-3.5 animate-spin" /> : <CheckCircle className="h-3.5 w-3.5" />}
+            转换已有标签
+          </button>
+          {convertMessage && (
+            <span className={`text-xs ${convertMessage.type === "ok" ? "text-accent" : "text-red-400"}`}>{convertMessage.text}</span>
+          )}
+        </div>
+      </section>
+
+      <section id="page-compress" className="rounded-lg border border-border bg-card p-5">
+        <div className="mb-4 flex items-center gap-2"><ImageDown className="h-4 w-4 text-accent" /><h3 className="text-sm font-semibold text-foreground">阅读页画质压缩</h3></div>
+        <div className="flex items-center justify-between gap-4">
+          <div>
+            <div className="text-sm font-medium text-foreground">允许压缩超大页面</div>
+            <p className="mt-1 text-xs leading-5 text-muted">总开关。关闭后所有用户的阅读器都不再压缩，即使个人开关是开的。开启时用户仍可在阅读器设置里自行关闭。</p>
+          </div>
+          <button type="button" role="switch" aria-label="允许压缩超大页面" aria-checked={config.pageCompressEnabled} onClick={() => update("pageCompressEnabled", !config.pageCompressEnabled)} className={`relative h-6 w-11 shrink-0 rounded-full transition-colors ${config.pageCompressEnabled ? "bg-accent" : "bg-muted/40"}`}><span className={`absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-white transition-transform ${config.pageCompressEnabled ? "translate-x-5" : "translate-x-0"}`} /></button>
+        </div>
+        {config.pageCompressEnabled && (
+          <div className="mt-4 grid gap-4 border-t border-border/50 pt-4 sm:grid-cols-2 lg:grid-cols-4">
+            <label className="block text-xs text-muted" htmlFor="page-compress-threshold">
+              默认触发阈值（KB）
+              <input id="page-compress-threshold" type="number" min={64} max={51200} value={config.pageCompressThresholdKB} onChange={(event) => update("pageCompressThresholdKB", Number(event.target.value) || 1024)} className="mt-1 h-10 w-full rounded-lg border border-border bg-background px-3 text-sm text-foreground outline-none focus:border-accent" />
+              <span className="mt-1 block text-[11px] text-muted/70">单页原始体积超过它才压缩，范围 64~51200</span>
+            </label>
+            <label className="block text-xs text-muted" htmlFor="page-compress-width">
+              默认最大宽度（像素）
+              <input id="page-compress-width" type="number" min={320} max={4096} value={config.pageCompressMaxWidth} onChange={(event) => update("pageCompressMaxWidth", Number(event.target.value) || 1600)} className="mt-1 h-10 w-full rounded-lg border border-border bg-background px-3 text-sm text-foreground outline-none focus:border-accent" />
+              <span className="mt-1 block text-[11px] text-muted/70">等比缩小不裁切，范围 320~4096</span>
+            </label>
+            <label className="block text-xs text-muted" htmlFor="page-compress-quality">
+              默认质量档
+              <input id="page-compress-quality" type="number" min={30} max={95} value={config.pageCompressQuality} onChange={(event) => update("pageCompressQuality", Number(event.target.value) || 75)} className="mt-1 h-10 w-full rounded-lg border border-border bg-background px-3 text-sm text-foreground outline-none focus:border-accent" />
+              <span className="mt-1 block text-[11px] text-muted/70">越高越清晰体积越大，范围 30~95</span>
+            </label>
+            <label className="block text-xs text-muted" htmlFor="page-compress-target">
+              默认目标体积（KB）
+              <input id="page-compress-target" type="number" min={0} max={10240} value={config.pageCompressTargetKB} onChange={(event) => update("pageCompressTargetKB", Math.min(10240, Math.max(0, Math.round(Number(event.target.value) || 0))))} className="mt-1 h-10 w-full rounded-lg border border-border bg-background px-3 text-sm text-foreground outline-none focus:border-accent" />
+              <span className="mt-1 block text-[11px] text-muted/70">0 = 不启用；大于 0 时每页会被压到这个体积以内，范围 32~10240</span>
+            </label>
+          </div>
+        )}
+        <p className="mt-3 text-xs leading-5 text-muted">压缩发生在查看时，结果会缓存到磁盘；原图不会被修改。压缩后体积没有变小时会自动回退到原图。启用「目标体积」后，系统会先降画质再逐步降分辨率，直到单页体积达标；达不到时会尽量压到最小。</p>
       </section>
 
       <TranslationSettingsCard />

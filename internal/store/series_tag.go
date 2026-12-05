@@ -2,7 +2,6 @@ package store
 
 import (
 	"database/sql"
-	"strings"
 )
 
 func GetSeriesTags(seriesID string) ([]Tag, error) {
@@ -34,7 +33,7 @@ func SetSeriesTags(seriesID string, tagNames []string) error {
 			return err
 		}
 		for _, rawName := range tagNames {
-			name := strings.TrimSpace(rawName)
+			name := normalizeTagName(rawName)
 			if name == "" {
 				continue
 			}

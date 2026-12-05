@@ -59,7 +59,9 @@ func (h *MetadataHandler) Search(c *gin.Context) {
 	if results == nil {
 		results = []service.ComicMetadata{}
 	}
-	c.JSON(200, gin.H{"results": results})
+	// 给每条结果标上与查询词的匹配度，前端据此展示可信程度。
+	// 字段仍是平铺的，老消费方不受影响。
+	c.JSON(200, gin.H{"results": service.ScoreResults(query, results), "query": query})
 }
 
 // POST /api/metadata/apply
@@ -70,6 +72,10 @@ func (h *MetadataHandler) Apply(c *gin.Context) {
 		Lang      string                `json:"lang"`
 		Overwrite bool                  `json:"overwrite"`
 		SkipCover bool                  `json:"skipCover"` // P2-A: 不替换封面
+		// Fields 为空时全写；非空时只写列出的字段（字段级勾选）。
+		Fields []string `json:"fields"`
+		// WriteBack 为 true 时，入库成功后把合并结果写回原文件。
+		WriteBack bool `json:"writeBack"`
 	}
 	if err := c.ShouldBindJSON(&body); err != nil {
 		c.JSON(400, gin.H{"error": "invalid request body"})
@@ -96,11 +102,21 @@ func (h *MetadataHandler) Apply(c *gin.Context) {
 		}
 	}
 
-	comic, err := service.ApplyMetadata(body.ComicID, body.Metadata, body.Lang, body.Overwrite, service.ApplyOption{SkipCover: body.SkipCover})
+	comic, err := service.ApplyMetadata(body.ComicID, body.Metadata, body.Lang, body.Overwrite, service.ApplyOption{
+		SkipCover: body.SkipCover,
+		Fields:    body.Fields,
+	})
 	if err != nil {
 		log.Printf("[metadata] apply failed for comic %s: %v", body.ComicID, err)
 		c.JSON(500, gin.H{"error": "Failed to apply metadata: " + err.Error()})
 		return
+	}
+
+	// 写回原文件：用入库后的合并结果，失败不影响已入库的数据。
+	writtenBack := false
+	writeBackError := ""
+	if body.WriteBack {
+		writtenBack, writeBackError = service.WriteBackComic(body.ComicID)
 	}
 
 	// 记录同步日志
@@ -137,7 +153,7 @@ func (h *MetadataHandler) Apply(c *gin.Context) {
 	userIDStr, _ := userID.(string)
 	_ = store.InsertSyncLog(body.ComicID, "scrape_apply", syncSource, userIDStr, fields, prevValues)
 
-	c.JSON(200, gin.H{"comic": comic})
+	c.JSON(200, gin.H{"comic": comic, "writtenBack": writtenBack, "writeBackError": writeBackError})
 }
 
 // POST /api/metadata/scan

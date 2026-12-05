@@ -392,19 +392,29 @@ func cleanDocumentTitle(title string) string {
 func (p *LegadoProvider) Manifest(ctx context.Context, ref string) (*Manifest, error) {
 	bookRef := p.resolve(ref)
 	// Legado's tocUrl rule may point at a separate catalog page; fall back to
-	// the book URL itself when absent.
+	// the book URL itself when absent. The detail page is fetched once and kept
+	// so a tocUrl that points back at the book page does not download the same
+	// URL twice.
 	tocURL := bookRef
+	var detailCtx *evalContext
 	if rule := strings.TrimSpace(p.source.RuleBookInfo.ToCURL); rule != "" {
-		detailCtx, err := p.fetchAndContext(ctx, bookRef, p.source.BookSourceURL)
+		fetched, err := p.fetchAndContext(ctx, bookRef, p.source.BookSourceURL)
 		if err == nil {
+			detailCtx = fetched
 			if resolved := queryRule(rule, detailCtx).first(); resolved != "" {
 				tocURL = p.resolve(resolved)
 			}
 		}
 	}
-	tocCtx, err := p.fetchAndContext(ctx, tocURL, bookRef)
-	if err != nil {
-		return nil, err
+	var tocCtx *evalContext
+	if detailCtx != nil && tocURL == bookRef {
+		tocCtx = detailCtx
+	} else {
+		var err error
+		tocCtx, err = p.fetchAndContext(ctx, tocURL, bookRef)
+		if err != nil {
+			return nil, err
+		}
 	}
 	rules := p.source.RuleToc
 	manifest := &Manifest{}

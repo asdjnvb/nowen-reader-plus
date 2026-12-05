@@ -3,7 +3,6 @@ package store
 import (
 	"database/sql"
 	"log"
-	"strings"
 )
 
 // ============================================================
@@ -48,7 +47,7 @@ func SetGroupTags(groupID int, tagNames []string) error {
 
 		// 确保标签存在并获取 ID
 		for _, name := range tagNames {
-			name = strings.TrimSpace(name)
+			name = normalizeTagName(name)
 			if name == "" {
 				continue
 			}

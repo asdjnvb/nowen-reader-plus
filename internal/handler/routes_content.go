@@ -22,6 +22,7 @@ func registerContentRoutes(api *gin.RouterGroup) {
 		tagAdmin.PUT("/rename", tag.RenameTag)
 		tagAdmin.DELETE("", tag.DeleteTag)
 		tagAdmin.POST("/merge", tag.MergeTags)
+		tagAdmin.POST("/convert-script", tag.ConvertScript)
 	}
 
 	// ============================================================
@@ -62,6 +63,8 @@ func registerContentRoutes(api *gin.RouterGroup) {
 	readingActivity.Use(middleware.AuthRequired())
 	{
 		readingActivity.POST("/:id/activity", stats.RecordActivity)
+		readingActivity.GET("/online-history", stats.GetOnlineReadingHistory)
+		readingActivity.DELETE("/history", stats.DeleteReadingHistory)
 	}
 
 	// 管理员专用统计（文件统计、文件夹树）

@@ -44,6 +44,13 @@ func registerComicRoutes(api *gin.RouterGroup) {
 		comicsRead.POST("/batch", recordOnlyBatchDeleteGuard(), comic.BatchOperation)
 	}
 
+	// 书库筛选行的可选项（标签、原作）。挂在 /library 下，避免与 /comics/:id 通配冲突。
+	libraryRead := api.Group("/library")
+	libraryRead.Use(middleware.AuthRequired())
+	{
+		libraryRead.GET("/facets", comic.ListLibraryFacets)
+	}
+
 	// Comics write ops (require admin)
 	comicsWrite := api.Group("/comics")
 	comicsWrite.Use(middleware.AdminRequired())

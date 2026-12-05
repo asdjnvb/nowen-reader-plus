@@ -281,7 +281,7 @@ export function MetadataSearch({ comicId, comicTitle, filename, comicType, onApp
               <div className="flex items-start justify-between gap-2">
                 {result.coverUrl && (
                   <img
-                    src={result.coverUrl}
+                    src={/^(https?:|blob:|data:)/i.test(result.coverUrl) ? result.coverUrl : apiPath(result.coverUrl)}
                     alt={result.title || "cover"}
                     className="w-12 h-16 object-cover rounded flex-shrink-0 bg-card-hover"
                     onError={(e) => { (e.target as HTMLImageElement).style.display = "none"; }}

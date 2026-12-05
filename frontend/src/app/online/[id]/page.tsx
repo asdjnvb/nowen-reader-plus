@@ -273,7 +273,7 @@ export default function OnlineBookDetailPage() {
       });
       setDetail((current) => (current ? { ...current, inLibrary: response.inLibrary } : current));
       if (response.inLibrary) {
-        toast.success(response.cached === false ? "已加入书库（详情暂未抓取）" : "已加入「在线书源」书库");
+        toast.success(response.cached === false ? "已加入书库（详情暂未抓取）" : "已加入「在线书库」");
         if (response.cached) void load();
       } else {
         toast.success("已从书库移除");

@@ -128,7 +128,7 @@ export default function SourceDiscoverPage() {
           else updated.delete(virtualId);
           return updated;
         });
-        toast.success(response.inLibrary ? "已加入「在线书源」书库" : "已从书库移除");
+        toast.success(response.inLibrary ? "已加入「在线书库」" : "已从书库移除");
       } catch (toggleError) {
         toast.error(toggleError instanceof Error ? toggleError.message : "操作失败，请重试");
       } finally {

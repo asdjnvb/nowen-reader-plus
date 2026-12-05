@@ -58,6 +58,38 @@ type SourceHit struct {
 	// because the list page never knows the latest chapter.
 	LatestChapter string `json:"latestChapter,omitempty"`
 	ChapterCount  int    `json:"chapterCount,omitempty"`
+
+	// LatencyMS is the source's recent average response time, taken from the
+	// health records. 0 means the source has never answered, so its speed is
+	// unknown and it must sort after every measured source.
+	LatencyMS int `json:"latencyMs,omitempty"`
+}
+
+// SortHitsByLatency orders candidates fastest first. Sources without a latency
+// record keep their relative order and go last: an unmeasured source must not
+// outrank a measured one just because it happened to be listed first.
+func SortHitsByLatency(hits []SourceHit) {
+	sort.SliceStable(hits, func(i, j int) bool {
+		left, right := hits[i].LatencyMS, hits[j].LatencyMS
+		if left == 0 {
+			return false
+		}
+		if right == 0 {
+			return true
+		}
+		return left < right
+	})
+}
+
+// RefreshHitLatency re-reads every candidate's latency from the health records
+// and orders them fastest first. Cached snapshots and cross-source lists are
+// built at different moments, so the order has to be recomputed on the way out
+// instead of trusting the order they were stored in.
+func RefreshHitLatency(hits []SourceHit) {
+	for i := range hits {
+		hits[i].LatencyMS = LatencyOf(hits[i].InstanceID)
+	}
+	SortHitsByLatency(hits)
 }
 
 // BookGroup merges the same work across sources.
@@ -347,6 +379,7 @@ func (a *searchAccumulator) addSource(instance Instance, books []Book, err error
 			return nil
 		}
 	}
+	latency := LatencyOf(instance.ID)
 	changed := make([]*BookGroup, 0)
 	seen := make(map[*BookGroup]bool)
 	markChanged := func(group *BookGroup) {
@@ -431,6 +464,7 @@ func (a *searchAccumulator) addSource(instance Instance, books []Book, err error
 			InstanceID:   instance.ID,
 			InstanceName: sourceHitLabel(instance),
 			Book:         book,
+			LatencyMS:    latency,
 		})
 		markChanged(group)
 	}
@@ -462,6 +496,9 @@ func (a *searchAccumulator) sorted() []BookGroup {
 		if group.rank >= relevanceUnrelated {
 			group.Relevance = "low"
 		}
+		// The fastest source becomes the first entry, which is the one the UI
+		// opens and shelves by default.
+		SortHitsByLatency(group.Sources)
 		merged = append(merged, *group)
 	}
 	return merged
@@ -637,6 +674,8 @@ func (m *Manager) StreamSearch(ctx context.Context, query string, opts SearchOpt
 		}
 		for i := range groups {
 			group := groups[i]
+			// The snapshot may be minutes old; latency moves, so re-order.
+			RefreshHitLatency(group.Sources)
 			emit(SearchEvent{Kind: "group", Group: &group})
 		}
 		emit(SearchEvent{Kind: "done", Total: len(groups)})
@@ -678,6 +717,7 @@ func (m *Manager) StreamSearch(ctx context.Context, query string, opts SearchOpt
 		changed := acc.addSource(out.instance, out.books, out.err)
 		for _, group := range changed {
 			g := *group
+			SortHitsByLatency(g.Sources)
 			emit(SearchEvent{Kind: "group", Group: &g})
 		}
 		if out.err != nil {
@@ -766,7 +806,7 @@ func (m *Manager) CrossSource(ctx context.Context, title, author, excludeInstanc
 	}
 	wg.Wait()
 
-	hits := make([]SourceHit, 0, limit)
+	hits := make([]SourceHit, 0, len(outcomes))
 	for _, out := range outcomes {
 		if out.instance.ID == "" {
 			continue
@@ -789,12 +829,16 @@ func (m *Manager) CrossSource(ctx context.Context, title, author, excludeInstanc
 				InstanceID:   out.instance.ID,
 				InstanceName: sourceHitLabel(out.instance),
 				Book:         book,
+				LatencyMS:    LatencyOf(out.instance.ID),
 			})
 			break
 		}
-		if len(hits) >= limit {
-			break
-		}
+	}
+	// Every source that carries the work is collected first, so the limit keeps
+	// the fastest ones instead of whichever sources happened to answer first.
+	SortHitsByLatency(hits)
+	if len(hits) > limit {
+		hits = hits[:limit]
 	}
 	return hits
 }

@@ -200,6 +200,17 @@ func RecordSourceResult(instanceID string, ok bool, latency time.Duration, cause
 	scheduleHealthFlushLocked()
 }
 
+// LatencyOf returns a source's recent average response time in milliseconds.
+// 0 means "never answered successfully", which callers must treat as unknown
+// rather than instant.
+func LatencyOf(instanceID string) int {
+	record, ok := HealthOf(instanceID)
+	if !ok {
+		return 0
+	}
+	return record.AvgLatencyMS
+}
+
 // ShouldSkipSource reports whether the source is parked out of the fan-out.
 func ShouldSkipSource(instanceID string) bool {
 	if instanceID == "" {

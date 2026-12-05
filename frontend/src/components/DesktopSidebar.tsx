@@ -10,10 +10,8 @@ import {
   Layers,
   Clock,
   Settings,
-  BarChart3,
   Globe,
   Globe2,
-  Compass,
   Wrench,
 } from "lucide-react";
 import { useAuth } from "@/lib/auth-context";
@@ -56,10 +54,9 @@ export default function DesktopSidebar() {
     { href: "/favorites", icon: Heart, label: "收藏" },
     { href: "/collections", icon: Layers, label: "合集", adminOnly: true },
     { href: "/sources", icon: Globe2, label: "在线书源" },
-    { href: "/discover", icon: Compass, label: "发现" },
     { href: "/recommendations", icon: Globe, label: "推荐" },
-    { href: "/history", icon: Clock, label: "阅读历史" },
-    { href: "/stats", icon: BarChart3, label: "阅读统计" },
+    // 阅读历史与阅读统计已合并为一个入口，页面内用标签切换
+    { href: "/history", icon: Clock, label: "阅读记录" },
   ];
 
   const visiblePrimaryItems = primaryItems.filter(

@@ -1096,13 +1096,20 @@ func ListSeriesSummariesPageFiltered(libraryIDs []string, userID, search string,
 		}
 		conditions = append(conditions, `(`+strings.Join(parts, " OR ")+`)`)
 	}
-	if len(filters.Tags) > 0 {
-		placeholders := make([]string, len(filters.Tags))
-		for i, name := range filters.Tags {
+	// 多选标签同样按「交集」处理：目录必须拥有全部所选标签，与书库筛选保持一致。
+	if tags := uniqueTagNames(filters.Tags); len(tags) > 0 {
+		placeholders := make([]string, len(tags))
+		for i, name := range tags {
 			placeholders[i] = "?"
 			args = append(args, name)
 		}
-		conditions = append(conditions, `"id" IN (SELECT st."seriesId" FROM "ComicSeriesTag" st JOIN "Tag" t ON t."id" = st."tagId" WHERE t."name" IN (`+strings.Join(placeholders, ",")+`))`)
+		conditions = append(conditions, fmt.Sprintf(`"id" IN (
+			SELECT st."seriesId" FROM "ComicSeriesTag" st
+			JOIN "Tag" t ON t."id" = st."tagId"
+			WHERE t."name" IN (%s)
+			GROUP BY st."seriesId"
+			HAVING COUNT(DISTINCT t."name") = %d
+		)`, strings.Join(placeholders, ","), len(tags)))
 	}
 	if len(filters.Categories) > 0 {
 		placeholders := make([]string, len(filters.Categories))

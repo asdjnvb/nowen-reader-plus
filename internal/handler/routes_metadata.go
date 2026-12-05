@@ -22,11 +22,14 @@ func registerMetadataRoutes(api *gin.RouterGroup) {
 		metadataGroup.POST("/batch", meta.Batch)
 		metadataGroup.POST("/translate-batch", meta.TranslateBatch)
 		metadataGroup.GET("/stats", meta.Stats)
+		metadataGroup.GET("/providers", meta.Providers)
 		metadataGroup.GET("/library", meta.Library)
 		metadataGroup.POST("/batch-selected", meta.BatchSelected)
 		metadataGroup.POST("/clear", meta.ClearMetadata)
 		metadataGroup.POST("/batch-rename", meta.BatchRename)
 		metadataGroup.GET("/folder-tree", meta.FolderTree)
+		metadataGroup.GET("/bika/image", meta.BikaImage)
+		metadataGroup.GET("/jm/image", meta.JMImage)
 		metadataGroup.POST("/batch-folder", meta.BatchFolder)
 	}
 

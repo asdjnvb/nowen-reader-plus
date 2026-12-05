@@ -80,8 +80,15 @@ function coverOf(group: SourceBookGroup): { url: string; instanceId: string } | 
   return null;
 }
 
+/** 没测到速度的书源排在最后，而不是当成「0 毫秒」。 */
+function latencyRank(hit: { latencyMs?: number }): number {
+  return hit.latencyMs && hit.latencyMs > 0 ? hit.latencyMs : Number.POSITIVE_INFINITY;
+}
+
+/** 详情、加入书库、阅读默认走最快的那个书源。 */
 function primaryHit(group: SourceBookGroup) {
-  return group.sources[0];
+  if (group.sources.length === 0) return group.sources[0];
+  return [...group.sources].sort((a, b) => latencyRank(a) - latencyRank(b))[0];
 }
 
 function hostOf(baseUrl?: string): string {
@@ -615,7 +622,7 @@ export default function OnlineSourcesPage() {
                         「{submittedQuery}」共 {groups.length} 部作品，合并自{" "}
                         {groups.reduce((sum, group) => sum + group.sources.length, 0)} 条搜索结果
                       </span>
-                      <span className="text-muted/70">按相关度排序</span>
+                      <span className="text-muted/70">按相关度排序，默认使用最快的书源</span>
                       {resultsAt && (
                         <span className="text-muted/60">· 结果缓存于 {new Date(resultsAt).toLocaleTimeString()}</span>
                       )}
@@ -674,6 +681,10 @@ export default function OnlineSourcesPage() {
                               <div className="px-2.5 pt-2">
                                 <p className="line-clamp-2 text-sm text-foreground group-hover:text-accent">{group.title}</p>
                                 {group.author && <p className="mt-1 truncate text-xs text-muted">{group.author}</p>}
+                                <p className="mt-0.5 truncate text-[11px] text-muted/70" title={`默认使用最快的书源：${primary.instanceName}`}>
+                                  {primary.instanceName}
+                                  {primary.latencyMs && primary.latencyMs > 0 ? ` · ${primary.latencyMs} ms` : " · 未测速"}
+                                </p>
                                 {(group.description || primary.book.description) && (
                                   <p className="mt-1 line-clamp-2 text-[11px] leading-4 text-muted/70">
                                     {group.description || primary.book.description}

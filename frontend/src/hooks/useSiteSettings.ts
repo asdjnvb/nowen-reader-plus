@@ -9,6 +9,12 @@ interface SiteSettings {
   scraperEnabled: boolean;
   adultSourcesEnabled: boolean;
   iconVersion: number;
+  /** 阅读页压缩的站点级总开关与默认值。 */
+  pageCompressEnabled: boolean;
+  pageCompressThresholdKB: number;
+  pageCompressMaxWidth: number;
+  /** 站点默认目标体积（KB），0 表示站点未启用目标体积模式。 */
+  pageCompressTargetKB: number;
 }
 
 // 模块级图标版本号：仅在会话初始化或站点设置失效时更新，避免重渲染反复请求图标
@@ -20,6 +26,10 @@ const defaultSettings: SiteSettings = {
   scraperEnabled: false,
   adultSourcesEnabled: false,
   iconVersion,
+  pageCompressEnabled: true,
+  pageCompressThresholdKB: 1024,
+  pageCompressMaxWidth: 1600,
+  pageCompressTargetKB: 0,
 };
 
 // 模块级缓存，避免每个组件都重复请求
@@ -39,6 +49,10 @@ async function fetchSiteSettings(): Promise<SiteSettings> {
       scraperEnabled: data.scraperEnabled ?? false,
       adultSourcesEnabled: data.adultSourcesEnabled ?? false,
       iconVersion: version,
+      pageCompressEnabled: data.pageCompressEnabled ?? true,
+      pageCompressThresholdKB: data.pageCompressThresholdKB || 1024,
+      pageCompressMaxWidth: data.pageCompressMaxWidth || 1600,
+      pageCompressTargetKB: data.pageCompressTargetKB || 0,
     };
   } catch {
     return { ...defaultSettings, iconVersion: version };

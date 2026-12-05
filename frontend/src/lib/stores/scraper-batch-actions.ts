@@ -6,7 +6,7 @@ import { apiPath } from "@/lib/base-path";
  */
 
 import { getState, notify } from "./scraper-core";
-import type { BatchMode, ScrapeScope, CompletedItem } from "./scraper-types";
+import type { BatchMode, ScrapeScope, CompletedItem, MetadataCandidate } from "./scraper-types";
 
 let abortController: AbortController | null = null;
 
@@ -41,6 +41,78 @@ export function setSkipCover(enabled: boolean) {
   if (state.batchRunning) return;
   state.skipCover = enabled;
   notify();
+}
+
+export function setWriteBack(enabled: boolean) {
+  const state = getState();
+  if (state.batchRunning) return;
+  state.writeBack = enabled;
+  notify();
+}
+
+/** 勾选/取消某个数据源；全部取消等同于「用默认公开源」。 */
+export function toggleBatchSource(id: string) {
+  const state = getState();
+  if (state.batchRunning) return;
+  const next = new Set(state.batchSources);
+  if (next.has(id)) next.delete(id);
+  else next.add(id);
+  state.batchSources = Array.from(next);
+  notify();
+}
+
+/** 一次选中/清空一组数据源。 */
+export function setBatchSources(ids: string[]) {
+  const state = getState();
+  if (state.batchRunning) return;
+  state.batchSources = [...ids];
+  notify();
+}
+
+export async function loadProviders() {
+  const state = getState();
+  state.providersLoading = true;
+  notify();
+  try {
+    const res = await fetch(apiPath("/api/metadata/providers"));
+    if (res.ok) {
+      const data = await res.json();
+      getState().providers = data.providers || [];
+    }
+  } catch {
+    // ignore：拿不到源列表时退回默认公开源即可
+  } finally {
+    getState().providersLoading = false;
+    notify();
+  }
+}
+
+/**
+ * 人工确认某条「待确认」候选并写入。
+ * 复用 /api/metadata/apply，与手动刮削走同一条写入路径。
+ */
+export async function applyReviewCandidate(
+  comicId: string,
+  candidate: MetadataCandidate,
+  options: { updateTitle?: boolean; skipCover?: boolean } = {},
+) {
+  const lang = navigator.language.startsWith("zh") ? "zh" : "en";
+  const res = await fetch(apiPath("/api/metadata/apply"), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      comicId,
+      metadata: candidate,
+      lang,
+      overwrite: true,
+      skipCover: options.skipCover ?? false,
+    }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ error: `HTTP ${res.status}` }));
+    throw new Error(err.error || "应用失败");
+  }
+  return res.json();
 }
 
 export async function loadStats() {
@@ -81,7 +153,14 @@ export async function startBatch() {
     const res = await fetch(apiPath(endpoint), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ mode: state.scrapeScope, lang, updateTitle: state.updateTitle, skipCover: state.skipCover }),
+      body: JSON.stringify({
+        mode: state.scrapeScope,
+        lang,
+        updateTitle: state.updateTitle,
+        skipCover: state.skipCover,
+        writeBack: state.writeBack,
+        sources: state.batchSources,
+      }),
       signal: abort.signal,
     });
 
@@ -129,7 +208,8 @@ export async function startBatch() {
             if (
               data.status === "success" ||
               data.status === "failed" ||
-              data.status === "skipped"
+              data.status === "skipped" ||
+              data.status === "review"
             ) {
               s.completedItems = [
                 ...s.completedItems,
