@@ -1506,10 +1506,16 @@ export default function ComicDetailPage() {
                     </div>
                   )}
                   {comic.publisher && (
-                    <div className="flex items-center gap-2 text-sm">
-                      <Database className="h-4 w-4 text-muted" />
-                      <span className="text-muted">{t.metadata?.publisher || "Publisher"}:</span>
-                      <span className="text-foreground">{comic.publisher}</span>
+                    <div className="flex items-start gap-2 text-sm">
+                      <Database className="mt-0.5 h-4 w-4 text-muted" />
+                      <span className="shrink-0 text-muted">{t.metadata?.publisher || "Publisher"}:</span>
+                      <div className="flex flex-wrap gap-1">
+                        {comic.publisher.split(/[,，]/).map((name) => name.trim()).filter(Boolean).map((name) => (
+                          <span key={name} title={name} className="rounded bg-accent/10 px-1.5 py-0.5 text-xs text-accent">
+                            {name}
+                          </span>
+                        ))}
+                      </div>
                     </div>
                   )}
                   {comic.year && (

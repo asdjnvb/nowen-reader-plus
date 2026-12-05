@@ -896,7 +896,7 @@ export default function SeriesDetailPage() {
                         <input type="text" value={metaForm.author || ""} onChange={(e) => setMetaForm({ ...metaForm, author: e.target.value })} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); handleSaveMetadata(); } }} className="w-full rounded-lg bg-background px-3 py-1.5 text-sm text-foreground outline-none ring-1 ring-border/60 focus:ring-accent/50" />
                       </div>
                       <div>
-                        <label className="mb-1 block text-xs text-muted">出版社</label>
+                        <label className="mb-1 block text-xs text-muted">原作</label>
                         <input type="text" value={metaForm.publisher || ""} onChange={(e) => setMetaForm({ ...metaForm, publisher: e.target.value })} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); handleSaveMetadata(); } }} className="w-full rounded-lg bg-background px-3 py-1.5 text-sm text-foreground outline-none ring-1 ring-border/60 focus:ring-accent/50" />
                       </div>
                       <div>
@@ -974,10 +974,16 @@ export default function SeriesDetailPage() {
                       </div>
                     )}
                     {firstComic.publisher && (
-                      <div className="flex items-center gap-2 text-sm">
-                        <Database className="h-4 w-4 text-muted" />
-                        <span className="text-muted">出版社:</span>
-                        <span className="text-foreground">{firstComic.publisher}</span>
+                      <div className="flex items-start gap-2 text-sm">
+                        <Database className="mt-0.5 h-4 w-4 text-muted" />
+                        <span className="shrink-0 text-muted">原作:</span>
+                        <div className="flex flex-wrap gap-1">
+                          {firstComic.publisher.split(/[,，]/).map((name) => name.trim()).filter(Boolean).map((name) => (
+                            <span key={name} title={name} className="rounded bg-accent/10 px-1.5 py-0.5 text-xs text-accent">
+                              {name}
+                            </span>
+                          ))}
+                        </div>
                       </div>
                     )}
                     {firstComic.year && (

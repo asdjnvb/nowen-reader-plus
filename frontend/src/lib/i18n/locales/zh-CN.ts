@@ -520,7 +520,7 @@ const zhCN = {
     noEpubMetadata: "未找到 EPUB 元数据或在线搜索结果",
     noComicInfo: "未找到 ComicInfo.xml",
     author: "作者",
-    publisher: "出版社",
+    publisher: "原作",
     year: "年份",
     description: "简介",
     genre: "类型",
