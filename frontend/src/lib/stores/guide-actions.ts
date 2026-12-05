@@ -48,21 +48,12 @@ export const GUIDE_STEPS: GuideStep[] = [
     placement: "left",
     actionKey: "guideScrapeAction",
   },
-  {
-    id: "ai-chat",
-    targetSelector: "[data-guide='ai-chat-btn']",
-    titleKey: "guideAIChatTitle",
-    descKey: "guideAIChatDesc",
-    placement: "top",
-    actionKey: "guideAIChatAction",
-  },
 ];
 
 export function startGuide() {
   const state = getState();
   state.guideActive = true;
   state.guideCurrentStep = 0;
-  state.aiChatOpen = false;
   state.focusedItemId = null;
   state.batchEditMode = false;
   state.helpPanelOpen = false;
@@ -131,7 +122,6 @@ export function resetGuide() {
 export function openHelpPanel() {
   const state = getState();
   state.helpPanelOpen = true;
-  state.aiChatOpen = false;
   state.focusedItemId = null;
   state.batchEditMode = false;
   notify();
@@ -155,8 +145,7 @@ export function checkAutoStartGuide() {
   if (!state.guideDismissed && state.stats && state.stats.total > 0) {
     state.guideActive = true;
     state.guideCurrentStep = 0;
-    state.aiChatOpen = false;
-    state.focusedItemId = null;
+      state.focusedItemId = null;
     state.batchEditMode = false;
     state.helpPanelOpen = false;
     state.collectionPanelOpen = false;

@@ -14,7 +14,6 @@ export function openCollectionPanel() {
   const state = getState();
   state.collectionPanelOpen = true;
   state.focusedItemId = null;
-  state.aiChatOpen = false;
   state.batchEditMode = false;
   state.helpPanelOpen = false;
   state.collectionDetail = null;

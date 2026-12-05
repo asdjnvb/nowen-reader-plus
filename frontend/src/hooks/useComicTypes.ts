@@ -153,6 +153,4 @@ export interface AutoDetectGroup {
   name: string;
   comicIds: string[];
   titles: string[];
-  reason?: string;  // AI 分析理由
-  source?: "local" | "ai"; // 检测来源
 }

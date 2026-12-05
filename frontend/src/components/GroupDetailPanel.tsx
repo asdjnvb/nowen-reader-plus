@@ -28,7 +28,6 @@ import {
   AlertTriangle,
   Check,
   FolderOpen,
-  Brain,
 } from "lucide-react";
 import {
   updateGroupMetadata,
@@ -40,11 +39,9 @@ import {
   setGroupTags as setGroupTagsApi,
   syncGroupTags,
   overrideGroupTagsToVolumes,
-  aiSuggestGroupTags,
   fetchGroupCategories,
   setGroupCategories as setGroupCategoriesApi,
   syncGroupCategories,
-  aiSuggestGroupCategories,
 } from "@/api/groups";
 import type { InheritPreview, GroupTag, GroupCategory } from "@/api/groups";
 import type { ComicGroupDetail } from "@/hooks/useComicTypes";
@@ -52,7 +49,6 @@ import { loadScraperGroups } from "@/lib/scraper-store";
 import type { ScraperGroup } from "@/lib/scraper-store";
 import { GroupMetadataSearch } from "./GroupMetadataSearch";
 import { useToast } from "@/components/Toast";
-import { useAIStatus } from "@/hooks/useAIStatus";
 import { useLocale } from "@/lib/i18n/context";
 import { useTranslation } from "@/lib/i18n";
 import { getTagColorStyle } from "@/lib/tag-color";
@@ -296,7 +292,6 @@ export default function GroupDetailPanel({
 }) {
   const toast = useToast();
   const t = useTranslation();
-  const { aiConfigured } = useAIStatus();
   const { locale } = useLocale();
 
   const [saving, setSaving] = useState(false);
@@ -320,9 +315,6 @@ export default function GroupDetailPanel({
   const [tagSyncing, setTagSyncing] = useState(false);
   const [overrideConfirm, setOverrideConfirm] = useState(false);
   const [overrideLoading, setOverrideLoading] = useState(false);
-  const [aiSuggestLoading, setAiSuggestLoading] = useState(false);
-  const [aiSuggestedTags, setAiSuggestedTags] = useState<string[]>([]);
-  const [aiSelectedTags, setAiSelectedTags] = useState<Set<string>>(new Set());
 
   // 分类管理状态
   const [groupCategories, setGroupCategories] = useState<GroupCategory[]>([]);
@@ -333,8 +325,6 @@ export default function GroupDetailPanel({
   const [categoryCatalogError, setCategoryCatalogError] = useState(false);
   const [categorySyncing, setCategorySyncing] = useState(false);
   const [showCategoryPicker, setShowCategoryPicker] = useState(false);
-  const [aiCategoryLoading, setAiCategoryLoading] = useState(false);
-  const [aiSuggestedCategories, setAiSuggestedCategories] = useState<string[]>([]);
 
   // 继承元数据状态
   const [inheritLoading, setInheritLoading] = useState(false);
@@ -590,47 +580,6 @@ export default function GroupDetailPanel({
     }
   }, [group.id, toast]);
 
-  // ── AI 建议标签 ──
-  const handleAiSuggestTags = useCallback(async () => {
-    if (aiSuggestLoading) return;
-    setAiSuggestLoading(true);
-    setAiSuggestedTags([]);
-    setAiSelectedTags(new Set());
-    try {
-      const result = await aiSuggestGroupTags(group.id, locale === "en" ? "en" : "zh");
-      if (result?.success && result.suggestedTags?.length > 0) {
-        setAiSuggestedTags(result.suggestedTags);
-        setAiSelectedTags(new Set(result.suggestedTags));
-      } else {
-        toast.info("AI 未生成新标签建议");
-      }
-    } catch {
-      toast.error("AI 标签建议失败");
-    } finally {
-      setAiSuggestLoading(false);
-    }
-  }, [aiSuggestLoading, group.id, locale, toast]);
-
-  const handleApplyAiTags = useCallback(async (tagsToAdd: string[]) => {
-    if (tagSaving || tagLoading || tagLoadError) return;
-    if (tagsToAdd.length === 0) return;
-    setTagSaving(true);
-    const currentNames = groupTags.map(t => t.name);
-    const allNames = [...new Set([...currentNames, ...tagsToAdd])];
-    const result = await setGroupTagsApi(group.id, allNames);
-    if (result?.success) {
-      const addedCount = result.added?.length || 0;
-      const syncedTo = result.syncedTo || 0;
-      toast.success(`已添加 ${addedCount} 个 AI 建议标签${syncedTo > 0 ? `，已同步到 ${syncedTo} 卷` : ""}`);
-      setAiSuggestedTags([]);
-      setAiSelectedTags(new Set());
-      await loadTags();
-    } else {
-      toast.error("保存标签失败，请重试");
-    }
-    setTagSaving(false);
-  }, [group.id, groupTags, toast, loadTags, tagSaving, tagLoading, tagLoadError]);
-
   // ── 分类管理 ──
   const handleToggleCategory = useCallback(async (slug: string) => {
     if (categorySaving || categoryLoading || categoryLoadError || categorySyncing) return;
@@ -666,40 +615,6 @@ export default function GroupDetailPanel({
     }
     setCategorySyncing(false);
   }, [group.id, toast]);
-
-  // ── AI 建议分类 ──
-  const handleAiSuggestCategories = useCallback(async () => {
-    setAiCategoryLoading(true);
-    setAiSuggestedCategories([]);
-    try {
-      const result = await aiSuggestGroupCategories(group.id, locale === "en" ? "en" : "zh");
-      if (result?.success && result.suggestedCategories?.length > 0) {
-        setAiSuggestedCategories(result.suggestedCategories);
-      } else {
-        toast.info("AI 未生成新分类建议");
-      }
-    } catch {
-      toast.error("AI 分类建议失败");
-    }
-    setAiCategoryLoading(false);
-  }, [group.id, locale, toast]);
-
-  const handleApplyAiCategories = useCallback(async (slugs: string[]) => {
-    if (slugs.length === 0 || categorySaving || categoryLoading || categoryLoadError || categorySyncing) return;
-    setCategorySaving(true);
-    const currentSlugs = groupCategories.map(c => c.slug);
-    const newSlugs = [...new Set([...currentSlugs, ...slugs])];
-    const result = await setGroupCategoriesApi(group.id, newSlugs);
-    if (result?.success) {
-      const addedCount = newSlugs.length - currentSlugs.length;
-      toast.success(`已添加 ${addedCount} 个分类${result.syncedTo > 0 ? `，已同步到 ${result.syncedTo} 卷` : ""}`);
-      setGroupCategories(result.categories);
-      setAiSuggestedCategories([]);
-    } else {
-      toast.error("保存分类失败，请重试");
-    }
-    setCategorySaving(false);
-  }, [group.id, groupCategories, toast, loadCategories, categorySaving, categoryLoading, categoryLoadError, categorySyncing]);
 
   // ── 从首卷继承元数据 ──
   const handleInheritMetadata = useCallback(async () => {
@@ -1054,69 +969,7 @@ export default function GroupDetailPanel({
               {tagSaving ? <Loader2 className="h-3 w-3 animate-spin" /> : <Plus className="h-3 w-3" />}
               添加
             </button>
-            {aiConfigured && (
-              <button
-                onClick={handleAiSuggestTags}
-                disabled={aiSuggestLoading}
-                className="flex items-center gap-1 rounded-lg bg-purple-500/15 px-2 py-1.5 text-[10px] font-medium text-purple-400 transition-colors hover:bg-purple-500/25 disabled:opacity-50"
-                title="AI 标签建议"
-              >
-                {aiSuggestLoading ? <Loader2 className="h-3 w-3 animate-spin" /> : <Brain className="h-3 w-3" />}
-                <span className="hidden sm:inline">AI</span>
-              </button>
-            )}
           </div>
-
-          {/* AI 建议标签 */}
-          {aiSuggestedTags.length > 0 && (
-            <div className="rounded-lg border border-purple-500/20 bg-purple-500/5 p-2.5">
-              <div className="mb-1.5 flex items-center gap-1.5 text-[10px] text-purple-400">
-                <Sparkles className="h-3 w-3" />
-                AI 建议标签
-              </div>
-              <div className="mb-2 flex flex-wrap gap-1">
-                {aiSuggestedTags.map((tag) => (
-                  <button
-                    key={tag}
-                    onClick={() => {
-                      const next = new Set(aiSelectedTags);
-                      if (next.has(tag)) next.delete(tag); else next.add(tag);
-                      setAiSelectedTags(next);
-                    }}
-                    className={`rounded-md px-1.5 py-0.5 text-[10px] transition-all ${
-                      aiSelectedTags.has(tag)
-                        ? "bg-purple-500/20 text-purple-300 ring-1 ring-purple-500/40"
-                        : "bg-card text-muted hover:text-foreground"
-                    }`}
-                  >
-                    {tag}
-                  </button>
-                ))}
-              </div>
-              <div className="flex gap-1.5">
-                <button
-                  onClick={() => handleApplyAiTags(Array.from(aiSelectedTags))}
-                  disabled={aiSelectedTags.size === 0 || tagSaving}
-                  className="rounded-md bg-purple-500/20 px-2 py-0.5 text-[10px] font-medium text-purple-300 transition-colors hover:bg-purple-500/30 disabled:opacity-40"
-                >
-                  添加选中 ({aiSelectedTags.size})
-                </button>
-                <button
-                  onClick={() => handleApplyAiTags(aiSuggestedTags)}
-                  disabled={tagSaving}
-                  className="rounded-md bg-card px-2 py-0.5 text-[10px] text-muted transition-colors hover:text-foreground"
-                >
-                  全部添加
-                </button>
-                <button
-                  onClick={() => { setAiSuggestedTags([]); setAiSelectedTags(new Set()); }}
-                  className="rounded-md px-1 py-0.5 text-[10px] text-muted hover:text-foreground"
-                >
-                  <X className="h-3 w-3" />
-                </button>
-              </div>
-            </div>
-          )}
 
           {/* 覆盖确认 */}
           {overrideConfirm && (
@@ -1209,17 +1062,6 @@ export default function GroupDetailPanel({
               <Plus className="h-3 w-3" />
               选择分类
             </button>
-            {aiConfigured && (
-              <button
-                onClick={handleAiSuggestCategories}
-                disabled={aiCategoryLoading}
-                className="flex items-center gap-1 rounded-lg bg-purple-500/15 px-2 py-1.5 text-[10px] font-medium text-purple-400 transition-colors hover:bg-purple-500/25 disabled:opacity-50"
-                title="AI 智能分类"
-              >
-                {aiCategoryLoading ? <Loader2 className="h-3 w-3 animate-spin" /> : <Brain className="h-3 w-3" />}
-                <span className="hidden sm:inline">AI</span>
-              </button>
-            )}
           </div>
 
           {/* 分类选择器 */}
@@ -1261,41 +1103,6 @@ export default function GroupDetailPanel({
                     );
                   })
                 )}
-              </div>
-            </div>
-          )}
-
-          {/* AI 建议分类 */}
-          {aiSuggestedCategories.length > 0 && (
-            <div className="rounded-lg border border-purple-500/20 bg-purple-500/5 p-2.5">
-              <div className="mb-1.5 flex items-center gap-1.5 text-[10px] text-purple-400">
-                <Sparkles className="h-3 w-3" />
-                AI 建议分类
-              </div>
-              <div className="mb-2 flex flex-wrap gap-1">
-                {aiSuggestedCategories.map((slug) => {
-                  const cat = allCategories.find(c => c.slug === slug);
-                  return (
-                    <span key={slug} className="rounded-md bg-purple-500/20 px-1.5 py-0.5 text-[10px] text-purple-300 ring-1 ring-purple-500/40">
-                      {cat ? `${cat.icon} ${cat.name}` : slug}
-                    </span>
-                  );
-                })}
-              </div>
-              <div className="flex gap-1.5">
-                <button
-                  onClick={() => handleApplyAiCategories(aiSuggestedCategories)}
-                  disabled={categorySaving || categoryLoading || categoryLoadError || categorySyncing}
-                  className="rounded-md bg-purple-500/20 px-2 py-0.5 text-[10px] font-medium text-purple-300 transition-colors hover:bg-purple-500/30 disabled:opacity-40"
-                >
-                  全部添加 ({aiSuggestedCategories.length})
-                </button>
-                <button
-                  onClick={() => setAiSuggestedCategories([])}
-                  className="rounded-md px-1 py-0.5 text-[10px] text-muted hover:text-foreground"
-                >
-                  <X className="h-3 w-3" />
-                </button>
               </div>
             </div>
           )}
@@ -1362,7 +1169,7 @@ export default function GroupDetailPanel({
           </div>
           <p className="text-xs text-muted">
             {allowGroupMemberSync
-              ? "从在线数据库搜索合集信息，或使用 AI 智能识别。"
+              ? "从在线数据库搜索合集信息。"
               : "在线结果只用于合集自身的展示信息，不会覆盖目录作品及其阅读单元。"}
           </p>
           <GroupMetadataSearch

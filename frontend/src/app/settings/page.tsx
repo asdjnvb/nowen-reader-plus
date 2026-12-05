@@ -62,11 +62,6 @@ const SourceManagementPanel = dynamic(
   { loading: LoadingSkeleton }
 );
 
-const AISettingsPanel = dynamic(
-  () => import("@/components/AISettingsPanel").then((mod) => mod.AISettingsPanel),
-  { loading: LoadingSkeleton }
-);
-
 const ScanRulesPanel = dynamic(
   () => import("@/components/ScanRulesPanel").then((mod) => mod.ScanRulesPanel),
   { loading: LoadingSkeleton }
@@ -102,7 +97,6 @@ type SettingsTab =
   | "account"
   | "site"
   | "sources"
-  | "ai"
   | "scan-rules"
   | "users"
   | "libraries"
@@ -146,7 +140,7 @@ export default function SettingsPage() {
     "account",
     "reader",
     ...(isAdmin
-      ? ["site" as const, "sources" as const, "ai" as const, "scan-rules" as const, "users" as const, "libraries" as const, "user-groups" as const, "diagnostics" as const]
+      ? ["site" as const, "sources" as const, "scan-rules" as const, "users" as const, "libraries" as const, "user-groups" as const, "diagnostics" as const]
       : []),
     "about",
   ];
@@ -209,7 +203,6 @@ export default function SettingsPage() {
       tabs: [
         ...(isAdmin
           ? [
-              { id: "ai" as const, label: "AI 服务", icon: <Brain className="h-[18px] w-[18px]" />, desc: "模型、连接与用量", keywords: ["AI", "模型", "服务", "连接", "云端", "本地", "llama", "用量"] },
               { id: "scan-rules" as const, label: "扫描自动化", icon: <Wand2 className="h-[18px] w-[18px]" />, desc: "识别、归类与目录整理", keywords: ["扫描", "规则", "归类", "目录", "硬链接", "过滤", "scan", "rules"] },
             ]
           : []),
@@ -277,7 +270,6 @@ export default function SettingsPage() {
       {activeTab === "account" && <AccountPanel />}
       {activeTab === "site" && <SiteSettingsPanel />}
       {activeTab === "sources" && <SourceManagementPanel />}
-      {activeTab === "ai" && <AISettingsPanel />}
       {activeTab === "scan-rules" && <ScanRulesPanel />}
       {activeTab === "users" && <UserManagementPanel />}
       {activeTab === "libraries" && <LibraryManagementPanel />}
@@ -740,7 +732,6 @@ function AboutPanel() {
     { icon: <Database className="h-4 w-4" />, label: "Database", value: "SQLite (WAL)" },
     { icon: <FileText className="h-4 w-4" />, label: "Comics", value: "ZIP/CBZ/RAR/CBR/7Z/PDF/AZW3" },
     { icon: <BookOpen className="h-4 w-4" />, label: "Novels", value: "TXT/EPUB/MOBI/AZW3" },
-    { icon: <Sparkles className="h-4 w-4" />, label: "AI", value: "OpenAI / 国内大模型" },
     { icon: <Globe className="h-4 w-4" />, label: "i18n", value: "中文 / English / 日本語" },
   ];
 

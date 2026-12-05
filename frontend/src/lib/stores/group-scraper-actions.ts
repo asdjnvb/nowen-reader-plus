@@ -125,79 +125,11 @@ export function clearGroupSelection() {
   notify();
 }
 
-// 系列批量刮削（逐个AI识别）
-let groupBatchAbort: AbortController | null = null;
-
-export async function startGroupBatchScrape(groupIds: number[]) {
-  const state = getState();
-  if (state.groupBatchRunning || groupIds.length === 0) return;
-  state.groupBatchRunning = true;
-  state.groupBatchProgress = { current: 0, total: groupIds.length, currentName: "" };
-  state.groupBatchDone = null;
-  groupBatchAbort = new AbortController();
-  notify();
-
-  let success = 0;
-  let failed = 0;
-
-  for (let i = 0; i < groupIds.length; i++) {
-    if (groupBatchAbort?.signal.aborted) break;
-
-    const gid = groupIds[i];
-    const group = state.scraperGroups.find((g) => g.id === gid);
-    getState().groupBatchProgress = {
-      current: i + 1,
-      total: groupIds.length,
-      currentName: group?.name || `#${gid}`,
-    };
-    notify();
-
-    try {
-      const res = await fetch(apiPath(`/api/groups/${gid}/ai-recognize`), {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ targetLang: "zh", autoApply: true }),
-        signal: groupBatchAbort?.signal,
-      });
-      if (res.ok) {
-        success++;
-      } else {
-        failed++;
-      }
-    } catch {
-      if (groupBatchAbort?.signal.aborted) break;
-      failed++;
-    }
-  }
-
-  const s = getState();
-  s.groupBatchRunning = false;
-  s.groupBatchProgress = null;
-  s.groupBatchDone = { total: groupIds.length, success, failed };
-  groupBatchAbort = null;
-  notify();
-
-  loadScraperGroups();
-  loadStats();
-}
-
-export function cancelGroupBatchScrape() {
-  groupBatchAbort?.abort();
-  getState().groupBatchRunning = false;
-  notify();
-}
-
-export function clearGroupBatchDone() {
-  getState().groupBatchDone = null;
-  notify();
-}
-
 /* ── 批量在线刮削 Actions ── */
 
-export function openGroupBatchScrapeDialog(mode: "online" | "ai" = "online") {
+export function openGroupBatchScrapeDialog() {
   const state = getState();
   state.groupBatchScrapeDialogOpen = true;
-  state.groupBatchScrapeMode = mode;
   state.groupBatchScrapePreview = null;
   state.groupBatchScrapeResult = null;
   notify();
@@ -213,13 +145,6 @@ export function closeGroupBatchScrapeDialog() {
   notify();
 }
 
-export function setGroupBatchScrapeMode(mode: "online" | "ai") {
-  const state = getState();
-  state.groupBatchScrapeMode = mode;
-  state.groupBatchScrapePreview = null;
-  state.groupBatchScrapeResult = null;
-  notify();
-}
 
 export function toggleGroupBatchScrapeField(field: string) {
   const state = getState();

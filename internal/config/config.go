@@ -32,7 +32,7 @@ type SiteConfig struct {
 	// LocalMetadataEnabled 控制「自动读取本地内嵌元数据」：新入库时读包内 ComicInfo.xml / epub OPF，
 	// 以及启动时对历史作品做一次回填。默认开启（nil 视为 true）。
 	LocalMetadataEnabled *bool            `json:"localMetadataEnabled,omitempty"`
-	ScanRules            *ScanRulesConfig `json:"scanRules,omitempty"` // 扫描期统一规则（AI 识别 + 自动归类等）
+	ScanRules            *ScanRulesConfig `json:"scanRules,omitempty"` // 扫描期统一规则（自动归类、目录整理等）
 
 	// PdfRendererPath 指定 PDF 渲染外部工具所在目录或具体可执行文件路径。
 	// 接受三种写法：
@@ -62,8 +62,6 @@ type ScanRulesConfig struct {
 	ApplyOn     string `json:"applyOn,omitempty"`     // newOnly | all | manual（默认 newOnly）
 	Concurrency int    `json:"concurrency,omitempty"` // 并发数，默认 2
 
-	// AI 标题/作者/扫图组等结构化推断
-	AIInfer *AIInferRule `json:"aiInfer,omitempty"`
 	// 虚拟归类（仅创建/合并 ComicGroup，不动磁盘）
 	Organize *OrganizeRule `json:"organize,omitempty"`
 	// 物理目录整理（可选择硬链接镜像或直接移动/重命名当前目录）
@@ -71,17 +69,6 @@ type ScanRulesConfig struct {
 
 	// 过滤器（决定哪些 Comic 走规则引擎）
 	Filters *ScanRuleFilters `json:"filters,omitempty"`
-}
-
-// AIInferRule 控制扫描时的 AI 智能识别动作。
-type AIInferRule struct {
-	Enabled        bool   `json:"enabled,omitempty"`
-	Scope          string `json:"scope,omitempty"`          // file | folderGroup（默认 folderGroup，按目录去重）
-	MinConfidence  string `json:"minConfidence,omitempty"`  // low | medium | high（默认 medium）
-	ApplyToComic   bool   `json:"applyToComic,omitempty"`   // 是否写回单卷字段（默认 true）
-	ApplyToGroup   bool   `json:"applyToGroup,omitempty"`   // 是否同步到分组（默认 true）
-	OverwriteTitle bool   `json:"overwriteTitle,omitempty"` // 是否覆盖已有 title（默认 false，仅在为空时填充）
-	FallbackToRule bool   `json:"fallbackToRule,omitempty"` // AI 失败时回退规则清洗（默认 true）
 }
 
 // OrganizeRule 控制虚拟归类（仅 DB 层面，不动磁盘）。
@@ -127,15 +114,6 @@ func (c *SiteConfig) ResolvedScanRules() *ScanRulesConfig {
 	}
 	if r.Concurrency <= 0 {
 		r.Concurrency = 2
-	}
-	if r.AIInfer == nil {
-		r.AIInfer = &AIInferRule{}
-	}
-	if r.AIInfer.Scope == "" {
-		r.AIInfer.Scope = "folderGroup"
-	}
-	if r.AIInfer.MinConfidence == "" {
-		r.AIInfer.MinConfidence = "medium"
 	}
 	if r.Organize == nil {
 		r.Organize = &OrganizeRule{}

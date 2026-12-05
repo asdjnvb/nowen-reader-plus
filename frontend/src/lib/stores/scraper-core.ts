@@ -42,12 +42,6 @@ let state: ScraperState = {
   batchEditNames: new Map(),
   batchEditSaving: false,
   batchEditResults: null,
-  aiRenameLoading: false,
-  // AI 聊天面板
-  aiChatOpen: false,
-  aiChatMessages: [],
-  aiChatLoading: false,
-  aiChatInput: "",
   // 引导教程系统
   guideActive: false,
   guideCurrentStep: 0,
@@ -89,12 +83,8 @@ let state: ScraperState = {
   groupPage: 1,
   groupPageSize: 20,
   // 系列批量刮削
-  groupBatchRunning: false,
-  groupBatchProgress: null,
-  groupBatchDone: null,
   // 批量在线刮削
   groupBatchScrapeDialogOpen: false,
-  groupBatchScrapeMode: "online" as const,
   groupBatchScrapeFields: new Set([
     "author", "description", "genre", "publisher", "language", "year", "cover", "tags",
   ]),

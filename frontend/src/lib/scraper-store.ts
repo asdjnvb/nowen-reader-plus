@@ -8,7 +8,6 @@
  * - stores/scraper-core.ts     — 核心 state + subscribe/notify 机制
  * - stores/scraper-batch-actions.ts — 刮削批处理 actions
  * - stores/library-actions.ts  — 书库管理 actions
- * - stores/ai-chat-actions.ts  — AI 聊天 actions
  * - stores/guide-actions.ts    — 引导教程 actions
  * - stores/collection-actions.ts — 合集管理 actions
  * - stores/folder-actions.ts   — 文件夹模式 actions
@@ -34,8 +33,6 @@ export type {
   LibrarySortBy,
   BatchEditNameEntry,
   BatchRenameResult,
-  AIChatMessage,
-  AIChatQuickCommand,
   CollectionGroup,
   CollectionGroupDetail,
   CollectionGroupComic,
@@ -94,19 +91,7 @@ export {
   applyNameToAll,
   undoBatchEditNames,
   saveBatchRename,
-  aiRename,
 } from "./stores/library-actions";
-
-/* ── AI 聊天 actions re-export ── */
-export {
-  toggleAIChat,
-  openAIChat,
-  closeAIChat,
-  setAIChatInput,
-  clearAIChatMessages,
-  abortAIChat,
-  sendAIChatMessage,
-} from "./stores/ai-chat-actions";
 
 /* ── 引导教程 actions re-export ── */
 export {
@@ -171,12 +156,8 @@ export {
   toggleSelectGroup,
   selectAllVisibleGroups,
   clearGroupSelection,
-  startGroupBatchScrape,
-  cancelGroupBatchScrape,
-  clearGroupBatchDone,
   openGroupBatchScrapeDialog,
   closeGroupBatchScrapeDialog,
-  setGroupBatchScrapeMode,
   toggleGroupBatchScrapeField,
   setGroupBatchScrapeAllFields,
   setGroupBatchScrapeOverwrite,

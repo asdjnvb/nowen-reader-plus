@@ -1,21 +1,19 @@
 "use client";
 
 import { useEffect, useId, useRef, useState } from "react";
-import { Brain, Search, X } from "lucide-react";
+import { Search, X } from "lucide-react";
 import { useTranslation } from "@/lib/i18n";
 
 interface SearchIconButtonProps {
   query: string;
   onChange: (query: string) => void;
   onSubmit?: () => void;
-  aiSearchMode?: boolean;
-  onAiSearchModeChange?: (mode: boolean) => void;
   label?: string;
   inputLabel?: string;
   placeholder?: string;
 }
 
-export default function SearchIconButton({ query, onChange, onSubmit, aiSearchMode = false, onAiSearchModeChange, label = "搜索书库", inputLabel, placeholder }: SearchIconButtonProps) {
+export default function SearchIconButton({ query, onChange, onSubmit, label = "搜索书库", inputLabel, placeholder }: SearchIconButtonProps) {
   const t = useTranslation();
   const id = useId();
   const [open, setOpen] = useState(false);
@@ -53,16 +51,14 @@ export default function SearchIconButton({ query, onChange, onSubmit, aiSearchMo
     {open && <section id={id} className="library-search-popover" role="dialog" aria-label={label}>
       <form onSubmit={(event) => { event.preventDefault(); onSubmit?.(); close(); }}>
         <Search aria-hidden="true" className="library-search-leading" />
-        <input ref={inputRef} type="search" aria-label={inputLabel || (aiSearchMode ? "AI 搜索书库" : "书库搜索关键词")}
-          placeholder={placeholder || (aiSearchMode ? t.navbar.aiSearchPlaceholder : t.navbar.searchPlaceholder)}
+        <input ref={inputRef} type="search" aria-label={inputLabel || "书库搜索关键词"}
+          placeholder={placeholder || t.navbar.searchPlaceholder}
           value={query} onChange={(event) => onChange(event.target.value)} />
         {query && <button type="button" className="shell-icon-button" aria-label="清除搜索" title="清除搜索"
           onClick={() => { onChange(""); inputRef.current?.focus(); }}><X aria-hidden="true" /></button>}
         <button type="button" className="shell-icon-button" aria-label="关闭搜索" title="关闭搜索" onClick={close}>
           <X aria-hidden="true" /></button>
       </form>
-      {onAiSearchModeChange && <button type="button" role="switch" className="library-search-mode" aria-checked={aiSearchMode}
-        onClick={() => onAiSearchModeChange(!aiSearchMode)}><Brain aria-hidden="true" />AI 语义搜索</button>}
     </section>}
   </div>;
 }

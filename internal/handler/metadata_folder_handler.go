@@ -24,7 +24,7 @@ func (h *MetadataHandler) FolderTree(c *gin.Context) {
 func (h *MetadataHandler) BatchFolder(c *gin.Context) {
 	var body struct {
 		FolderPath string `json:"folderPath"` // 文件夹路径前缀
-		Mode       string `json:"mode"`       // "standard" | "ai"
+		Mode       string `json:"mode"`       // "standard"
 		Scope      string `json:"scope"`      // "missing" | "all"
 		Lang       string `json:"lang"`
 		SkipCover  bool   `json:"skipCover"`

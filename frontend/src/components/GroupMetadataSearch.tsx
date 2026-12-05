@@ -12,7 +12,6 @@ import {
   Loader2,
   BookOpen,
   Filter,
-  Sparkles,
   Tag,
   ChevronDown,
   ChevronUp,
@@ -139,13 +138,6 @@ export function GroupMetadataSearch({
   );
   const [showFieldSelector, setShowFieldSelector] = useState(false);
 
-  // AI 识别
-  const [aiLoading, setAiLoading] = useState(false);
-  const [aiResult, setAiResult] = useState<{
-    recognized?: { title?: string; author?: string; language?: string; genre?: string; year?: number; tags?: string };
-    metadata?: { title?: string; author?: string; genre?: string; description?: string; language?: string; year?: number; tags?: string };
-  } | null>(null);
-
   const toggleSource = (id: string) => {
     setEnabledSources((prev) =>
       prev.includes(id) ? prev.filter((s) => s !== id) : [...prev, id]
@@ -171,7 +163,6 @@ export function GroupMetadataSearch({
     setError("");
     setResults([]);
     setApplied(null);
-    setAiResult(null);
     try {
       const res = await fetch(apiPath(`${targetPath}/scrape-metadata`), {
         method: "POST",
@@ -223,72 +214,6 @@ export function GroupMetadataSearch({
     }
   }, [targetPath, results, selectedFields, overwrite, allowMemberSync, syncTags, syncToVolumes, onApplied]);
 
-  // AI 智能识别
-  const handleAiRecognize = useCallback(async () => {
-    if (aiLoading) return;
-    setAiLoading(true);
-    setAiResult(null);
-    setError("");
-    try {
-      const res = await fetch(apiPath(`${targetPath}/ai-recognize`), {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ lang: locale }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error);
-      setAiResult(data);
-
-      // 如果 AI 识别出了标题，自动填入搜索框
-      if (data.recognized?.title) {
-        setQuery(data.recognized.title);
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "AI 识别失败");
-    } finally {
-      setAiLoading(false);
-    }
-  }, [aiLoading, targetPath, locale]);
-
-  // 将 AI 识别结果作为元数据应用
-  const handleApplyAiResult = useCallback(async () => {
-    if (!aiResult?.metadata && !aiResult?.recognized) return;
-    setApplying(-1);
-    try {
-      const meta = aiResult.metadata || aiResult.recognized;
-      const metadata: MetadataResult = {
-        title: meta?.title,
-        author: meta?.author,
-        description: (aiResult.metadata as any)?.description,
-        genre: meta?.genre,
-        language: meta?.language,
-        year: meta?.year ?? undefined,
-        source: "ai_recognize",
-      };
-
-      const res = await fetch(apiPath(`${targetPath}/apply-metadata`), {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          metadata,
-          fields: Array.from(selectedFields),
-          overwrite,
-          syncTags,
-          syncToVolumes,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error);
-      setApplied(-2); // 特殊标记表示 AI 结果已应用
-      onApplied?.(true, "AI 识别结果已成功应用到系列");
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "应用 AI 结果失败");
-      onApplied?.(false, err instanceof Error ? err.message : "应用 AI 结果失败");
-    } finally {
-      setApplying(null);
-    }
-  }, [aiResult, targetPath, selectedFields, overwrite, syncTags, syncToVolumes, onApplied]);
-
   return (
     <div className="space-y-3">
       {/* 搜索栏 */}
@@ -321,15 +246,6 @@ export function GroupMetadataSearch({
             title={t.metadata?.selectSources || "选择数据源"}
           >
             <Filter className="w-4 h-4" />
-          </button>
-          <button
-            onClick={handleAiRecognize}
-            disabled={aiLoading}
-            className="px-2.5 sm:px-3 py-2 bg-purple-500/20 text-purple-400 rounded-lg text-sm hover:bg-purple-500/30 disabled:opacity-50 flex items-center gap-1.5"
-            title="AI 智能识别"
-          >
-            {aiLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
-            <span className="hidden sm:inline">AI 识别</span>
           </button>
         </div>
       </div>
@@ -434,7 +350,7 @@ export function GroupMetadataSearch({
         </div>
       )}
       {/* 标题应用预览提示 */}
-      {selectedFields.has("title") && (results.length > 0 || aiResult) && (
+      {selectedFields.has("title") && results.length > 0 && (
         <div className="flex items-center gap-2 px-3 py-2 bg-amber-500/10 border border-amber-500/20 rounded-lg text-xs text-amber-500">
           <span>⚠</span>
           <span>已启用标题应用：当前系列名「{groupName}」将被刮削结果中的标题替换</span>
@@ -442,75 +358,6 @@ export function GroupMetadataSearch({
       )}
 
       {error && <div className="text-sm text-red-400">{error}</div>}
-
-      {/* AI 识别结果 */}
-      {aiResult && (
-        <div className="p-3 bg-purple-500/5 border border-purple-500/20 rounded-lg">
-          <div className="flex items-center gap-2 mb-2">
-            <Sparkles className="w-4 h-4 text-purple-400" />
-            <span className="text-sm font-medium text-purple-400">AI 识别结果</span>
-          </div>
-          <div className="space-y-1 text-xs">
-            {aiResult.recognized?.title && (
-              <div><span className="text-muted">标题：</span><span className="text-foreground">{aiResult.recognized.title}</span></div>
-            )}
-            {(aiResult.metadata?.author || aiResult.recognized?.author) && (
-              <div><span className="text-muted">作者：</span><span className="text-foreground">{aiResult.metadata?.author || aiResult.recognized?.author}</span></div>
-            )}
-            {aiResult.metadata?.description && (
-              <div><span className="text-muted">简介：</span><span className="text-foreground line-clamp-2">{aiResult.metadata.description}</span></div>
-            )}
-            {(aiResult.metadata?.genre || aiResult.recognized?.genre) && (
-              <div className="flex flex-wrap gap-1 mt-1">
-                <span className="text-muted">类型：</span>
-                {(aiResult.metadata?.genre || aiResult.recognized?.genre || "").split(",").map((g) => (
-                  <span key={g} className="px-1.5 py-0.5 bg-purple-500/10 rounded text-purple-400">{g.trim()}</span>
-                ))}
-              </div>
-            )}
-            {(aiResult.metadata?.tags || aiResult.recognized?.tags) && (
-              <div className="flex flex-wrap gap-1 mt-1">
-                <span className="text-muted">标签：</span>
-                {(aiResult.metadata?.tags || aiResult.recognized?.tags || "").split(",").slice(0, 8).map((tag) => (
-                  <span key={tag} className="px-1.5 py-0.5 bg-accent/10 rounded text-accent">{tag.trim()}</span>
-                ))}
-              </div>
-            )}
-          </div>
-          <div className="mt-3 flex gap-2">
-            <button
-              onClick={handleApplyAiResult}
-              disabled={applying !== null}
-              className={`px-3 py-1.5 rounded text-xs flex items-center gap-1 ${
-                applied === -2
-                  ? "bg-green-500/20 text-green-400"
-                  : "bg-purple-500/20 text-purple-400 hover:bg-purple-500/30"
-              } disabled:opacity-50`}
-            >
-              {applying === -1 ? (
-                <Loader2 className="w-3 h-3 animate-spin" />
-              ) : applied === -2 ? (
-                <Check className="w-3 h-3" />
-              ) : (
-                <Download className="w-3 h-3" />
-              )}
-              {applied === -2 ? "已应用" : "应用到系列"}
-            </button>
-            {aiResult.recognized?.title && (
-              <button
-                onClick={() => {
-                  setQuery(aiResult.recognized!.title!);
-                  handleSearch();
-                }}
-                className="px-3 py-1.5 rounded text-xs bg-card-hover text-foreground/70 hover:bg-surface flex items-center gap-1"
-              >
-                <Search className="w-3 h-3" />
-                用此标题搜索
-              </button>
-            )}
-          </div>
-        </div>
-      )}
 
       {/* 搜索结果列表 */}
       {results.length > 0 && (

@@ -6,7 +6,6 @@ import (
 	"strconv"
 
 	"github.com/gin-gonic/gin"
-	"github.com/nowen-reader/nowen-reader/internal/service"
 	"github.com/nowen-reader/nowen-reader/internal/store"
 )
 
@@ -128,77 +127,3 @@ func (h *GroupHandler) OverrideGroupTags(c *gin.Context) {
 	})
 }
 
-// POST /api/groups/:id/ai-suggest-tags — AI 智能建议系列标签
-func (h *GroupHandler) AISuggestTags(c *gin.Context) {
-	id, err := strconv.Atoi(c.Param("id"))
-	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "无效的系列ID"})
-		return
-	}
-
-	var body struct {
-		TargetLang string `json:"targetLang"`
-	}
-	_ = c.ShouldBindJSON(&body)
-	if body.TargetLang == "" {
-		body.TargetLang = "zh"
-	}
-
-	cfg := service.LoadAIConfig()
-	if !cfg.EnableCloudAI || cfg.CloudAPIKey == "" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "AI 未配置"})
-		return
-	}
-
-	group, err := store.GetGroupByID(id)
-	if err != nil || group == nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "系列不存在"})
-		return
-	}
-
-	// 收集已有标签
-	existingTags, _ := store.GetGroupTags(id)
-	var existingTagNames []string
-	for _, t := range existingTags {
-		existingTagNames = append(existingTagNames, t.Name)
-	}
-
-	// 收集所有卷的标题
-	var volumeTitles []string
-	for _, comic := range group.Comics {
-		if comic.Title != "" {
-			volumeTitles = append(volumeTitles, comic.Title)
-		}
-	}
-
-	// 判断内容类型
-	contentType := "comic/manga"
-	if len(group.Comics) > 0 {
-		firstFilename := group.Comics[0].Filename
-		if service.IsNovelFilename(firstFilename) {
-			contentType = "novel/light novel"
-		}
-	}
-
-	suggestedTags, err := service.SuggestGroupTags(
-		cfg,
-		group.Name,
-		group.Author,
-		group.Genre,
-		group.Description,
-		volumeTitles,
-		contentType,
-		body.TargetLang,
-		existingTagNames,
-	)
-	if err != nil {
-		log.Printf("[API] AISuggestTags for group %d error: %v", id, err)
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "AI 标签建议失败: " + err.Error()})
-		return
-	}
-
-	c.JSON(http.StatusOK, gin.H{
-		"success":       true,
-		"suggestedTags": suggestedTags,
-	})
-}

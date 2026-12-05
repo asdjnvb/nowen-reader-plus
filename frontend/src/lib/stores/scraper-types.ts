@@ -45,7 +45,7 @@ export interface MetadataStats {
   missing: number;
 }
 
-export type BatchMode = "standard" | "ai";
+export type BatchMode = "standard";
 export type ScrapeScope = "missing" | "all";
 
 export type MetaFilter = "all" | "with" | "missing";
@@ -99,26 +99,6 @@ export interface BatchRenameResult {
   status: "success" | "failed" | "skipped";
   newTitle?: string;
   message?: string;
-}
-
-/* ── AI 聊天相关类型 ── */
-export interface AIChatMessage {
-  id: string;
-  role: "user" | "assistant" | "system";
-  content: string;
-  timestamp: number;
-  /** 指令执行结果（仅系统消息） */
-  commandResult?: {
-    action: string;
-    success: boolean;
-    message: string;
-  };
-}
-
-export interface AIChatQuickCommand {
-  label: string;
-  prompt: string;
-  icon?: string;
 }
 
 /* ── 合集管理相关类型 ── */
@@ -317,12 +297,6 @@ export interface ScraperState {
   batchEditNames: Map<string, BatchEditNameEntry>;
   batchEditSaving: boolean;
   batchEditResults: BatchRenameResult[] | null;
-  aiRenameLoading: boolean;
-  // AI 聊天面板
-  aiChatOpen: boolean;
-  aiChatMessages: AIChatMessage[];
-  aiChatLoading: boolean;
-  aiChatInput: string;
   // 引导教程系统
   guideActive: boolean;
   guideCurrentStep: number;
@@ -364,12 +338,8 @@ export interface ScraperState {
   groupPage: number;
   groupPageSize: number;
   // 系列批量刮削
-  groupBatchRunning: boolean;
-  groupBatchProgress: { current: number; total: number; currentName: string } | null;
-  groupBatchDone: { total: number; success: number; failed: number } | null;
   // 批量在线刮削
   groupBatchScrapeDialogOpen: boolean;
-  groupBatchScrapeMode: "online" | "ai";
   groupBatchScrapeFields: Set<string>;
   groupBatchScrapeOverwrite: boolean;
   groupBatchScrapeSyncTags: boolean;

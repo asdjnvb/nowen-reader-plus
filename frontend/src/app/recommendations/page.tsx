@@ -5,9 +5,8 @@ import { useState, useEffect, useCallback, useMemo } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { useSearchParams } from "next/navigation";
-import { Sparkles, RefreshCw, Brain, Loader2 } from "lucide-react";
+import { Sparkles, RefreshCw } from "lucide-react";
 import { useTranslation, useLocale } from "@/lib/i18n";
-import { useAIStatus } from "@/hooks/useAIStatus";
 import { fetchGroupedComicMap, fetchGroups } from "@/api/groups";
 import type { ComicGroup } from "@/hooks/useComicTypes";
 import { PageContent, PageHeader } from "@/components/PageHeader";
@@ -17,7 +16,6 @@ interface RecommendedComic {
   title: string;
   score: number;
   reasons: string[];
-  aiReason?: string;
   coverUrl: string;
   author: string;
   genre: string;
@@ -27,12 +25,10 @@ interface RecommendedComic {
 export default function RecommendationsPage() {
   const t = useTranslation();
   const { locale } = useLocale();
-  const { aiConfigured } = useAIStatus();
   const searchParams = useSearchParams();
   const contentType = searchParams.get("contentType") || "";
   const [recommendations, setRecommendations] = useState<RecommendedComic[]>([]);
   const [loading, setLoading] = useState(true);
-  const [aiReasonsLoading, setAiReasonsLoading] = useState(false);
   const [groupedComicMap, setGroupedComicMap] = useState<Record<string, number[]>>({});
   const [groupsMap, setGroupsMap] = useState<Record<number, ComicGroup>>({});
 
@@ -57,7 +53,7 @@ export default function RecommendationsPage() {
       const res = await fetch(apiPath(`/api/recommendations?${params.toString()}`));
       if (res.ok) {
         const data = await res.json();
-        setRecommendations((data.recommendations || []).map((c: RecommendedComic) => ({ ...c, aiReason: undefined })));
+        setRecommendations((data.recommendations || []).map((c: RecommendedComic) => (c)));
       }
     } catch { /* ignore */ }
     finally { setLoading(false); }
@@ -70,7 +66,7 @@ export default function RecommendationsPage() {
   // 去重：同一合集只显示一次，合集内的漫画替换为合集
   const displayItems = useMemo(() => {
     const seenGroups = new Set<number>();
-    const items: { key: string; href: string; title: string; coverUrl: string; reasons: string[]; aiReason?: string; score: number; author?: string }[] = [];
+    const items: { key: string; href: string; title: string; coverUrl: string; reasons: string[]; score: number; author?: string }[] = [];
     for (const comic of recommendations) {
       const groupIds = groupedComicMap[comic.id];
       const group = groupIds && groupIds.length > 0 ? groupsMap[groupIds[0]] : null;
@@ -83,7 +79,6 @@ export default function RecommendationsPage() {
           title: group.name,
           coverUrl: group.coverUrl,
           reasons: comic.reasons,
-          aiReason: comic.aiReason,
           score: comic.score,
         });
       } else {
@@ -93,7 +88,6 @@ export default function RecommendationsPage() {
           title: comic.title,
           coverUrl: comic.coverUrl,
           reasons: comic.reasons,
-          aiReason: comic.aiReason,
           score: comic.score,
           author: comic.author,
         });
@@ -101,38 +95,6 @@ export default function RecommendationsPage() {
     }
     return items;
   }, [recommendations, groupedComicMap, groupsMap, contentType]);
-
-  // AI 推荐理由生成
-  const fetchAiReasons = useCallback(async () => {
-    if (aiReasonsLoading || recommendations.length === 0) return;
-    setAiReasonsLoading(true);
-    try {
-      const items = recommendations.slice(0, 10).map((c) => ({
-        id: c.id,
-        title: c.title,
-        reasons: c.reasons,
-        genre: c.genre,
-        author: c.author,
-      }));
-      const res = await fetch(apiPath("/api/recommendations/ai-reasons"), {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ targetLang: locale, items }),
-      });
-      if (res.ok) {
-        const data = await res.json();
-        const reasonsMap: Record<string, string> = data.reasons || {};
-        // 将 AI 理由直接合并到 recommendations state 中
-        setRecommendations((prev) =>
-          prev.map((c) => ({
-            ...c,
-            aiReason: reasonsMap[c.id] || c.aiReason,
-          }))
-        );
-      }
-    } catch { /* ignore */ }
-    finally { setAiReasonsLoading(false); }
-  }, [aiReasonsLoading, recommendations, locale]);
 
   const reasonLabels: Record<string, string> = {
     tag_match: t.recommend?.tagMatch || "Similar tags",
@@ -152,16 +114,6 @@ export default function RecommendationsPage() {
         icon={Sparkles}
         actions={
           <>
-          {aiConfigured && (
-            <button
-              onClick={fetchAiReasons}
-              disabled={aiReasonsLoading || recommendations.length === 0}
-              className="flex items-center gap-1.5 rounded-lg bg-purple-500/10 px-3 py-1.5 text-sm text-purple-400 transition-colors hover:bg-purple-500/20 disabled:opacity-50"
-            >
-              {aiReasonsLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Brain className="h-4 w-4" />}
-              <span className="hidden sm:inline">{t.recommend?.aiReasonGenerate || "AI Reasons"}</span>
-            </button>
-          )}
           <button
             onClick={fetchRecommendations}
             disabled={loading}
@@ -227,13 +179,6 @@ export default function RecommendationsPage() {
                   {item.author && (
                     <p className="mt-0.5 line-clamp-1 text-xs text-muted">
                       {item.author}
-                    </p>
-                  )}
-                  {/* AI 推荐理由 */}
-                  {item.aiReason && (
-                    <p className="mt-1 line-clamp-2 text-xs leading-snug text-purple-400">
-                      <Brain className="mr-1 inline h-3 w-3" />
-                      {item.aiReason}
                     </p>
                   )}
                 </div>

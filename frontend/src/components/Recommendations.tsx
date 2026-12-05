@@ -186,7 +186,6 @@ export function RecommendationStrip({ contentType }: { contentType?: string }) {
     unread: t.recommend?.unread || "Unread",
     similar_tags: t.recommend?.similarTags || "Similar tags",
     similar_genre: t.recommend?.similarGenre || "Similar genre",
-    semantic_match: t.recommend?.semanticMatch || "AI semantic match",
   };
 
   return (

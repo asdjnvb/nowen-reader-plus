@@ -11,8 +11,6 @@ import (
 )
 
 func TestComicTagReadAndWritePermissions(t *testing.T) {
-	// Keep AI configuration isolated and disabled: permission checks must run
-	// before configuration validation or any call to an external provider.
 	t.Setenv("DATA_DIR", t.TempDir())
 	router := setupTestRouter(t)
 	sessions := map[string]string{"admin": registerAndLogin(t, router)}
@@ -33,7 +31,7 @@ func TestComicTagReadAndWritePermissions(t *testing.T) {
 	}
 	for _, role := range []string{"viewer", "manager", "outsider"} {
 		if err := store.CreateUser(&model.User{
-			ID: role, Username: role, Password: "unused", Role: "user", AiEnabled: true,
+			ID: role, Username: role, Password: "unused", Role: "user",
 		}); err != nil {
 			t.Fatal(err)
 		}
@@ -86,23 +84,11 @@ func TestComicTagReadAndWritePermissions(t *testing.T) {
 		{"viewer_cannot_add", "viewer", http.MethodPost, comicURL + "/tags", map[string]interface{}{"tags": []string{"Unauthorized tag"}}, http.StatusForbidden},
 		{"viewer_cannot_remove", "viewer", http.MethodDelete, comicURL + "/tags", map[string]string{"tag": "Existing tag"}, http.StatusForbidden},
 		{"viewer_cannot_clear", "viewer", http.MethodDelete, comicURL + "/tags/clear-all", nil, http.StatusForbidden},
-		{"viewer_cannot_apply_ai_tags", "viewer", http.MethodPost, comicURL + "/ai-suggest-tags", map[string]bool{"apply": true}, http.StatusForbidden},
-		{"viewer_can_request_ai_suggestions", "viewer", http.MethodPost, comicURL + "/ai-suggest-tags", map[string]bool{"apply": false}, http.StatusBadRequest},
-		{"manager_can_apply_ai_tags", "manager", http.MethodPost, comicURL + "/ai-suggest-tags", map[string]bool{"apply": true}, http.StatusBadRequest},
-		{"admin_can_apply_ai_tags", "admin", http.MethodPost, comicURL + "/ai-suggest-tags", map[string]bool{"apply": true}, http.StatusBadRequest},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			response := performAuthedRequest(router, test.method, test.path, test.body, sessions[test.role])
 			if response.Code != test.status {
 				t.Errorf("%s %s as %s = %d, want %d: %s", test.method, test.path, test.role, response.Code, test.status, response.Body.String())
-			}
-			if test.status == http.StatusBadRequest {
-				var result struct {
-					Error string `json:"error"`
-				}
-				if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil || result.Error != "AI not configured" {
-					t.Errorf("expected AI configuration check, got %s (decode error: %v)", response.Body.String(), err)
-				}
 			}
 			comic, err := store.GetComicByID("comic-tag-book")
 			if err != nil || comic == nil {

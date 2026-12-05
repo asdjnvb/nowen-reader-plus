@@ -22,7 +22,6 @@ export interface GroupMember {
   username: string;
   nickname: string;
   role: string;
-  aiEnabled: boolean;
 }
 
 export interface GroupLibraryAccess {

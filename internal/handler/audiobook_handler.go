@@ -10,7 +10,7 @@ import (
 )
 
 // ============================================================
-// 听书 AI 增强 API
+// 听书文本准备 API
 // ============================================================
 
 // AudiobookHandler 听书 handler
@@ -56,8 +56,7 @@ func (h *AudiobookHandler) Prepare(c *gin.Context) {
 		req.ForceRefresh,
 	)
 	if err != nil {
-		// AI 调用失败，返回 fallback（错误信息脱敏）
-		log.Printf("[audiobook] AI 准备失败: %v", err)
+		log.Printf("[audiobook] 准备失败: %v", err)
 		c.JSON(http.StatusOK, gin.H{
 			"chapterIndex": chapterIndex,
 			"title":        chapterContent.Title,
@@ -73,7 +72,7 @@ func (h *AudiobookHandler) Prepare(c *gin.Context) {
 			"source":  "fallback",
 			"model":   "",
 			"cached":  false,
-			"error":   "AI 处理失败，使用原始文本",
+			"error":   "章节解析失败，使用原始文本",
 		})
 		return
 	}

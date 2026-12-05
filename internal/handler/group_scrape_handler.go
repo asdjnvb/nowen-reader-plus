@@ -24,7 +24,7 @@ func (h *GroupHandler) AutoGroupByDirectory(c *gin.Context) {
 }
 
 // ============================================================
-// P4: 系列级元数据刮削 & AI 识别
+// P4: 系列级元数据刮削
 // ============================================================
 
 // POST /api/groups/:id/scrape-metadata — 搜索系列元数据（在线数据源）
@@ -335,90 +335,6 @@ func filterEmptyFieldsOnly(comicID string, updates map[string]interface{}) map[s
 		}
 	}
 	return filtered
-}
-
-// POST /api/groups/:id/ai-recognize
-func (h *GroupHandler) AIRecognize(c *gin.Context) {
-	id, err := strconv.Atoi(c.Param("id"))
-	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "无效的系列ID"})
-		return
-	}
-
-	group, err := store.GetGroupByID(id)
-	if err != nil || group == nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "系列不存在"})
-		return
-	}
-
-	var body struct {
-		Lang       string `json:"lang"`
-		TargetLang string `json:"targetLang"`
-		AutoApply  bool   `json:"autoApply"`
-	}
-	_ = c.ShouldBindJSON(&body)
-	// 兼容 targetLang 和 lang 两种字段名
-	lang := body.Lang
-	if lang == "" {
-		lang = body.TargetLang
-	}
-	if lang == "" {
-		lang = "zh"
-	}
-
-	cfg := service.LoadAIConfig()
-	if !cfg.EnableCloudAI || cfg.CloudAPIKey == "" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "AI 未配置"})
-		return
-	}
-
-	firstComic, ok := firstGroupRecognitionComic(group)
-	if !ok {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "系列内没有漫画，无法进行AI识别"})
-		return
-	}
-
-	log.Printf("[AI-Recognize] group=%d firstComic=%s filename=%s", id, firstComic.ComicID, firstComic.Filename)
-
-	var coverData []byte
-	coverBytes, _, _, coverErr := service.GetComicThumbnail(firstComic.ComicID)
-	if coverErr != nil {
-		log.Printf("[AI-Recognize] GetComicThumbnail failed: %v", coverErr)
-	} else if len(coverBytes) > 0 {
-		coverData = coverBytes
-		log.Printf("[AI-Recognize] cover loaded: %d bytes", len(coverData))
-	}
-
-	var pageImages [][]byte
-	for pi := 0; pi < 2; pi++ {
-		pageImg, err := service.GetPageImage(firstComic.ComicID, pi)
-		if err != nil {
-			log.Printf("[AI-Recognize] GetPageImage(%d) failed: %v", pi, err)
-		} else if pageImg != nil && len(pageImg.Data) > 0 {
-			pageImages = append(pageImages, pageImg.Data)
-			log.Printf("[AI-Recognize] page %d loaded: %d bytes", pi, len(pageImg.Data))
-		}
-	}
-
-	// 如果没有获取到任何图片，提前返回明确错误
-	if len(coverData) == 0 && len(pageImages) == 0 {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "无法获取漫画图片数据，请确认漫画文件是否存在且可读"})
-		return
-	}
-
-	recognized, err := service.AIRecognizeComicContent(cfg, coverData, pageImages, lang)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "AI 识别失败: " + err.Error()})
-		return
-	}
-
-	meta, _ := service.AICompleteMetadata(cfg, firstComic.Filename, group.Name, coverData, lang)
-
-	c.JSON(http.StatusOK, gin.H{
-		"success":    true,
-		"recognized": recognized,
-		"metadata":   meta,
-	})
 }
 
 func firstGroupRecognitionComic(group *store.ComicGroupDetail) (*store.GroupComicItem, bool) {

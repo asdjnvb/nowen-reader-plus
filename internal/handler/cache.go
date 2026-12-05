@@ -49,10 +49,9 @@ func (h *CacheHandler) ClearCache(c *gin.Context) {
 		count += clearFilesInDir(config.GetThumbnailsDir())
 		// Clear pages
 		count += clearDirRecursive(config.GetPagesCacheDir())
-		// Clear other caches (preserve site-config and ai-config)
+		// Clear other caches (preserve site-config)
 		preserve := map[string]bool{
 			"site-config.json": true,
-			"ai-config.json":   true,
 			"thumbnails":       true,
 			"pages":            true,
 		}

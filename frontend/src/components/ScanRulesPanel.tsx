@@ -20,24 +20,12 @@ import {
 } from "lucide-react";
 
 // ============================================================
-// 扫描规则面板：AI 智能识别 + 虚拟归类 + 可选目录整理
+// 扫描规则面板：虚拟归类 + 可选目录整理
 // ============================================================
 
 type ApplyOn = "newOnly" | "all" | "manual";
-type Confidence = "low" | "medium" | "high";
-type AIScope = "file" | "folderGroup";
 type DirectoryOrganizeMode = "hardlink" | "move";
 type DirectoryOrganizeStrategy = "smartDir" | "flat";
-
-interface AIInferRule {
-  enabled: boolean;
-  scope: AIScope;
-  minConfidence: Confidence;
-  applyToComic: boolean;
-  applyToGroup: boolean;
-  overwriteTitle: boolean;
-  fallbackToRule: boolean;
-}
 
 interface OrganizeRule {
   enabled: boolean;
@@ -63,7 +51,6 @@ interface ScanRulesConfig {
   enabled: boolean;
   applyOn: ApplyOn;
   concurrency: number;
-  aiInfer: AIInferRule;
   organize: OrganizeRule;
   directoryOrganize: DirectoryOrganizeRule;
   filters: ScanRuleFilters;
@@ -85,7 +72,6 @@ interface OpLog {
 interface RunResult {
   batchId: string;
   total: number;
-  inferred: number;
   groupedNew: number;
   directoryOrganized: number;
   skipped: number;
@@ -101,7 +87,6 @@ interface Progress {
   stageLabel?: string;
   current: number;
   total: number;
-  inferred: number;
   groupedNew: number;
   directoryOrganized: number;
   skipped: number;
@@ -118,7 +103,6 @@ interface Progress {
 const STAGE_MAP: Record<string, { label: string; pct?: number }> = {
   collecting: { label: "收集目标文件", pct: 5 },
   filtering: { label: "应用过滤器", pct: 10 },
-  ai_infer: { label: "AI 智能识别" },
   organize: { label: "虚拟归类", pct: 90 },
   directory_organize: { label: "目录整理" },
   done: { label: "已完成", pct: 100 },
@@ -128,15 +112,6 @@ const DEFAULTS: ScanRulesConfig = {
   enabled: false,
   applyOn: "newOnly",
   concurrency: 2,
-  aiInfer: {
-    enabled: false,
-    scope: "folderGroup",
-    minConfidence: "medium",
-    applyToComic: true,
-    applyToGroup: true,
-    overwriteTitle: false,
-    fallbackToRule: true,
-  },
   organize: {
     enabled: false,
     autoGroupByDir: true,
@@ -155,7 +130,6 @@ function normalizeRules(input?: Partial<ScanRulesConfig>): ScanRulesConfig {
   return {
     ...DEFAULTS,
     ...(input || {}),
-    aiInfer: { ...DEFAULTS.aiInfer, ...(input?.aiInfer || {}) },
     organize: { ...DEFAULTS.organize, ...(input?.organize || {}) },
     directoryOrganize: {
       ...DEFAULTS.directoryOrganize,
@@ -178,11 +152,9 @@ export function ScanRulesPanel() {
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
   // 还原标题交互状态
   const [restoring, setRestoring] = useState(false);
-  const [restoreMenuOpen, setRestoreMenuOpen] = useState(false);
   const [restorePreview, setRestorePreview] = useState<{
     total: number;
     samples: Array<{ id: string; oldTitle: string; newTitle: string; filename: string }>;
-    mode: "duplicates" | "ai-rules";
   } | null>(null);
 
   const fetchRules = useCallback(async () => {
@@ -250,7 +222,7 @@ export function ScanRulesPanel() {
 
   useEffect(() => {
     fetchRules();
-    // 页面加载时检查一次进度：若后台正有任务在跑（例如扫描自动触发了 AI 识别），自动开启轮询。
+    // 页面加载时检查一次进度：若后台正有任务在跑，自动开启轮询。
     fetchProgress().then((p) => {
       if (p?.running) {
         setRunning(true);
@@ -265,16 +237,6 @@ export function ScanRulesPanel() {
         ...rules,
         enabled: true,
         applyOn: "newOnly",
-        aiInfer: {
-          ...rules.aiInfer,
-          enabled: true,
-          scope: "folderGroup",
-          minConfidence: "medium",
-          applyToComic: true,
-          applyToGroup: true,
-          overwriteTitle: false,
-          fallbackToRule: true,
-        },
         organize: {
           enabled: true,
           autoGroupByDir: true,
@@ -342,8 +304,8 @@ export function ScanRulesPanel() {
         setMessage({
           type: "success",
           text: dryRun
-            ? `预览完成（共 ${data.result.total} 项；预计处理 ${data.result.inferred + data.result.groupedNew + data.result.directoryOrganized} 项）`
-            : `执行完成（识别 ${data.result.inferred}，新建合集 ${data.result.groupedNew}，目录整理 ${data.result.directoryOrganized}，失败 ${data.result.failed}）`,
+            ? `预览完成（共 ${data.result.total} 项；预计处理 ${data.result.groupedNew + data.result.directoryOrganized} 项）`
+            : `执行完成（新建合集 ${data.result.groupedNew}，目录整理 ${data.result.directoryOrganized}，失败 ${data.result.failed}）`,
         });
       }
     } catch (e) {
@@ -355,18 +317,13 @@ export function ScanRulesPanel() {
     }
   };
 
-  // 紧急还原：把被 AI 错误覆盖的 Title 重新基于 Filename 派生。
-  // 第一步：dryRun=true 拿预览。
-  // mode: 'duplicates' = 只处理"同标题被多本共用"的污染数据（默认，更安全）
-  //       'ai-rules'   = 重建所有"扫描期统一规则"产生的标题（metadataSource=ai_scan_rules）
-  const restoreTitlesPreview = async (mode: "duplicates" | "ai-rules") => {
+  // 紧急还原：把被错误覆盖的 Title 重新基于 Filename 派生。
+  // 第一步：dryRun=true 拿预览。只处理"同标题被多本共用"的污染数据。
+  const restoreTitlesPreview = async () => {
     setRestoring(true);
     setMessage(null);
     try {
-      const payload =
-        mode === "duplicates"
-          ? { dryRun: true, onlyDuplicates: true }
-          : { dryRun: true, onlyDuplicates: false, metadataSources: ["ai_scan_rules"] };
+      const payload = { dryRun: true, onlyDuplicates: true };
       const res = await fetch(apiPath("/api/scan-rules/restore-titles"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -382,7 +339,6 @@ export function ScanRulesPanel() {
       setRestorePreview({
         total: Number(r.total || 0),
         samples: Array.isArray(r.samples) ? r.samples : [],
-        mode,
       });
       if (!r.total) {
         setMessage({ type: "info", text: "未检测到需要还原的污染标题" });
@@ -398,14 +354,10 @@ export function ScanRulesPanel() {
   // 第二步：用户在弹窗里确认后真正写库。
   const restoreTitlesConfirm = async () => {
     if (!restorePreview) return;
-    const mode = restorePreview.mode;
     setRestoring(true);
     setMessage(null);
     try {
-      const payload =
-        mode === "duplicates"
-          ? { dryRun: false, onlyDuplicates: true }
-          : { dryRun: false, onlyDuplicates: false, metadataSources: ["ai_scan_rules"] };
+      const payload = { dryRun: false, onlyDuplicates: true };
       const res = await fetch(apiPath("/api/scan-rules/restore-titles"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -495,55 +447,6 @@ export function ScanRulesPanel() {
             <option value="manual">仅手动触发</option>
           </select>
         </FieldRow>
-      </SectionCard>
-
-      {/* AI 智能识别 */}
-      <SectionCard title="AI 智能识别" icon={<Sparkles className="h-4 w-4" />}>
-        <Toggle
-          label="启用"
-          desc="结合父目录与同伴文件名样本，让 AI 推断作品名 / 作者 / 扫图组 / 版本 / 状态等"
-          checked={rules.aiInfer.enabled}
-          onChange={(v) => setRules({ ...rules, aiInfer: { ...rules.aiInfer, enabled: v } })}
-        />
-        <FieldRow label="识别范围">
-          <select
-            className="w-full sm:w-auto rounded-lg border border-border/50 bg-card px-3 py-1.5 text-sm"
-            value={rules.aiInfer.scope}
-            onChange={(e) => setRules({ ...rules, aiInfer: { ...rules.aiInfer, scope: e.target.value as AIScope } })}
-          >
-            <option value="folderGroup">按目录去重（每目录调用一次，省 token）</option>
-            <option value="file">每个文件独立调用</option>
-          </select>
-        </FieldRow>
-        <FieldRow label="最低置信度">
-          <select
-            className="w-full sm:w-auto rounded-lg border border-border/50 bg-card px-3 py-1.5 text-sm"
-            value={rules.aiInfer.minConfidence}
-            onChange={(e) => setRules({ ...rules, aiInfer: { ...rules.aiInfer, minConfidence: e.target.value as Confidence } })}
-          >
-            <option value="low">低（最宽松）</option>
-            <option value="medium">中（推荐）</option>
-            <option value="high">高（最严格）</option>
-          </select>
-        </FieldRow>
-        <Toggle
-          label="写回单卷字段"
-          desc="把推断的标题/作者等写到 Comic 表"
-          checked={rules.aiInfer.applyToComic}
-          onChange={(v) => setRules({ ...rules, aiInfer: { ...rules.aiInfer, applyToComic: v } })}
-        />
-        <Toggle
-          label="同步到所属合集"
-          desc="把作品名/作者等同步写到 ComicGroup 表"
-          checked={rules.aiInfer.applyToGroup}
-          onChange={(v) => setRules({ ...rules, aiInfer: { ...rules.aiInfer, applyToGroup: v } })}
-        />
-        <Toggle
-          label="覆盖已有标题"
-          desc="默认仅在标题为空时填充；开启后会强制覆盖"
-          checked={rules.aiInfer.overwriteTitle}
-          onChange={(v) => setRules({ ...rules, aiInfer: { ...rules.aiInfer, overwriteTitle: v } })}
-        />
       </SectionCard>
 
       {/* 虚拟归类 */}
@@ -724,7 +627,7 @@ export function ScanRulesPanel() {
             className="w-full rounded-lg border border-border/50 bg-card px-3 py-1.5 text-sm font-mono"
           />
         </FieldRow>
-        <p className="text-xs text-muted">这里仅影响 AI 识别和自动整理。阻止文件入库请使用上方的“扫描入库排除”。</p>
+        <p className="text-xs text-muted">这里仅影响虚拟归类与目录整理。阻止文件入库请使用上方的“扫描入库排除”。</p>
       </SectionCard>
 
       {/* 操作栏 */}
@@ -765,53 +668,19 @@ export function ScanRulesPanel() {
             执行（全库）
           </button>
           <div className="ml-auto flex items-center gap-2">
-            <div className="relative">
-              <button
-                onClick={() => setRestoreMenuOpen(!restoreMenuOpen)}
-                disabled={restoring || running}
-                title="基于文件名重新派生标题（修复被 AI 错洗的标题）"
-                className="flex items-center gap-2 rounded-lg border border-red-500/40 bg-red-500/5 px-3 py-2 text-xs font-medium text-red-500 hover:bg-red-500/10 disabled:opacity-50"
-              >
-                {restoring ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <RotateCcw className="h-3.5 w-3.5" />
-                )}
-                还原标题
-              </button>
-              {restoreMenuOpen && !restoring && (
-                <>
-                  <div
-                    className="fixed inset-0 z-40"
-                    onClick={() => setRestoreMenuOpen(false)}
-                  />
-                  <div className="absolute right-0 bottom-full mb-2 w-72 rounded-lg border border-border/40 bg-card shadow-lg z-50 overflow-hidden">
-                    <button
-                      onClick={() => {
-                        setRestoreMenuOpen(false);
-                        restoreTitlesPreview("duplicates");
-                      }}
-                      className="w-full px-3 py-2.5 text-left text-xs hover:bg-card-hover border-b border-border/20"
-                    >
-                      <div className="font-medium text-foreground">仅重复标题（安全）</div>
-                      <div className="text-muted mt-0.5">只处理同标题被多本共用的污染数据</div>
-                    </button>
-                    <button
-                      onClick={() => {
-                        setRestoreMenuOpen(false);
-                        restoreTitlesPreview("ai-rules");
-                      }}
-                      className="w-full px-3 py-2.5 text-left text-xs hover:bg-card-hover"
-                    >
-                      <div className="font-medium text-red-500">全部 AI 规则数据（推荐）</div>
-                      <div className="text-muted mt-0.5">
-                        重建所有 metadataSource=ai_scan_rules 的标题
-                      </div>
-                    </button>
-                  </div>
-                </>
+            <button
+              onClick={() => restoreTitlesPreview()}
+              disabled={restoring || running}
+              title="基于文件名重新派生标题（修复被错误覆盖的标题）"
+              className="flex items-center gap-2 rounded-lg border border-red-500/40 bg-red-500/5 px-3 py-2 text-xs font-medium text-red-500 hover:bg-red-500/10 disabled:opacity-50"
+            >
+              {restoring ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <RotateCcw className="h-3.5 w-3.5" />
               )}
-            </div>
+              还原标题
+            </button>
             <button
               onClick={() => {
                 fetchLogs();
@@ -860,7 +729,6 @@ export function ScanRulesPanel() {
           </div>
           <div className="grid grid-cols-2 sm:grid-cols-6 gap-3 text-center">
             <Stat label="目标总数" value={lastResult.total} />
-            <Stat label="AI 识别" value={lastResult.inferred} accent />
             <Stat label="新建合集" value={lastResult.groupedNew} accent />
             <Stat label="目录整理" value={lastResult.directoryOrganized} accent />
             <Stat label="跳过" value={lastResult.skipped} dim />
@@ -1107,13 +975,12 @@ function parseList(v: string): string[] {
 /* 进度卡片 */
 function ProgressCard({ progress }: { progress: Progress }) {
   const stage = STAGE_MAP[progress.stage] || { label: progress.stageLabel || progress.stage };
-  // 计算百分比：AI 阶段按 current/total，其他阶段用映射表
+  // 计算百分比：按阶段映射表推算
   let pct = 0;
   if (progress.stage === "done") {
     pct = 100;
-  } else if (progress.stage === "ai_infer" && progress.total > 0) {
-    // AI 阶段占总进度 10% ~ 90%
-    pct = 10 + Math.floor((progress.current / progress.total) * 80);
+  } else if (progress.stage === "collecting" || progress.stage === "filtering") {
+    pct = stage.pct ?? 0;
   } else if (progress.stage === "directory_organize" && progress.total > 0) {
     // 目录整理阶段占总进度 90% ~ 99%
     pct = 90 + Math.floor((progress.current / progress.total) * 9);
@@ -1190,7 +1057,6 @@ function ProgressCard({ progress }: { progress: Progress }) {
       <div className="mt-3 grid grid-cols-3 sm:grid-cols-6 gap-2 text-center text-xs">
         <MiniStat label="总项" value={progress.total} />
         <MiniStat label="已处理" value={progress.current} accent />
-        <MiniStat label="AI 识别" value={progress.inferred} accent />
         <MiniStat label="目录整理" value={progress.directoryOrganized} accent />
         <MiniStat label="跳过" value={progress.skipped} dim />
         <MiniStat label="失败" value={progress.failed} error />

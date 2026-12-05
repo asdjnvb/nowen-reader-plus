@@ -36,8 +36,6 @@ import {
   ArrowUpDown,
   ArrowUp,
   ArrowDown,
-  MessageCircle,
-  Bot,
   HelpCircle,
   CircleHelp,
   AlertTriangle,
@@ -46,7 +44,6 @@ import { PageHeader } from "@/components/PageHeader";
 import { useTranslation } from "@/lib/i18n";
 import { useAuth } from "@/lib/auth-context";
 import { apiPath } from "@/lib/base-path";
-import { useAIStatus } from "@/hooks/useAIStatus";
 import { useScraperStore } from "@/hooks/useScraperStore";
 import { useSiteSettings } from "@/hooks/useSiteSettings";
 import { ADULT_COMIC_SOURCES } from "@/lib/metadata-sources";
@@ -77,9 +74,6 @@ import {
   exitBatchEditMode,
   setBatchEditName,
   setLibrarySort,
-  toggleAIChat,
-  closeAIChat,
-  openAIChat,
   startGuide,
   checkAutoStartGuide,
   openHelpPanel,
@@ -104,13 +98,9 @@ import {
   toggleSelectGroup,
   selectAllVisibleGroups,
   clearGroupSelection,
-  startGroupBatchScrape,
-  cancelGroupBatchScrape,
-  clearGroupBatchDone,
   // 批量在线刮削
   openGroupBatchScrapeDialog,
   closeGroupBatchScrapeDialog,
-  setGroupBatchScrapeMode,
   toggleGroupBatchScrapeField,
   setGroupBatchScrapeAllFields,
   setGroupBatchScrapeOverwrite,
@@ -131,7 +121,7 @@ import {
   clearCleanupResult,
   clearDirtyIssues,
 } from "@/lib/scraper-store";
-import type { LibraryItem, BatchEditNameEntry, AIChatMessage, CollectionGroup, CollectionGroupDetail, MetadataFolderNode, ViewMode, ScraperGroup, GroupMetaFilter, GroupSortBy, GroupDirtyIssue, GroupCleanupResult, BatchScrapePreviewItem, BatchScrapeResultSummary, MetaFilter, LibrarySortBy } from "@/lib/scraper-store";
+import type { LibraryItem, BatchEditNameEntry, CollectionGroup, CollectionGroupDetail, MetadataFolderNode, ViewMode, ScraperGroup, GroupMetaFilter, GroupSortBy, GroupDirtyIssue, GroupCleanupResult, BatchScrapePreviewItem, BatchScrapeResultSummary, MetaFilter, LibrarySortBy } from "@/lib/scraper-store";
 import { FolderOpen, FolderPlus, Layers, Plus, Minus, FolderTree, Folder, List } from "lucide-react";
 import { useResizablePanel } from "@/hooks/useResizablePanel";
 import { ResizeDivider } from "@/components/ResizeDivider";
@@ -146,7 +136,6 @@ import {
 import { FolderScrapePanel } from "@/components/scraper/FolderScrapePanel";
 import { GuideOverlay } from "@/components/scraper/GuideOverlay";
 import { HelpPanel } from "@/components/scraper/HelpPanel";
-import { AIChatPanel } from "@/components/scraper/AIChatPanel";
 import { BatchEditPanel } from "@/components/scraper/BatchEditPanel";
 import { DetailPanel } from "@/components/scraper/DetailPanel";
 import { CollectionPanel } from "@/components/scraper/CollectionPanel";
@@ -197,13 +186,8 @@ export default function ScraperPage() {
     batchEditNames,
     batchEditSaving,
     batchEditResults,
-    aiRenameLoading,
     librarySortBy,
     librarySortOrder,
-    aiChatOpen,
-    aiChatMessages,
-    aiChatLoading,
-    aiChatInput,
     guideActive,
     guideCurrentStep,
     guideDismissed,
@@ -243,12 +227,8 @@ export default function ScraperPage() {
     // 系列分页
     groupPage,
     groupPageSize,
-    groupBatchRunning,
-    groupBatchProgress,
-    groupBatchDone,
     // 批量在线刮削
     groupBatchScrapeDialogOpen,
-    groupBatchScrapeMode,
     groupBatchScrapeFields,
     groupBatchScrapeOverwrite,
     groupBatchScrapeSyncTags,
@@ -267,7 +247,6 @@ export default function ScraperPage() {
   } = useScraperStore();
 
   const isAdmin = user?.role === "admin";
-  const { aiConfigured } = useAIStatus();
   const [detailRefreshKey, setDetailRefreshKey] = useState(0);
 
   // 首次挂载加载
@@ -645,11 +624,7 @@ export default function ScraperPage() {
                     <button
                       onClick={startBatchSelected}
                       disabled={batchRunning}
-                      className={`flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium text-white transition-all disabled:opacity-50 ${
-                        batchMode === "ai"
-                          ? "bg-gradient-to-r from-violet-500 to-purple-600"
-                          : "bg-accent hover:bg-accent-hover"
-                      }`}
+                      className="flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium text-white transition-all disabled:opacity-50 bg-accent hover:bg-accent-hover"
                     >
                       <Play className="h-3 w-3" />
                       {scraperT.libScrapeSelected || "刮削"}
@@ -780,16 +755,8 @@ export default function ScraperPage() {
                           取消
                         </button>
                         <button
-                          onClick={() => startGroupBatchScrape(Array.from(scraperGroupSelectedIds))}
-                          disabled={groupBatchRunning}
-                          className="flex items-center gap-1 rounded-md bg-purple-500/20 px-2.5 py-1 text-[11px] font-medium text-purple-400 hover:bg-purple-500/30 transition-colors disabled:opacity-50"
-                        >
-                          <Brain className="h-3 w-3" />
-                          AI 批量刮削 ({scraperGroupSelectedIds.size})
-                        </button>
-                        <button
-                          onClick={() => openGroupBatchScrapeDialog("online")}
-                          disabled={groupBatchRunning || groupBatchScrapeApplying}
+                          onClick={() => openGroupBatchScrapeDialog()}
+                          disabled={groupBatchScrapeApplying}
                           className="flex items-center gap-1 rounded-md bg-accent/20 px-2.5 py-1 text-[11px] font-medium text-accent hover:bg-accent/30 transition-colors disabled:opacity-50"
                         >
                           <Database className="h-3 w-3" />
@@ -813,45 +780,6 @@ export default function ScraperPage() {
                       className="flex items-center gap-1 rounded-md px-2 py-1 text-[11px] text-muted hover:text-foreground hover:bg-white/5 transition-colors"
                     >
                       <RefreshCw className={`h-3 w-3 ${scraperGroupsLoading ? "animate-spin" : ""}`} />
-                    </button>
-                  </div>
-                )}
-                {/* 批量刮削进度 */}
-                {groupBatchRunning && groupBatchProgress && (
-                  <div className="rounded-lg bg-purple-500/10 border border-purple-500/20 p-2.5 space-y-1.5">
-                    <div className="flex items-center justify-between text-[11px]">
-                      <span className="text-purple-400 font-medium flex items-center gap-1.5">
-                        <Loader2 className="h-3 w-3 animate-spin" />
-                        AI 刮削中... {groupBatchProgress.current}/{groupBatchProgress.total}
-                      </span>
-                      <button
-                        onClick={() => cancelGroupBatchScrape()}
-                        className="rounded px-2 py-0.5 text-[10px] text-red-400 hover:bg-red-500/10 transition-colors"
-                      >
-                        取消
-                      </button>
-                    </div>
-                    <div className="text-[10px] text-muted truncate">正在处理: {groupBatchProgress.currentName}</div>
-                    <div className="h-1 rounded-full bg-purple-500/20 overflow-hidden">
-                      <div
-                        className="h-full bg-purple-500 transition-all duration-300"
-                        style={{ width: `${(groupBatchProgress.current / groupBatchProgress.total) * 100}%` }}
-                      />
-                    </div>
-                  </div>
-                )}
-                {/* 批量刮削完成 */}
-                {groupBatchDone && (
-                  <div className="rounded-lg bg-emerald-500/10 border border-emerald-500/20 p-2.5 flex items-center justify-between">
-                    <span className="text-[11px] text-emerald-400">
-                      ✓ 刮削完成: {groupBatchDone.success}/{groupBatchDone.total} 成功
-                      {groupBatchDone.failed > 0 && <span className="text-amber-400 ml-1">({groupBatchDone.failed} 失败)</span>}
-                    </span>
-                    <button
-                      onClick={() => clearGroupBatchDone()}
-                      className="rounded p-0.5 text-muted hover:text-foreground"
-                    >
-                      <X className="h-3 w-3" />
                     </button>
                   </div>
                 )}
@@ -1479,15 +1407,6 @@ export default function ScraperPage() {
               selectedIds={selectedIds}
               onClose={closeCollectionPanel}
             />
-          ) : aiChatOpen ? (
-            /* ── AI 聊天模式 ── */
-            <AIChatPanel
-              messages={aiChatMessages}
-              loading={aiChatLoading}
-              input={aiChatInput}
-              scraperT={scraperT}
-              onClose={closeAIChat}
-            />
           ) : batchEditMode ? (
             /* ── 批量编辑模式 ── */
             <BatchEditPanel
@@ -1495,8 +1414,6 @@ export default function ScraperPage() {
               scraperT={scraperT}
               saving={batchEditSaving}
               results={batchEditResults}
-              aiLoading={aiRenameLoading}
-              aiConfigured={aiConfigured}
               onExit={exitBatchEditMode}
             />
           ) : focusedGroup ? (
@@ -1528,7 +1445,7 @@ export default function ScraperPage() {
                   </div>
 
                   {/* 模式选择 */}
-                  <div className="grid grid-cols-2 gap-2">
+                  <div className="grid grid-cols-1 gap-2">
                     <button
                       disabled={batchRunning}
                       onClick={() => setBatchMode("standard")}
@@ -1542,26 +1459,6 @@ export default function ScraperPage() {
                       <div>
                         <div className="text-xs font-medium text-foreground">{scraperT.modeStandard || "标准"}</div>
                         <div className="text-[10px] text-muted mt-0.5">{scraperT.modeStandardShort || "在线源搜索匹配"}</div>
-                      </div>
-                    </button>
-                    <button
-                      disabled={batchRunning || !aiConfigured}
-                      onClick={() => setBatchMode("ai")}
-                      className={`flex items-center gap-2 rounded-lg border p-3 transition-all text-left ${
-                        batchMode === "ai"
-                          ? "border-purple-500/50 bg-purple-500/5 ring-1 ring-purple-500/20"
-                          : "border-border/40 hover:border-border/60"
-                      } disabled:opacity-50`}
-                      title={!aiConfigured ? (scraperT.aiNotConfiguredHint || "请先在设置中配置AI服务") : undefined}
-                    >
-                      <Brain className="h-4 w-4 text-purple-500 flex-shrink-0" />
-                      <div>
-                        <div className="text-xs font-medium text-foreground">{scraperT.modeAI || "AI 智能"}</div>
-                        <div className="text-[10px] text-muted mt-0.5">
-                          {!aiConfigured
-                            ? (scraperT.aiNotConfiguredShort || "需配置AI")
-                            : (scraperT.modeAIShort || "AI识别+搜索+补全")}
-                        </div>
                       </div>
                     </button>
                   </div>
@@ -1623,11 +1520,7 @@ export default function ScraperPage() {
                     <button
                       onClick={startBatch}
                       disabled={!stats || stats.total === 0}
-                      className={`w-full flex items-center justify-center gap-2 rounded-xl py-2.5 text-sm font-medium text-white transition-all shadow-lg disabled:opacity-50 ${
-                        batchMode === "ai"
-                          ? "bg-gradient-to-r from-violet-500 to-purple-600 shadow-purple-500/25"
-                          : "bg-accent shadow-accent/25"
-                      }`}
+                      className="w-full flex items-center justify-center gap-2 rounded-xl py-2.5 text-sm font-medium text-white transition-all shadow-lg disabled:opacity-50 bg-accent shadow-accent/25"
                     >
                       <Zap className="h-4 w-4" />
                       {scraperT.startBtn || "开始刮削"}
@@ -1668,9 +1561,7 @@ export default function ScraperPage() {
                     <div className="space-y-1.5">
                       <div className="h-2 rounded-full bg-border/30 overflow-hidden">
                         <div
-                          className={`h-full rounded-full transition-all duration-300 ${
-                            batchMode === "ai" ? "bg-gradient-to-r from-violet-500 to-purple-500" : "bg-gradient-to-r from-accent to-emerald-500"
-                          }`}
+                          className="h-full rounded-full transition-all duration-300 bg-gradient-to-r from-accent to-emerald-500"
                           style={{ width: `${progressPercent}%` }}
                         />
                       </div>
@@ -1695,21 +1586,17 @@ export default function ScraperPage() {
                         />
                       </div>
                       <div className="flex h-7 w-7 items-center justify-center rounded bg-accent/10 flex-shrink-0">
-                        {currentProgress.step === "recognize" && <Eye className="h-3.5 w-3.5 text-purple-500 animate-pulse" />}
                         {currentProgress.step === "parse" && <Brain className="h-3.5 w-3.5 text-purple-500 animate-pulse" />}
                         {currentProgress.step === "search" && <Search className="h-3.5 w-3.5 text-accent animate-pulse" />}
                         {currentProgress.step === "apply" && <CheckCircle className="h-3.5 w-3.5 text-emerald-500 animate-pulse" />}
-                        {currentProgress.step === "ai-complete" && <Sparkles className="h-3.5 w-3.5 text-purple-500 animate-pulse" />}
                         {!currentProgress.step && <Clock className="h-3.5 w-3.5 text-muted animate-pulse" />}
                       </div>
                       <div className="flex-1 min-w-0">
                         <div className="text-xs font-medium text-foreground truncate">{currentProgress.filename}</div>
                         <div className="text-[10px] text-muted">
-                          {currentProgress.step === "recognize" && (scraperT.stepRecognize || "AI 识别漫画内容...")}
-                          {currentProgress.step === "parse" && (scraperT.stepParse || "AI 解析文件名...")}
+                          {currentProgress.step === "parse" && (scraperT.stepParse || "解析文件名...")}
                           {currentProgress.step === "search" && (scraperT.stepSearch || "在线搜索...")}
                           {currentProgress.step === "apply" && (scraperT.stepApply || "应用元数据...")}
-                          {currentProgress.step === "ai-complete" && (scraperT.stepAIComplete || "AI 补全...")}
                           {!currentProgress.step && (scraperT.stepProcessing || "处理中...")}
                         </div>
                       </div>
@@ -1849,8 +1736,6 @@ export default function ScraperPage() {
             scraperT={scraperT}
             saving={batchEditSaving}
             results={batchEditResults}
-            aiLoading={aiRenameLoading}
-            aiConfigured={aiConfigured}
             onExit={exitBatchEditMode}
           />
         </div>
@@ -1868,44 +1753,6 @@ export default function ScraperPage() {
             onRefresh={() => setDetailRefreshKey((k) => k + 1)}
           />
         </div>
-      )}
-
-      {/* ── 移动端 AI 聊天浮层 ── */}
-      {aiChatOpen && (
-        <div className="fixed inset-0 z-50 md:hidden bg-background">
-          <AIChatPanel
-            messages={aiChatMessages}
-            loading={aiChatLoading}
-            input={aiChatInput}
-            scraperT={scraperT}
-            onClose={closeAIChat}
-          />
-        </div>
-      )}
-
-      {/* ── 悬浮 AI 助手按钮 ── */}
-      {isAdmin && aiConfigured && !aiChatOpen && (
-        <button
-          onClick={openAIChat}
-          data-guide="ai-chat-btn"
-          className="fixed bottom-6 right-6 z-40 flex h-12 w-12 items-center justify-center rounded-2xl bg-gradient-to-br from-violet-500 to-purple-600 text-white shadow-xl shadow-purple-500/30 transition-all hover:shadow-2xl hover:shadow-purple-500/40 hover:scale-105 active:scale-95 md:hidden"
-          title={scraperT.aiChatBtnLabel || "AI 助手"}
-        >
-          <MessageCircle className="h-5 w-5" />
-        </button>
-      )}
-
-      {/* ── 桌面端悬浮 AI 助手按钮（当右侧面板不是AI聊天时显示） ── */}
-      {isAdmin && aiConfigured && !aiChatOpen && (
-        <button
-          onClick={openAIChat}
-          data-guide="ai-chat-btn"
-          className="fixed bottom-6 right-6 z-40 hidden md:flex h-11 items-center gap-2 rounded-2xl bg-gradient-to-r from-violet-500 to-purple-600 px-4 text-white shadow-xl shadow-purple-500/30 transition-all hover:shadow-2xl hover:shadow-purple-500/40 hover:scale-[1.02] active:scale-[0.98]"
-          title={scraperT.aiChatBtnLabel || "AI 助手"}
-        >
-          <Bot className="h-4 w-4" />
-          <span className="text-xs font-medium">{scraperT.aiChatBtnLabel || "AI 助手"}</span>
-        </button>
       )}
 
       {/* ── 帮助按钮（桌面端左下角） ── */}

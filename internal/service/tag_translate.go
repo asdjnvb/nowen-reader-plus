@@ -92,35 +92,6 @@ func needsTranslation(tag, targetLang string) bool {
 	return NeedsTranslation(tag, targetLang)
 }
 
-// translateTagsWithAI uses Cloud LLM to translate unmapped tags.
-func translateTagsWithAI(tags []string, targetLang string) map[string]string {
-	cfg := LoadAIConfig()
-	if !cfg.EnableCloudAI || cfg.CloudAPIKey == "" {
-		return nil
-	}
-
-	genreString := strings.Join(tags, ", ")
-	result, err := TranslateMetadataFields(cfg, map[string]string{"genre": genreString}, targetLang)
-	if err != nil || result == nil {
-		return nil
-	}
-
-	translated, ok := result["genre"]
-	if !ok || translated == "" {
-		return nil
-	}
-
-	translatedTags := strings.Split(translated, ",")
-	mapping := map[string]string{}
-	for i := 0; i < len(tags) && i < len(translatedTags); i++ {
-		t := strings.TrimSpace(translatedTags[i])
-		if t != "" && t != tags[i] {
-			mapping[tags[i]] = t
-		}
-	}
-	return mapping
-}
-
 // TranslateTags translates all given tags to the target language.
 // Returns a mapping of { originalName: translatedName }.
 func TranslateTags(tagNames []string, targetLang string) map[string]string {
@@ -139,13 +110,6 @@ func TranslateTags(tagNames []string, targetLang string) map[string]string {
 		}
 	}
 
-	// Use AI for unmapped tags
-	if len(unmapped) > 0 {
-		aiResults := translateTagsWithAI(unmapped, targetLang)
-		for k, v := range aiResults {
-			result[k] = v
-		}
-	}
-
+	// 未命中的标签交由调用方走在线翻译引擎（Google/百度/DeepL）
 	return result
 }

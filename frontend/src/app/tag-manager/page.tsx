@@ -22,11 +22,8 @@ import {
   Square,
   RefreshCw,
   Plus,
-  Sparkles,
   Loader2,
   GripVertical,
-  Brain,
-  Wand2,
 } from "lucide-react";
 import { useTranslation, useLocale } from "@/lib/i18n";
 import { useAuth } from "@/lib/auth-context";
@@ -241,31 +238,6 @@ async function apiReorderCategories(orders: { slug: string; sortOrder: number }[
   }
 }
 
-/** AI 批量标签建议结果项 */
-interface AITagSuggestion {
-  comicId: string;
-  title: string;
-  suggestedTags?: string[];
-  applied?: boolean;
-  error?: string;
-}
-
-/** AI 批量分类建议结果项 */
-interface AICategorySuggestion {
-  comicId: string;
-  title: string;
-  suggestedCategories?: string[];
-  applied?: boolean;
-  error?: string;
-}
-
-interface AISelectionEvent {
-  selection: {
-    eligible: number;
-    selected: number;
-  };
-}
-
 /** Resolve a tag color: DB default is "default", treat it as null */
 function resolveTagColor(color: string | undefined): string {
   if (!color || color === "default") return "#6b7280";
@@ -344,14 +316,6 @@ export default function TagManagerPage() {
   const [showNewCatInput, setShowNewCatInput] = useState(false);
   const [newCatName, setNewCatName] = useState("");
   const [newCatIcon, setNewCatIcon] = useState("📚");
-
-  // AI 智能生成
-  const [showAIPanel, setShowAIPanel] = useState(false);
-  const [aiMode, setAiMode] = useState<"tags" | "categories">("tags");
-  const [aiRunning, setAiRunning] = useState(false);
-  const [aiProgress, setAiProgress] = useState<{ current: number; total: number } | null>(null);
-  const [aiResults, setAiResults] = useState<(AITagSuggestion | AICategorySuggestion)[]>([]);
-  const [aiAutoApply, setAiAutoApply] = useState(false);
 
   // 拖拽排序
   const [dragIndex, setDragIndex] = useState<number | null>(null);
@@ -675,107 +639,7 @@ export default function TagManagerPage() {
     setDragOverIndex(null);
   };
 
-  // ── AI 智能生成 ──
-
   const { locale } = useLocale();
-
-  const handleAIGenerate = useCallback(async () => {
-    if (aiRunning) return;
-    setAiRunning(true);
-    setAiResults([]);
-    setAiProgress(null);
-    const appliedComicIds: string[] = [];
-
-    try {
-      const endpoint = aiMode === "tags"
-        ? "/api/ai/batch-suggest-tags"
-        : "/api/ai/batch-suggest-category";
-
-      const res = await fetch(apiPath(endpoint), {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          selector: {
-            scope: aiMode === "tags" ? "missing" : "uncategorized",
-            limit: 30,
-          },
-          targetLang: locale || "zh",
-          apply: aiAutoApply,
-        }),
-      });
-
-      if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
-        showToast(data.error || "AI 请求失败", "error");
-        setAiRunning(false);
-        return;
-      }
-
-      // SSE 流式读取
-      const reader = res.body?.getReader();
-      const decoder = new TextDecoder();
-      let buffer = "";
-      const results: (AITagSuggestion | AICategorySuggestion)[] = [];
-      let eligibleCount = 0;
-      let selectedCount = 0;
-
-      if (reader) {
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-
-          buffer += decoder.decode(value, { stream: true });
-          const lines = buffer.split("\n");
-          buffer = lines.pop() || "";
-
-          for (const line of lines) {
-            if (line.startsWith("data: ")) {
-              try {
-                const data = JSON.parse(line.slice(6));
-                if (data.selection) {
-                  const selection = (data as AISelectionEvent).selection;
-                  eligibleCount = selection.eligible;
-                  selectedCount = selection.selected;
-                  setAiProgress(selection.selected > 0 ? { current: 0, total: selection.selected } : null);
-                  continue;
-                }
-                if (data.done) {
-                  continue;
-                }
-                if (aiMode === "tags" && aiAutoApply && data.applied && !data.error && data.suggestedTags?.length > 0) {
-                  appliedComicIds.push(data.comicId);
-                }
-                results.push(data as AITagSuggestion | AICategorySuggestion);
-                setAiResults([...results]);
-                setAiProgress({ current: (data.index || 0) + 1, total: data.total || selectedCount });
-              } catch {
-                // ignore parse errors
-              }
-            }
-          }
-        }
-      }
-
-      if (selectedCount === 0) {
-        showToast(aiMode === "tags" ? "所有作品都已有标签" : "所有作品都已分类", "success");
-      } else {
-        const remaining = Math.max(0, eligibleCount - selectedCount);
-        showToast(
-          `AI ${aiMode === "tags" ? "标签" : "分类"}建议完成：${results.filter((r) => !r.error).length} 成功${remaining > 0 ? `，另有 ${remaining} 本待处理` : ""}`,
-          "success"
-        );
-      }
-      await loadData();
-    } catch (e) {
-      showToast(`AI 生成失败: ${String(e)}`, "error");
-    } finally {
-      if (appliedComicIds.length > 0) {
-        emitTagsUpdated("*", "tag-manager", { action: "ai_add", comicIds: appliedComicIds });
-      }
-      setAiRunning(false);
-      setAiProgress(null);
-    }
-  }, [aiRunning, aiMode, aiAutoApply, locale, showToast, loadData]);
 
   // ── Category actions ──
 
@@ -898,20 +762,6 @@ export default function TagManagerPage() {
         icon={Tag}
         actions={
           <>
-          {isAdmin && (
-            <button
-              onClick={() => setShowAIPanel(!showAIPanel)}
-              className={`flex h-8 items-center gap-1.5 rounded-xl border px-3 text-xs font-medium transition-all ${
-                showAIPanel
-                  ? "border-purple-500/40 bg-purple-500/10 text-purple-400"
-                  : "border-border/50 text-muted hover:border-purple-500/40 hover:text-purple-400"
-              }`}
-              title="AI 智能生成"
-            >
-              <Brain className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">AI 智能生成</span>
-            </button>
-          )}
           <button
             onClick={() => { loadData(); showToast(t.tagManager?.refreshed || "已刷新", "success"); }}
             className="flex h-8 w-8 items-center justify-center rounded-xl border border-border/50 text-muted transition-all hover:border-accent/40 hover:text-accent"
@@ -944,143 +794,6 @@ export default function TagManagerPage() {
             {t.tagManager?.categoriesTab || "分类"} ({categories.length})
           </button>
         </div>
-
-        {/* AI 智能生成面板 */}
-        {showAIPanel && isAdmin && (
-          <div className="mb-4 rounded-2xl border border-purple-500/30 bg-gradient-to-br from-purple-500/5 to-blue-500/5 p-4 space-y-3 animate-in fade-in slide-in-from-top-2 duration-300">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Sparkles className="h-4 w-4 text-purple-400" />
-                <h3 className="text-sm font-semibold text-foreground">AI 智能生成</h3>
-              </div>
-              <button
-                onClick={() => setShowAIPanel(false)}
-                className="rounded-lg p-1 text-muted hover:text-foreground"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <p className="text-xs text-muted">
-              基于书库中的漫画/小说内容，使用 AI 自动分析并推荐合适的标签或分类。
-            </p>
-
-            {/* 模式选择 */}
-            <div className="flex gap-2">
-              <button
-                onClick={() => setAiMode("tags")}
-                className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
-                  aiMode === "tags"
-                    ? "bg-purple-500/20 text-purple-400 ring-1 ring-purple-500/30"
-                    : "bg-card text-muted hover:text-foreground"
-                }`}
-              >
-                <Tag className="h-3 w-3" />
-                智能标签
-              </button>
-              <button
-                onClick={() => setAiMode("categories")}
-                className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
-                  aiMode === "categories"
-                    ? "bg-purple-500/20 text-purple-400 ring-1 ring-purple-500/30"
-                    : "bg-card text-muted hover:text-foreground"
-                }`}
-              >
-                <Layers className="h-3 w-3" />
-                智能分类
-              </button>
-            </div>
-
-            {/* 选项 */}
-            <label className="flex items-center gap-2 cursor-pointer select-none">
-              <input
-                type="checkbox"
-                checked={aiAutoApply}
-                onChange={(e) => setAiAutoApply(e.target.checked)}
-                className="h-3.5 w-3.5 rounded border-border accent-purple-500"
-              />
-              <span className="text-xs text-muted">自动应用建议结果</span>
-            </label>
-
-            {/* 进度 */}
-            {aiRunning && aiProgress && (
-              <div className="space-y-1.5">
-                <div className="flex items-center gap-2 text-xs text-purple-400">
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  <span>正在分析... {aiProgress.current}/{aiProgress.total}</span>
-                </div>
-                <div className="h-1.5 rounded-full bg-purple-500/10 overflow-hidden">
-                  <div
-                    className="h-full rounded-full bg-purple-500 transition-all duration-300"
-                    style={{ width: `${(aiProgress.current / aiProgress.total) * 100}%` }}
-                  />
-                </div>
-              </div>
-            )}
-
-            {/* 结果列表 */}
-            {aiResults.length > 0 && (
-              <div className="max-h-48 overflow-y-auto space-y-1 rounded-xl border border-border/30 p-2" style={{ scrollbarWidth: "thin" }}>
-                {aiResults.map((r, i) => (
-                  <div
-                    key={i}
-                    className={`rounded-lg p-2 text-xs ${
-                      r.error
-                        ? "bg-red-500/5 border border-red-500/20"
-                        : "bg-emerald-500/5 border border-emerald-500/20"
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-medium text-foreground truncate">{r.title || r.comicId}</span>
-                      {r.applied && (
-                        <span className="text-[10px] text-emerald-400 bg-emerald-500/10 px-1.5 py-0.5 rounded flex-shrink-0">
-                          已应用
-                        </span>
-                      )}
-                    </div>
-                    {r.error ? (
-                      <div className="text-[11px] text-red-400/70 mt-0.5">{r.error}</div>
-                    ) : (
-                      <div className="flex flex-wrap gap-1 mt-1">
-                        {(("suggestedTags" in r ? r.suggestedTags : undefined) || ("suggestedCategories" in r ? r.suggestedCategories : undefined) || []).map((tag) => (
-                          <span key={tag} className="rounded bg-purple-500/10 px-1.5 py-0.5 text-[10px] text-purple-400">
-                            {tag}
-                          </span>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                ))}
-              </div>
-            )}
-
-            {/* 操作按钮 */}
-            <div className="flex items-center gap-2">
-              <button
-                onClick={handleAIGenerate}
-                disabled={aiRunning}
-                className="flex items-center gap-1.5 rounded-lg bg-purple-500 px-4 py-2 text-xs font-medium text-white hover:bg-purple-600 transition-colors disabled:opacity-50"
-              >
-                {aiRunning ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <Wand2 className="h-3.5 w-3.5" />
-                )}
-                {aiRunning ? "生成中..." : `开始 AI ${aiMode === "tags" ? "标签" : "分类"}生成`}
-              </button>
-              {aiResults.length > 0 && !aiRunning && (
-                <button
-                  onClick={() => setAiResults([])}
-                  className="text-xs text-muted hover:text-foreground"
-                >
-                  清除结果
-                </button>
-              )}
-              <span className="text-[10px] text-muted ml-auto">
-                {aiMode === "tags" ? "将为缺少标签的作品生成建议（最多30本）" : "将为未分类作品生成建议（最多30本）"}
-              </span>
-            </div>
-          </div>
-        )}
 
         {/* Search + Sort + Actions Bar */}
         <div className="flex flex-col sm:flex-row gap-3 mb-4">

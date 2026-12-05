@@ -34,10 +34,6 @@ export interface ReaderOptions {
   infiniteScroll: boolean;
   // 自动翻页间隔（秒），0 表示禁用
   autoPageInterval: number;
-  // 显示页面翻译按钮
-  showTranslate: boolean;
-  // 显示 AI 助手按钮
-  showAIChat: boolean;
   // 图片滤镜
   imageBrightness: number;
   imageContrast: number;
@@ -61,8 +57,6 @@ export const defaultReaderOptions: ReaderOptions = {
   progressTracking: true,
   infiniteScroll: false,
   autoPageInterval: 10,
-  showTranslate: true,
-  showAIChat: true,
   imageBrightness: 100,
   imageContrast: 100,
   imageGrayscale: 0,

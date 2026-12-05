@@ -19,8 +19,6 @@ import ForbiddenPage from "@/components/ForbiddenPage";
 import { calculateReadingProgress } from "@/lib/progress";
 import { useTheme } from "@/lib/theme-context";
 import type { ReaderTheme } from "@/components/reader/ReaderToolbar";
-import AIChatPanel from "@/components/reader/AIChatPanel";
-import { useAIStatus } from "@/hooks/useAIStatus";
 import { useReadingActivity } from "@/hooks/useReadingActivity";
 import { fetchAlternativeChapters, fetchOnlineAlternatives, type SourceHit } from "@/api/sources";
 import SourceAlternativesList from "@/components/SourceAlternativesList";
@@ -39,7 +37,6 @@ export default function NovelReaderPage() {
   const comicId = params.id as string;
   const t = useTranslation();
   const { locale } = useLocale();
-  const { aiConfigured } = useAIStatus();
 
   // Fetch chapters from API
   const {
@@ -82,10 +79,6 @@ export default function NovelReaderPage() {
     return "night";
   });
   const { theme: globalTheme } = useTheme();
-  // 章节文本缓存（用于 AI Chat 上下文，按需惰性提取以避免冗余请求和重渲染）
-  const rawChapterContentRef = useRef("");
-  const aiChatOpenedRef = useRef(false);
-  const [currentChapterText, setCurrentChapterText] = useState("");
 
   // TOC 和 Settings 的外部控制状态
   const [showTOC, setShowTOC] = useState(false);
@@ -295,37 +288,6 @@ export default function NovelReaderPage() {
     },
     [comicId, currentPage, totalChapters, router],
   );
-
-  // 从 TextReaderView 已加载的章节内容中惰性提取纯文本（仅在打开 AI Chat 后计算）
-  const extractChapterContext = useCallback((raw: string) => {
-    if (!raw) return "";
-    const text = raw.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
-    return text.length > 3000 ? text.slice(0, 3000) : text;
-  }, []);
-
-  const handleChapterContentLoaded = useCallback(
-    (rawContent: string) => {
-      rawChapterContentRef.current = rawContent;
-      if (aiChatOpenedRef.current) {
-        setCurrentChapterText(extractChapterContext(rawContent));
-      }
-    },
-    [extractChapterContext]
-  );
-
-  const handleAIChatInteract = useCallback(() => {
-    if (!aiChatOpenedRef.current) {
-      aiChatOpenedRef.current = true;
-      setCurrentChapterText(extractChapterContext(rawChapterContentRef.current));
-    }
-  }, [extractChapterContext]);
-
-  useEffect(() => {
-    rawChapterContentRef.current = "";
-    if (aiChatOpenedRef.current) {
-      setCurrentChapterText("");
-    }
-  }, [comicId, currentPage]);
 
   // 监听 TTS 和自动翻页状态变化（从 TextReaderView 同步到工具栏）
   useEffect(() => {
@@ -553,7 +515,6 @@ export default function NovelReaderPage() {
         initialPositionRatio={initialPositionRatio}
         onPositionRatioChange={updatePositionRatio}
         onReaderThemeChange={setReaderTheme}
-        onChapterContentLoaded={handleChapterContentLoaded}
       />
 
       {/* Novel Toolbar */}
@@ -593,19 +554,6 @@ export default function NovelReaderPage() {
         isTTSPlaying={isTTSPlaying}
         isAutoScrolling={isAutoScrolling}
       />
-
-      {/* AI Chat Panel */}
-      {aiConfigured && (
-        <div onClickCapture={handleAIChatInteract}>
-          <AIChatPanel
-            comicId={comicId}
-            locale={locale}
-            contextText={currentChapterText}
-            contextLabel={`${apiChapters[currentPage]?.title || `Chapter ${currentPage + 1}`} (${currentPage + 1}/${totalChapters})`}
-            readerTheme={readerTheme}
-          />
-        </div>
-      )}
 
       {/* 换源面板 */}
       {showSourcesPanel && (

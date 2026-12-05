@@ -157,7 +157,7 @@ func TestDeletePermissions_AdminOnly(t *testing.T) {
 	sessions := map[string]string{"admin": adminSession}
 	for _, role := range []string{"viewer", "manager"} {
 		if err := store.CreateUser(&model.User{
-			ID: role, Username: role, Password: "unused", Role: "user", AiEnabled: false,
+			ID: role, Username: role, Password: "unused", Role: "user",
 		}); err != nil {
 			t.Fatalf("create user %s: %v", role, err)
 		}

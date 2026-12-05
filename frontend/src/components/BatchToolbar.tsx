@@ -11,8 +11,6 @@ import {
   CheckSquare,
   FolderPlus,
   FolderInput,
-  Sparkles,
-  Loader2,
   Eraser,
   BookOpen,
 } from "lucide-react";
@@ -37,10 +35,6 @@ interface BatchToolbarProps {
   onSetCategory?: (categorySlugs: string[]) => void;
   onMergeGroup?: () => void;
   onAddToGroup?: () => void;
-  onAISuggestTags?: () => void;
-  aiTagsLoading?: boolean;
-  onAISuggestCategory?: () => void;
-  aiCategoryLoading?: boolean;
   isAdmin?: boolean;
   onRemoveTags?: (tags: string[]) => void;
   onSetReadingStatus?: (status: string) => void;
@@ -57,10 +51,6 @@ export default function BatchToolbar({
   onSetCategory,
   onMergeGroup,
   onAddToGroup,
-  onAISuggestTags,
-  aiTagsLoading,
-  onAISuggestCategory,
-  aiCategoryLoading,
   isAdmin = true,
   onRemoveTags,
   onSetReadingStatus,
@@ -127,57 +117,6 @@ export default function BatchToolbar({
               <span className="hidden sm:inline">{t.batch.tags}</span>
             </button>
             )}
-
-            {/* AI Suggest Tags — 仅管理员 */}
-            {isAdmin && onAISuggestTags && (
-              <button
-                onClick={onAISuggestTags}
-                disabled={aiTagsLoading}
-                className={`flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-medium transition-colors ${
-                  aiTagsLoading
-                    ? "bg-amber-500/20 text-amber-400 cursor-wait"
-                    : "bg-card text-amber-400 hover:bg-amber-500/20"
-                }`}
-                title={t.batch.aiSuggestTags || "AI 标签"}
-              >
-                {aiTagsLoading ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <Sparkles className="h-3.5 w-3.5" />
-                )}
-                <span className="hidden sm:inline">
-                  {aiTagsLoading
-                    ? (t.batch.aiSuggestTagsRunning || "AI 标签分析中...")
-                    : (t.batch.aiSuggestTags || "AI 标签")}
-                </span>
-              </button>
-            )}
-
-            {/* AI Suggest Category — 仅管理员 */}
-            {isAdmin && onAISuggestCategory && (
-              <button
-                onClick={onAISuggestCategory}
-                disabled={aiCategoryLoading}
-                className={`flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-medium transition-colors ${
-                  aiCategoryLoading
-                    ? "bg-emerald-500/20 text-emerald-400 cursor-wait"
-                    : "bg-card text-emerald-400 hover:bg-emerald-500/20"
-                }`}
-                title={t.batch.aiSuggestCategory || "AI 分类"}
-              >
-                {aiCategoryLoading ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <Layers className="h-3.5 w-3.5" />
-                )}
-                <span className="hidden sm:inline">
-                  {aiCategoryLoading
-                    ? (t.batch.aiSuggestCategoryRunning || "AI 分类中...")
-                    : (t.batch.aiSuggestCategory || "AI 分类")}
-                </span>
-              </button>
-            )}
-
 
             {/* Set Category — 仅管理员 */}
             {isAdmin && onSetCategory && (

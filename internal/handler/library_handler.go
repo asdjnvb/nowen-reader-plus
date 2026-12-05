@@ -676,7 +676,6 @@ func (h *LibraryHandler) DeletePreview(c *gin.Context) {
 			"source folders",
 			"user accounts",
 			"site config",
-			"AI config",
 		},
 		"warnings": warnings,
 	}

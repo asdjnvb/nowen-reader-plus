@@ -659,21 +659,6 @@ export default function ReaderOptionsPanel({
                 desc={ro.defaultOverlayDesc}
               />
 
-              {/* 页面翻译 */}
-              <Toggle
-                checked={options.showTranslate}
-                onToggle={(v) => onChange({ showTranslate: v })}
-                label={ro.showTranslate}
-                desc={ro.showTranslateDesc}
-              />
-
-              {/* AI 助手 */}
-              <Toggle
-                checked={options.showAIChat}
-                onToggle={(v) => onChange({ showAIChat: v })}
-                label={ro.showAIChat}
-                desc={ro.showAIChatDesc}
-              />
             </Group>
           </div>
         </div>

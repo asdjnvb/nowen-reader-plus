@@ -19,7 +19,7 @@ export function HelpPanel({
   // FAQ 数据
   const faqItems = [
     { q: scraperT.helpFaq1Q || "什么是元数据刮削？", a: scraperT.helpFaq1A || "" },
-    { q: scraperT.helpFaq2Q || "标准模式和AI模式有什么区别？", a: scraperT.helpFaq2A || "" },
+    { q: scraperT.helpFaq2Q || "刮削支持哪些数据源？", a: scraperT.helpFaq2A || "" },
     { q: scraperT.helpFaq3Q || "刮削失败怎么办？", a: scraperT.helpFaq3A || "" },
     { q: scraperT.helpFaq4Q || "可以只刮削部分书籍吗？", a: scraperT.helpFaq4A || "" },
     { q: scraperT.helpFaq5Q || "如何编辑错误的元数据？", a: scraperT.helpFaq5A || "" },
@@ -27,9 +27,9 @@ export function HelpPanel({
 
   // Tips
   const tips = [
-    scraperT.helpTip1 || "💡 使用AI模式刮削时，先确保在设置中配置了AI服务",
+    scraperT.helpTip1 || "💡 建议先补齐书名，再用「仅缺失」范围批量刮削",
     scraperT.helpTip2 || "💡 文件名越接近正式书名，匹配率越高",
-    scraperT.helpTip3 || "💡 通过AI助手可以用自然语言控制操作",
+    scraperT.helpTip3 || "💡 批量命名可以用「一键应用相同名称」快速统一前缀",
     scraperT.helpTip4 || "💡 点击书籍封面可查看详情并进行精准刮削",
     scraperT.helpTip5 || "💡 排序功能可以按刮削状态排序",
   ];
@@ -37,7 +37,7 @@ export function HelpPanel({
   // Troubleshoot
   const troubleshootItems = [
     { q: scraperT.helpTrouble1Q || "刮削一直显示失败", a: scraperT.helpTrouble1A || "" },
-    { q: scraperT.helpTrouble2Q || "AI模式不可用", a: scraperT.helpTrouble2A || "" },
+    { q: scraperT.helpTrouble2Q || "在线数据源无响应", a: scraperT.helpTrouble2A || "" },
     { q: scraperT.helpTrouble3Q || "刮削结果不准确", a: scraperT.helpTrouble3A || "" },
   ];
 

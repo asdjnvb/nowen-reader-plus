@@ -102,7 +102,6 @@ func (h *AuthHandler) Register(c *gin.Context) {
 		Password:  string(hashedPassword),
 		Nickname:  nickname,
 		Role:      role,
-		AiEnabled: role == "admin", // 管理员默认启用 AI
 	}
 
 	if err := store.CreateUser(user); err != nil {
@@ -130,7 +129,6 @@ func (h *AuthHandler) Register(c *gin.Context) {
 			Username:  user.Username,
 			Nickname:  user.Nickname,
 			Role:      user.Role,
-			AiEnabled: user.AiEnabled,
 		},
 	})
 }
@@ -187,7 +185,6 @@ func (h *AuthHandler) Login(c *gin.Context) {
 			Username:  user.Username,
 			Nickname:  user.Nickname,
 			Role:      user.Role,
-			AiEnabled: user.AiEnabled,
 		},
 	})
 }
@@ -262,7 +259,6 @@ func (h *AuthHandler) UpdateUser(c *gin.Context) {
 		NewPassword string `json:"newPassword"`
 		Nickname    string `json:"nickname"`
 		Role        string `json:"role"`
-		AiEnabled   bool   `json:"aiEnabled"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid request body"})
@@ -394,25 +390,6 @@ func (h *AuthHandler) UpdateUser(c *gin.Context) {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to update role"})
 			return
 		}
-		// 管理员自动启用 AI
-		if newRole == "admin" {
-			_ = store.UpdateUserAiEnabled(req.UserID, true)
-		}
-		c.JSON(http.StatusOK, gin.H{"success": true})
-
-	case "updateAiEnabled":
-		if currentUser.Role != "admin" {
-			c.JSON(http.StatusForbidden, gin.H{"error": "Unauthorized"})
-			return
-		}
-		if req.UserID == "" {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "userId is required"})
-			return
-		}
-		if err := store.UpdateUserAiEnabled(req.UserID, req.AiEnabled); err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to update AI access"})
-			return
-		}
 		c.JSON(http.StatusOK, gin.H{"success": true})
 
 	default:
@@ -514,7 +491,6 @@ func (h *AuthHandler) CreateUserByAdmin(c *gin.Context) {
 		Password:  string(hashedPassword),
 		Nickname:  nickname,
 		Role:      role,
-		AiEnabled: role == "admin",
 	}
 
 	if err := store.CreateUser(user); err != nil {
@@ -529,7 +505,6 @@ func (h *AuthHandler) CreateUserByAdmin(c *gin.Context) {
 			Username:  user.Username,
 			Nickname:  user.Nickname,
 			Role:      user.Role,
-			AiEnabled: user.AiEnabled,
 		},
 	})
 }

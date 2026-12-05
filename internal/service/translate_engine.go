@@ -33,7 +33,6 @@ import (
 type TranslateEngine string
 
 const (
-	EngineAI     TranslateEngine = "ai"     // Cloud LLM (原有)
 	EngineGoogle TranslateEngine = "google" // Google Translate
 	EngineBaidu  TranslateEngine = "baidu"  // 百度翻译
 	EngineDeepL  TranslateEngine = "deepl"  // DeepL
@@ -488,7 +487,7 @@ func defaultTranslateConfig() TranslateConfig {
 	skipSame := true
 	return TranslateConfig{
 		PreferredEngine:  EngineLocal,
-		EnginePriority:   []TranslateEngine{EngineLocal, EngineGoogle, EngineBaidu, EngineDeepL, EngineAI},
+		EnginePriority:   []TranslateEngine{EngineLocal, EngineGoogle, EngineBaidu, EngineDeepL},
 		EnableCache:      true,
 		CacheExpireDays:  0, // 永不过期
 		MaxConcurrency:   3,
@@ -500,7 +499,6 @@ func defaultTranslateConfig() TranslateConfig {
 // GetAvailableEngines 获取当前可用的翻译引擎列表（已配置API Key的）
 func GetAvailableEngines() []map[string]interface{} {
 	cfg := LoadTranslateConfig()
-	aiCfg := LoadAIConfig()
 
 	engines := []map[string]interface{}{
 		{
@@ -548,18 +546,6 @@ func GetAvailableEngines() []map[string]interface{} {
 		"quality":     "highest",
 		"needsKey":    true,
 		"configured":  cfg.DeepLAPIKey != "",
-	})
-
-	// AI (Cloud LLM)
-	engines = append(engines, map[string]interface{}{
-		"id":          string(EngineAI),
-		"name":        "AI 翻译",
-		"description": "使用Cloud LLM翻译，最灵活但速度较慢",
-		"available":   aiCfg.EnableCloudAI && aiCfg.CloudAPIKey != "",
-		"speed":       "slow",
-		"quality":     "high",
-		"needsKey":    true,
-		"configured":  aiCfg.EnableCloudAI && aiCfg.CloudAPIKey != "",
 	})
 
 	// 标注临时熔断状态，便于前端提示"该引擎刚刚连续失败"
@@ -817,7 +803,7 @@ func buildEnginePriority(cfg TranslateConfig, preferred TranslateEngine) []Trans
 	}
 
 	// 确保所有引擎都在列表中
-	allEngines := []TranslateEngine{EngineLocal, EngineGoogle, EngineBaidu, EngineDeepL, EngineAI}
+	allEngines := []TranslateEngine{EngineLocal, EngineGoogle, EngineBaidu, EngineDeepL}
 	for _, e := range allEngines {
 		found := false
 		for _, existing := range engines {
@@ -844,9 +830,6 @@ func isEngineAvailable(cfg TranslateConfig, engine TranslateEngine) bool {
 		return cfg.BaiduAppID != "" && cfg.BaiduSecret != ""
 	case EngineDeepL:
 		return cfg.DeepLAPIKey != ""
-	case EngineAI:
-		aiCfg := LoadAIConfig()
-		return aiCfg.EnableCloudAI && aiCfg.CloudAPIKey != ""
 	}
 	return false
 }
@@ -915,8 +898,6 @@ func invokeTranslateEngine(cfg TranslateConfig, engine TranslateEngine, text, ta
 		return translateWithBaidu(cfg.BaiduAppID, cfg.BaiduSecret, text, targetLang)
 	case EngineDeepL:
 		return translateWithDeepL(cfg.DeepLAPIKey, cfg.DeepLFreeAPI, text, targetLang)
-	case EngineAI:
-		return translateWithAI(text, targetLang)
 	}
 	return "", fmt.Errorf("unknown engine: %s", engine)
 }
@@ -935,17 +916,6 @@ func translateFieldsWithEngine(cfg TranslateConfig, engine TranslateEngine, fiel
 				out[key] = translated
 			}
 		}
-		return out, nil
-	}
-
-	if engine == EngineAI {
-		start := time.Now()
-		out, err := TranslateMetadataFields(LoadAIConfig(), fields, targetLang)
-		if err != nil {
-			recordEngineFailure(engine)
-			return nil, err
-		}
-		recordEngineSuccess(engine, time.Since(start))
 		return out, nil
 	}
 
@@ -1290,24 +1260,6 @@ func translateBatchDeepL(apiKey string, freeAPI bool, texts []string, targetLang
 		out = append(out, item.Text)
 	}
 	return out, nil
-}
-
-// ---- AI (Cloud LLM) 翻译 ----
-
-func translateWithAI(text, targetLang string) (string, error) {
-	aiCfg := LoadAIConfig()
-	if !aiCfg.EnableCloudAI || aiCfg.CloudAPIKey == "" {
-		return "", fmt.Errorf("AI not configured")
-	}
-
-	result, err := TranslateMetadataFields(aiCfg, map[string]string{"text": text}, targetLang)
-	if err != nil {
-		return "", err
-	}
-	if t, ok := result["text"]; ok {
-		return t, nil
-	}
-	return "", fmt.Errorf("AI translation returned no result")
 }
 
 // ============================================================

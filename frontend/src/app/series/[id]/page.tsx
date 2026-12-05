@@ -37,7 +37,6 @@ import {
 import { deleteSeriesContent, fetchSeriesDetail, redetectSeries, setSeriesCategories, updateSeries, updateSeriesStructure } from "@/api/series";
 import { batchOperation, updateComicMetadata } from "@/api/comics";
 import type { ComicMetadataUpdate } from "@/api/comics";
-import { useAIStatus } from "@/hooks/useAIStatus";
 import { apiPath } from "@/lib/base-path";
 import { useLocale } from "@/lib/i18n";
 import { invalidateComicsCache } from "@/hooks/useComics";
@@ -101,9 +100,8 @@ export default function SeriesDetailPage() {
   const [editing, setEditing] = useState(false);
   const [title, setTitle] = useState("");
   const { locale } = useLocale();
-  const { aiConfigured } = useAIStatus();
 
-  // 系列元数据（取自第一部作品）的编辑 / 翻译 / AI 状态
+  // 系列元数据（取自第一部作品）的编辑 / 翻译状态
   const [editingMetadata, setEditingMetadata] = useState(false);
   const [metaForm, setMetaForm] = useState<ComicMetadataUpdate>({});
   const [metaSaving, setMetaSaving] = useState(false);
@@ -113,13 +111,6 @@ export default function SeriesDetailPage() {
   const [showEngineMenu, setShowEngineMenu] = useState(false);
   const [translateEngines, setTranslateEngines] = useState<{ id: string; name: string; available: boolean; speed: string; quality: string }[]>([]);
   const [lastTranslateEngine, setLastTranslateEngine] = useState("");
-  const [aiSummaryLoading, setAiSummaryLoading] = useState(false);
-  const [aiParseLoading, setAiParseLoading] = useState(false);
-  const [aiParsedResult, setAiParsedResult] = useState<Record<string, unknown> | null>(null);
-  const [aiCoverLoading, setAiCoverLoading] = useState(false);
-  const [aiCoverResult, setAiCoverResult] = useState<Record<string, unknown> | null>(null);
-  const [aiCompleteMetaLoading, setAiCompleteMetaLoading] = useState(false);
-  const [aiCategoryLoading, setAiCategoryLoading] = useState(false);
   const [manageStructure, setManageStructure] = useState(false);
   const [showScraper, setShowScraper] = useState(false);
   const [draftItems, setDraftItems] = useState<Record<string, { sectionId: string; sortIndex: number }>>({});
@@ -320,149 +311,6 @@ export default function SeriesDetailPage() {
     }
   };
 
-  // AI 生成简介
-  const handleAiSummary = async () => {
-    if (!firstComicId || aiSummaryLoading) return;
-    setAiSummaryLoading(true);
-    try {
-      const res = await fetch(apiPath(`/api/comics/${firstComicId}/ai-summary`), {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ targetLang: locale }),
-      });
-      if (res.ok) await load();
-      else toast.error("AI 生成简介失败");
-    } catch {
-      toast.error("AI 生成简介失败");
-    } finally {
-      setAiSummaryLoading(false);
-    }
-  };
-
-  // AI 解析文件名（先预览）
-  const handleAiParseFilename = async () => {
-    if (!firstComicId || aiParseLoading) return;
-    setAiParseLoading(true);
-    setAiParsedResult(null);
-    try {
-      const res = await fetch(apiPath(`/api/comics/${firstComicId}/ai-parse-filename`), {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ apply: false }),
-      });
-      if (res.ok) {
-        const data = await res.json();
-        setAiParsedResult(data.parsed || null);
-      } else {
-        toast.error("AI 解析文件名失败");
-      }
-    } catch {
-      toast.error("AI 解析文件名失败");
-    } finally {
-      setAiParseLoading(false);
-    }
-  };
-
-  const handleAiParseApply = async () => {
-    if (!firstComicId) return;
-    try {
-      const res = await fetch(apiPath(`/api/comics/${firstComicId}/ai-parse-filename`), {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ apply: true }),
-      });
-      if (res.ok) {
-        setAiParsedResult(null);
-        await load();
-      } else {
-        toast.error("应用解析结果失败");
-      }
-    } catch {
-      toast.error("应用解析结果失败");
-    }
-  };
-
-  // AI 封面分析（先预览）
-  const handleAiAnalyzeCover = async () => {
-    if (!firstComicId || aiCoverLoading) return;
-    setAiCoverLoading(true);
-    setAiCoverResult(null);
-    try {
-      const res = await fetch(apiPath(`/api/comics/${firstComicId}/ai-analyze-cover`), {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ targetLang: locale, apply: false }),
-      });
-      if (res.ok) {
-        const data = await res.json();
-        setAiCoverResult(data.analysis || null);
-      } else {
-        toast.error("AI 封面分析失败");
-      }
-    } catch {
-      toast.error("AI 封面分析失败");
-    } finally {
-      setAiCoverLoading(false);
-    }
-  };
-
-  const handleAiCoverApply = async () => {
-    if (!firstComicId) return;
-    try {
-      const res = await fetch(apiPath(`/api/comics/${firstComicId}/ai-analyze-cover`), {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ targetLang: locale, apply: true }),
-      });
-      if (res.ok) {
-        setAiCoverResult(null);
-        await load();
-      } else {
-        toast.error("应用封面分析失败");
-      }
-    } catch {
-      toast.error("应用封面分析失败");
-    }
-  };
-
-  // AI 元数据补全
-  const handleAiCompleteMetadata = async () => {
-    if (!firstComicId || aiCompleteMetaLoading) return;
-    setAiCompleteMetaLoading(true);
-    try {
-      const res = await fetch(apiPath(`/api/comics/${firstComicId}/ai-complete-metadata`), {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ targetLang: locale, apply: true }),
-      });
-      if (res.ok) await load();
-      else toast.error("AI 元数据补全失败");
-    } catch {
-      toast.error("AI 元数据补全失败");
-    } finally {
-      setAiCompleteMetaLoading(false);
-    }
-  };
-
-  // AI 自动分类（作用于第一部作品）
-  const handleAiSuggestCategory = async () => {
-    if (!firstComicId || aiCategoryLoading) return;
-    setAiCategoryLoading(true);
-    try {
-      const res = await fetch(apiPath("/api/ai/suggest-category"), {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ comicId: firstComicId, targetLang: locale, apply: true }),
-      });
-      if (res.ok) await load();
-      else toast.error("AI 自动分类失败");
-    } catch {
-      toast.error("AI 自动分类失败");
-    } finally {
-      setAiCategoryLoading(false);
-    }
-  };
-
   // 加载可用翻译引擎
   useEffect(() => {
     fetch(apiPath("/api/translate/engines"))
@@ -659,7 +507,7 @@ export default function SeriesDetailPage() {
     }
   };
 
-  // 元数据操作按钮（编辑 / 翻译 / AI 系列）：全部作用于系列第一部作品
+  // 元数据操作按钮（编辑 / 翻译）：全部作用于系列第一部作品
   const metadataActions =
     !editingMetadata && canManageMeta && firstComicId ? (
       <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
@@ -720,61 +568,6 @@ export default function SeriesDetailPage() {
             </div>
           )}
         </div>
-        {aiConfigured && (
-          <button
-            onClick={handleAiSummary}
-            disabled={aiSummaryLoading}
-            className="flex items-center gap-1 rounded-md border border-purple-500/30 bg-purple-500/10 px-1.5 py-0.5 text-[10px] font-medium text-purple-400 transition-all hover:border-purple-500/50 hover:bg-purple-500/20 disabled:pointer-events-none disabled:opacity-50"
-            title="AI 简介"
-          >
-            {aiSummaryLoading ? <Loader2 className="h-3 w-3 animate-spin" /> : <Sparkles className="h-3 w-3" />}
-            <span>{aiSummaryLoading ? "生成中..." : "AI 简介"}</span>
-          </button>
-        )}
-        {aiConfigured && (
-          <button
-            onClick={handleAiParseFilename}
-            disabled={aiParseLoading}
-            className="flex items-center gap-1 rounded-md border border-purple-500/30 bg-purple-500/10 px-1.5 py-0.5 text-[10px] font-medium text-purple-400 transition-all hover:border-purple-500/50 hover:bg-purple-500/20 disabled:pointer-events-none disabled:opacity-50"
-            title="AI 解析文件名"
-          >
-            {aiParseLoading ? <Loader2 className="h-3 w-3 animate-spin" /> : <FileText className="h-3 w-3" />}
-            <span>{aiParseLoading ? "解析中..." : "AI 解析"}</span>
-          </button>
-        )}
-        {aiConfigured && (
-          <button
-            onClick={handleAiAnalyzeCover}
-            disabled={aiCoverLoading}
-            className="flex items-center gap-1 rounded-md border border-purple-500/30 bg-purple-500/10 px-1.5 py-0.5 text-[10px] font-medium text-purple-400 transition-all hover:border-purple-500/50 hover:bg-purple-500/20 disabled:pointer-events-none disabled:opacity-50"
-            title="AI 封面分析"
-          >
-            {aiCoverLoading ? <Loader2 className="h-3 w-3 animate-spin" /> : <Eye className="h-3 w-3" />}
-            <span>{aiCoverLoading ? "分析中..." : "AI 封面"}</span>
-          </button>
-        )}
-        {aiConfigured && (
-          <button
-            onClick={handleAiCompleteMetadata}
-            disabled={aiCompleteMetaLoading}
-            className="flex items-center gap-1 rounded-md border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-medium text-amber-400 transition-all hover:border-amber-500/50 hover:bg-amber-500/20 disabled:pointer-events-none disabled:opacity-50"
-            title="AI 元数据补全"
-          >
-            {aiCompleteMetaLoading ? <Loader2 className="h-3 w-3 animate-spin" /> : <Sparkles className="h-3 w-3" />}
-            <span>{aiCompleteMetaLoading ? "补全中..." : "AI 补全"}</span>
-          </button>
-        )}
-        {aiConfigured && (
-          <button
-            onClick={handleAiSuggestCategory}
-            disabled={aiCategoryLoading}
-            className="flex items-center gap-1 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-medium text-emerald-400 transition-all hover:border-emerald-500/50 hover:bg-emerald-500/20 disabled:pointer-events-none disabled:opacity-50"
-            title="AI 自动分类"
-          >
-            {aiCategoryLoading ? <Loader2 className="h-3 w-3 animate-spin" /> : <Layers className="h-3 w-3" />}
-            <span>{aiCategoryLoading ? "分析中..." : "AI 分类"}</span>
-          </button>
-        )}
       </div>
     ) : null;
 
@@ -1052,60 +845,6 @@ export default function SeriesDetailPage() {
                   </div>
                 )}
 
-                {/* AI 解析结果展示 */}
-                {aiParsedResult && (
-                  <div className="mt-3 rounded-xl border-purple-500/20 bg-card p-4">
-                    <div className="mb-3 flex items-center justify-between">
-                      <div className="flex items-center gap-2 text-sm font-medium text-purple-400">
-                        <FileText className="h-4 w-4" />
-                        AI 解析文件名
-                      </div>
-                      <div className="flex gap-2">
-                        <button onClick={handleAiParseApply} className="rounded-md bg-purple-500/20 px-3 py-1 text-xs font-medium text-purple-300 transition-colors hover:bg-purple-500/30">应用结果</button>
-                        <button onClick={() => setAiParsedResult(null)} className="rounded-md px-2 py-1 text-xs text-muted hover:text-foreground"><X className="h-3.5 w-3.5" /></button>
-                      </div>
-                    </div>
-                    <div className="grid gap-1.5 text-xs">
-                      {Object.entries(aiParsedResult).filter(([, v]) => v != null && v !== "").map(([key, value]) => (
-                        <div key={key} className="flex gap-2">
-                          <span className="w-20 shrink-0 text-muted sm:w-24">{key}:</span>
-                          <span className="text-foreground">{String(value)}</span>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                {/* AI 封面分析结果展示 */}
-                {aiCoverResult && (
-                  <div className="mt-3 rounded-xl border-purple-500/20 bg-card p-4">
-                    <div className="mb-3 flex items-center justify-between">
-                      <div className="flex items-center gap-2 text-sm font-medium text-purple-400">
-                        <Eye className="h-4 w-4" />
-                        AI 封面分析
-                      </div>
-                      <div className="flex gap-2">
-                        <button onClick={handleAiCoverApply} className="rounded-md bg-purple-500/20 px-3 py-1 text-xs font-medium text-purple-300 transition-colors hover:bg-purple-500/30">应用结果</button>
-                        <button onClick={() => setAiCoverResult(null)} className="rounded-md px-2 py-1 text-xs text-muted hover:text-foreground"><X className="h-3.5 w-3.5" /></button>
-                      </div>
-                    </div>
-                    <div className="grid gap-1.5 text-xs">
-                      {Object.entries(aiCoverResult).filter(([, v]) => v != null && v !== "" && !Array.isArray(v)).map(([key, value]) => (
-                        <div key={key} className="flex gap-2">
-                          <span className="w-20 shrink-0 text-muted sm:w-24">{key}:</span>
-                          <span className="text-foreground">{String(value)}</span>
-                        </div>
-                      ))}
-                    </div>
-                    {Array.isArray((aiCoverResult as Record<string, unknown>).tags) && ((aiCoverResult as Record<string, unknown>).tags as string[]).length > 0 && (
-                      <div className="mt-2 flex flex-wrap gap-1">
-                        {((aiCoverResult as Record<string, unknown>).tags as string[]).map((tag: string) => (
-                          <span key={tag} className="rounded bg-purple-500/15 px-1.5 py-0.5 text-[10px] text-purple-300">{tag}</span>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                )}
               </div>
             </div>
           </div>

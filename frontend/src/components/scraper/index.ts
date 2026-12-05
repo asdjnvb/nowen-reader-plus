@@ -5,7 +5,6 @@ export { filterMetadataFolderTree, highlightSearchText, MetadataFolderTreeItem }
 export { FolderScrapePanel } from "./FolderScrapePanel";
 export { GuideOverlay } from "./GuideOverlay";
 export { HelpPanel } from "./HelpPanel";
-export { AIChatPanel } from "./AIChatPanel";
 export { BatchEditPanel } from "./BatchEditPanel";
 export { DetailInlineEditField } from "./DetailInlineEditField";
 export { DetailPanel } from "./DetailPanel";

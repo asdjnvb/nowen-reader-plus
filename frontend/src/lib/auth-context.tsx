@@ -9,7 +9,6 @@ interface AuthUser {
   username: string;
   nickname: string;
   role: string;
-  aiEnabled: boolean;
 }
 
 interface AuthContextType {

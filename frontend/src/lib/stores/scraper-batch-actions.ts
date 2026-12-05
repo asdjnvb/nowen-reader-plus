@@ -74,8 +74,7 @@ export async function startBatch() {
   const abort = new AbortController();
   abortController = abort;
 
-  const endpoint =
-    state.batchMode === "ai" ? "/api/metadata/ai-batch" : "/api/metadata/batch";
+  const endpoint = "/api/metadata/batch";
   const lang = navigator.language.startsWith("zh") ? "zh" : "en";
 
   try {

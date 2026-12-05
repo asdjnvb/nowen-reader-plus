@@ -107,24 +107,6 @@ func AdminRequired() gin.HandlerFunc {
 	}
 }
 
-// AIRequired is a middleware that requires the user to have AI access enabled.
-// Admin users always have AI access. Non-admin users need explicit aiEnabled flag.
-func AIRequired() gin.HandlerFunc {
-	return func(c *gin.Context) {
-		user := GetCurrentUser(c)
-		if user == nil {
-			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "Unauthorized"})
-			return
-		}
-		if user.Role != "admin" && !user.AiEnabled {
-			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "AI access not enabled for your account"})
-			return
-		}
-		c.Set(ContextKeyUser, user)
-		c.Next()
-	}
-}
-
 // RequireComicManagePermission is a middleware that requires the user to have manage access to the comic's library.
 func RequireComicManagePermission() gin.HandlerFunc {
 	return func(c *gin.Context) {
@@ -266,7 +248,6 @@ func authUserFromModel(user *model.User) *model.AuthUser {
 		Username:  user.Username,
 		Nickname:  user.Nickname,
 		Role:      user.Role,
-		AiEnabled: user.AiEnabled,
 	}
 }
 

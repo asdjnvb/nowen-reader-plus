@@ -4,7 +4,6 @@ import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { ChevronLeft, ChevronRight, List, Minus, Plus, Type, Brain, Loader2, BookOpenCheck, Bookmark, BookmarkPlus, Trash2, Search, X, Copy, MessageSquare, Highlighter, Volume2, Pause, Play, Timer, Square, Pencil, Download } from "lucide-react";
 import type { ReaderTheme } from "@/components/reader/ReaderToolbar";
 import { useLocale, useTranslation } from "@/lib/i18n";
-import { useAIStatus } from "@/hooks/useAIStatus";
 import { useAuth } from "@/lib/auth-context";
 import { apiPath } from "@/lib/base-path";
 import { idbSave, idbLoad } from "@/lib/idb-backup";
@@ -51,7 +50,6 @@ export default function TextReaderView({
   onChapterContentLoadedRef.current = onChapterContentLoaded;
   const { locale } = useLocale();
   const t = useTranslation();
-  const { aiConfigured } = useAIStatus();
   const { user } = useAuth();
   const uid = user?.id ?? "anon";
   const [content, setContent] = useState("");
@@ -83,17 +81,6 @@ export default function TextReaderView({
   const [chapterSummaries, setChapterSummaries] = useState<Record<number, string>>({});
   const [summaryLoadingIdx, setSummaryLoadingIdx] = useState<number | null>(null);
   const [showSummaries, setShowSummaries] = useState(false);
-  // 前情提要状态
-  const [recapLoading, setRecapLoading] = useState(false);
-  const [recapData, setRecapData] = useState<{ summary: string; keyCharacters?: string; lastCliffhanger?: string } | null>(null);
-  const [showRecap, setShowRecap] = useState(false);
-
-  // 当章节切换时隐藏前情提要
-  useEffect(() => {
-    setShowRecap(false);
-    setRecapData(null);
-  }, [currentPage]);
-
   // 外部控制TOC和Settings的显示
   useEffect(() => {
     if (externalShowTOC !== undefined) setShowTOC(externalShowTOC);
@@ -467,25 +454,6 @@ export default function TextReaderView({
   // 章节加载完成标志
   const chapterLoadedRef = useRef(false);
 
-  // AI 优化朗读状态
-  const [aiTtsEnabled, setAiTtsEnabled] = useState(() => {
-    if (typeof window !== "undefined") {
-      return localStorage.getItem("textReaderAiTts") === "true";
-    }
-    return false;
-  });
-  const [aiTtsRecap, setAiTtsRecap] = useState(true);
-  const [aiTtsSegments, setAiTtsSegments] = useState<Array<{
-    type: string;
-    speaker: string;
-    text: string;
-    pauseAfterMs: number;
-  }>>([]);
-  const [aiTtsCurrentIndex, setAiTtsCurrentIndex] = useState(0);
-  const [aiTtsPreparing, setAiTtsPreparing] = useState(false);
-  const [aiTtsError, setAiTtsError] = useState<string | null>(null);
-  const [aiTtsCached, setAiTtsCached] = useState(false);
-
   // 睡眠定时状态
   const [sleepTimer, setSleepTimer] = useState<number | null>(null); // 分钟数，null 表示未设置
   const [sleepTimerRemaining, setSleepTimerRemaining] = useState(0); // 剩余秒数
@@ -494,11 +462,7 @@ export default function TextReaderView({
   const [showSleepMenu, setShowSleepMenu] = useState(false);
 
   // 断点续听状态
-  const [resumePrompt, setResumePrompt] = useState<{
-    chapterIndex: number;
-    segmentIndex: number;
-    mode: string;
-  } | null>(null);
+  const [resumePrompt, setResumePrompt] = useState<{ chapterIndex: number } | null>(null);
 
   // 自动翻页状态
   const [autoScrollActive, setAutoScrollActive] = useState(false);
@@ -590,10 +554,6 @@ export default function TextReaderView({
       contentRef.current.scrollTop = 0;
     }
     setSwipePage(0);
-    // 清除 AI TTS 状态
-    setAiTtsSegments([]);
-    setAiTtsCurrentIndex(0);
-    setAiTtsError(null);
     // 清除 auto-next 定时器
     if (autoNextTimerRef.current) {
       clearTimeout(autoNextTimerRef.current);
@@ -1221,52 +1181,6 @@ export default function TextReaderView({
     return content;
   }, [content, isHTML]);
 
-  // 保存 AI 朗读设置
-  useEffect(() => {
-    localStorage.setItem("textReaderAiTts", String(aiTtsEnabled));
-  }, [aiTtsEnabled]);
-
-  // 准备 AI 朗读文本
-  const prepareAiTts = useCallback(async (forceRefresh = false) => {
-    if (!comicId || !chapters[currentPage]) return null;
-
-    setAiTtsPreparing(true);
-    setAiTtsError(null);
-
-    try {
-      const res = await fetch(apiPath(`/api/comics/${comicId}/chapter/${currentPage}/audiobook/prepare`), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          includeRecap: aiTtsRecap,
-          forceRefresh,
-        }),
-      });
-
-      if (!res.ok) {
-        throw new Error('AI 准备失败');
-      }
-
-      const data = await res.json();
-
-      if (data.error && data.source === 'fallback') {
-        setAiTtsError(data.error);
-        setAiTtsCached(false);
-        return null;
-      }
-
-      setAiTtsSegments(data.segments || []);
-      setAiTtsCurrentIndex(0);
-      setAiTtsCached(data.cached || false);
-      return data;
-    } catch (err) {
-      setAiTtsError(err instanceof Error ? err.message : 'AI 准备失败');
-      return null;
-    } finally {
-      setAiTtsPreparing(false);
-    }
-  }, [comicId, currentPage, aiTtsRecap]);
-
   // 播放单个 segment（带会话检查）
   const speakSegment = useCallback((text: string, session: number, onEnd: () => void) => {
     if (!ttsSupported) return;
@@ -1300,38 +1214,6 @@ export default function TextReaderView({
     window.speechSynthesis.speak(utterance);
   }, [ttsSupported, ttsRate]);
 
-  // 播放 AI segments 队列（带会话检查）
-  const playSegmentsQueue = useCallback((startIndex: number, session: number) => {
-    // 检查会话是否仍然有效
-    if (session !== ttsSessionRef.current) return;
-
-    if (startIndex >= aiTtsSegments.length) {
-      // 当前章节播放完毕，自动下一章
-      setTtsPlaying(false);
-      setTtsPaused(false);
-      if (currentPage < chapters.length - 1) {
-        onPageChange(currentPage + 1);
-        // 使用 ref 存储定时器，以便清除
-        autoNextTimerRef.current = setTimeout(() => {
-          if (session === ttsSessionRef.current) {
-            window.dispatchEvent(new CustomEvent('novel-tts-auto-next'));
-          }
-        }, 1500);
-      }
-      return;
-    }
-
-    const segment = aiTtsSegments[startIndex];
-    setAiTtsCurrentIndex(startIndex);
-
-    speakSegment(segment.text, session, () => {
-      // 暂停后继续播放下一个 segment
-      const timer = setTimeout(() => {
-        playSegmentsQueue(startIndex + 1, session);
-      }, segment.pauseAfterMs || 500);
-    });
-  }, [aiTtsSegments, currentPage, chapters.length, onPageChange, speakSegment]);
-
   // 开始 TTS 朗读
   const startTTS = useCallback(async () => {
     if (!ttsSupported) return;
@@ -1343,51 +1225,6 @@ export default function TextReaderView({
     if (autoNextTimerRef.current) {
       clearTimeout(autoNextTimerRef.current);
       autoNextTimerRef.current = null;
-    }
-
-    // AI 优化朗读模式
-    if (aiTtsEnabled && aiConfigured) {
-      setTtsPlaying(true);
-      setTtsPaused(false);
-      setShowTtsPanel(true);
-
-      const result = await prepareAiTts();
-      // 检查会话是否仍然有效
-      if (session !== ttsSessionRef.current) return;
-
-      if (result && result.segments.length > 0) {
-        // 先播放前情提要
-        if (result.recap && aiTtsRecap) {
-          speakSegment(result.recap, session, () => {
-            setTimeout(() => {
-              playSegmentsQueue(0, session);
-            }, 800);
-          });
-        } else {
-          playSegmentsQueue(0, session);
-        }
-      } else {
-        // AI 失败，回退到原始朗读
-        const text = getChapterText();
-        if (!text.trim()) {
-          setTtsPlaying(false);
-          return;
-        }
-        speakSegment(text, session, () => {
-          if (session !== ttsSessionRef.current) return;
-          setTtsPlaying(false);
-          setTtsPaused(false);
-          if (currentPage < chapters.length - 1) {
-            onPageChange(currentPage + 1);
-            autoNextTimerRef.current = setTimeout(() => {
-              if (session === ttsSessionRef.current) {
-                window.dispatchEvent(new CustomEvent('novel-tts-auto-next'));
-              }
-            }, 1500);
-          }
-        });
-      }
-      return;
     }
 
     // 原始朗读模式
@@ -1409,7 +1246,7 @@ export default function TextReaderView({
     });
     setTtsPlaying(true);
     setTtsPaused(false);
-  }, [ttsSupported, aiTtsEnabled, aiConfigured, aiTtsRecap, getChapterText, speakSegment, prepareAiTts, playSegmentsQueue, currentPage, chapters.length, onPageChange]);
+  }, [ttsSupported, getChapterText, speakSegment, currentPage, chapters.length, onPageChange]);
 
   // 暂停/继续 TTS
   const toggleTTSPause = useCallback(() => {
@@ -1442,7 +1279,6 @@ export default function TextReaderView({
     setSleepTimerRemaining(0);
     setTtsPlaying(false);
     setTtsPaused(false);
-    setAiTtsCurrentIndex(0);
     // 清除断点续听记录
     if (comicId) {
       localStorage.removeItem(`novel-tts-resume-${comicId}`);
@@ -1505,12 +1341,10 @@ export default function TextReaderView({
     if (!comicId || !ttsPlaying) return;
     const resumeData = {
       chapterIndex: currentPage,
-      segmentIndex: aiTtsCurrentIndex,
-      mode: aiTtsEnabled ? 'ai' : 'original',
       timestamp: Date.now(),
     };
     localStorage.setItem(`novel-tts-resume-${comicId}`, JSON.stringify(resumeData));
-  }, [comicId, ttsPlaying, currentPage, aiTtsCurrentIndex, aiTtsEnabled]);
+  }, [comicId, ttsPlaying, currentPage]);
 
   // 检查断点续听
   useEffect(() => {
@@ -1534,7 +1368,7 @@ export default function TextReaderView({
   // 继续听
   const handleResumeTts = useCallback(async () => {
     if (!resumePrompt) return;
-    const { chapterIndex, segmentIndex, mode } = resumePrompt;
+    const { chapterIndex } = resumePrompt;
     setResumePrompt(null);
 
     // 如果需要跳转章节
@@ -1542,11 +1376,6 @@ export default function TextReaderView({
       onPageChange(chapterIndex);
       // 等待章节加载后开始播放
       await new Promise(resolve => setTimeout(resolve, 500));
-    }
-
-    // 设置 AI 模式
-    if (mode === 'ai') {
-      setAiTtsEnabled(true);
     }
 
     // 开始播放
@@ -1567,36 +1396,6 @@ export default function TextReaderView({
       setSleepTimer(null);
     }
   }, [sleepTimer, ttsPlaying]);
-
-  // 上一句（AI 模式）
-  const ttsPrevSegment = useCallback(() => {
-    if (!aiTtsEnabled || aiTtsSegments.length === 0) return;
-    // 增加会话 ID，取消之前的播放
-    const session = ++ttsSessionRef.current;
-    window.speechSynthesis.cancel();
-    const prevIndex = Math.max(0, aiTtsCurrentIndex - 1);
-    setAiTtsCurrentIndex(prevIndex);
-    speakSegment(aiTtsSegments[prevIndex].text, session, () => {
-      setTimeout(() => {
-        playSegmentsQueue(prevIndex + 1, session);
-      }, aiTtsSegments[prevIndex].pauseAfterMs || 500);
-    });
-  }, [aiTtsEnabled, aiTtsSegments, aiTtsCurrentIndex, speakSegment, playSegmentsQueue]);
-
-  // 下一句（AI 模式）
-  const ttsNextSegment = useCallback(() => {
-    if (!aiTtsEnabled || aiTtsSegments.length === 0) return;
-    // 增加会话 ID，取消之前的播放
-    const session = ++ttsSessionRef.current;
-    window.speechSynthesis.cancel();
-    const nextIndex = Math.min(aiTtsSegments.length - 1, aiTtsCurrentIndex + 1);
-    setAiTtsCurrentIndex(nextIndex);
-    speakSegment(aiTtsSegments[nextIndex].text, session, () => {
-      setTimeout(() => {
-        playSegmentsQueue(nextIndex + 1, session);
-      }, aiTtsSegments[nextIndex].pauseAfterMs || 500);
-    });
-  }, [aiTtsEnabled, aiTtsSegments, aiTtsCurrentIndex, speakSegment, playSegmentsQueue]);
 
   // 监听自动播放下一章事件
   useEffect(() => {
@@ -2086,95 +1885,6 @@ export default function TextReaderView({
                 </h2>
               )}
 
-              {/* AI 前情提要 */}
-              {comicId && aiConfigured && currentPage > 0 && (
-                <div className="mb-6">
-                  {!showRecap ? (
-                    <button
-                      onClick={async () => {
-                        if (recapLoading) return;
-                        setRecapLoading(true);
-                        setShowRecap(true);
-                        try {
-                          const res = await fetch(apiPath(`/api/comics/${comicId}/ai-chapter-recap`), {
-                            method: "POST",
-                            headers: { "Content-Type": "application/json" },
-                            body: JSON.stringify({ chapterIndex: currentPage, targetLang: locale }),
-                          });
-                          if (res.ok) {
-                            const data = await res.json();
-                            setRecapData(data.recap || null);
-                          }
-                        } catch {
-                          setRecapData(null);
-                        } finally {
-                          setRecapLoading(false);
-                        }
-                      }}
-                      disabled={recapLoading}
-                      className={`mx-auto flex items-center gap-2 rounded-xl px-4 py-2 text-xs transition-all ${
-                        isDark
-                          ? "bg-purple-500/10 text-purple-400 hover:bg-purple-500/20 border border-purple-500/20"
-                          : "bg-purple-50 text-purple-600 hover:bg-purple-100 border border-purple-200"
-                      }`}
-                    >
-                      <BookOpenCheck className="h-3.5 w-3.5" />
-                      {locale === "zh-CN" ? "📖 查看前情提要" : "📖 Previously On..."}
-                    </button>
-                  ) : (
-                    <div className={`rounded-xl p-4 transition-all ${
-                      isDark
-                        ? "bg-purple-500/5 border border-purple-500/20"
-                        : "bg-purple-50/80 border border-purple-200/60"
-                    }`}>
-                      <div className="flex items-center justify-between mb-2">
-                        <span className={`flex items-center gap-1.5 text-xs font-medium ${
-                          isDark ? "text-purple-400" : "text-purple-600"
-                        }`}>
-                          <BookOpenCheck className="h-3.5 w-3.5" />
-                          {locale === "zh-CN" ? "前情提要" : "Previously On..."}
-                        </span>
-                        <button
-                          onClick={() => setShowRecap(false)}
-                          className={`text-xs px-2 py-0.5 rounded ${
-                            isDark ? "text-zinc-500 hover:text-zinc-300" : "text-zinc-400 hover:text-zinc-600"
-                          }`}
-                        >
-                          ✕
-                        </button>
-                      </div>
-                      {recapLoading ? (
-                        <div className="flex items-center gap-2 py-4 justify-center">
-                          <Loader2 className={`h-4 w-4 animate-spin ${isDark ? "text-purple-400/50" : "text-purple-400"}`} />
-                          <span className={`text-xs ${isDark ? "text-zinc-500" : "text-zinc-400"}`}>
-                            {locale === "zh-CN" ? "生成前情提要中..." : "Generating recap..."}
-                          </span>
-                        </div>
-                      ) : recapData ? (
-                        <div className="space-y-2">
-                          <p className={`text-sm leading-relaxed ${isDark ? "text-zinc-300/80" : "text-zinc-600"}`}>
-                            {recapData.summary}
-                          </p>
-                          {recapData.keyCharacters && (
-                            <p className={`text-xs ${isDark ? "text-purple-400/60" : "text-purple-500/70"}`}>
-                              👤 {recapData.keyCharacters}
-                            </p>
-                          )}
-                          {recapData.lastCliffhanger && (
-                            <p className={`text-xs ${isDark ? "text-amber-400/60" : "text-amber-600/70"}`}>
-                              ⚡ {recapData.lastCliffhanger}
-                            </p>
-                          )}
-                        </div>
-                      ) : (
-                        <p className={`text-xs py-2 ${isDark ? "text-zinc-500" : "text-zinc-400"}`}>
-                          {locale === "zh-CN" ? "暂无前情提要" : "No recap available"}
-                        </p>
-                      )}
-                    </div>
-                  )}
-                </div>
-              )}
 
               {/* Text content */}
               <div
@@ -2618,20 +2328,6 @@ export default function TextReaderView({
                   </button>
                 </div>
                 <div className="flex items-center gap-2">
-                  {tocTab === 'toc' && comicId && aiConfigured && (
-                    <button
-                      onClick={() => setShowSummaries((v) => !v)}
-                      className={`flex items-center gap-1 rounded-lg px-2 py-1 text-[10px] transition-colors ${
-                        showSummaries
-                          ? "bg-purple-500/20 text-purple-400"
-                          : `${theme.tocText}`
-                      }`}
-                      title={locale === "zh-CN" ? "AI 章节摘要" : "AI Chapter Summaries"}
-                    >
-                      <Brain className="h-3 w-3" />
-                      AI
-                    </button>
-                  )}
                   {tocTab === 'bookmark' && (
                     <button
                       onClick={addBookmark}
@@ -2715,51 +2411,8 @@ export default function TextReaderView({
                             {locale === "zh-CN" ? "已缓存" : "cached"}
                           </span>
                         )}
-                        {showSummaries && chapterSummaries[i] && (
-                          <span className={`mt-0.5 block text-[10px] leading-tight ${
-                            isDark ? "text-purple-400/60" : "text-purple-500/60"
-                          }`}>
-                            {chapterSummaries[i]}
-                          </span>
-                        )}
-                        {showSummaries && !chapterSummaries[i] && summaryLoadingIdx === i && (
-                          <span className={`mt-0.5 flex items-center gap-1 text-[10px] ${
-                            isDark ? "text-zinc-500" : "text-zinc-400"
-                          }`}>
-                            <Loader2 className="h-2.5 w-2.5 animate-spin" />
-                            {locale === "zh-CN" ? "生成中..." : "Generating..."}
-                          </span>
-                        )}
                       </span>
                     </button>
-                    {showSummaries && comicId && aiConfigured && !chapterSummaries[i] && summaryLoadingIdx !== i && (
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setSummaryLoadingIdx(i);
-                          fetch(apiPath(`/api/comics/${comicId}/ai-chapter-summary`), {
-                            method: "POST",
-                            headers: { "Content-Type": "application/json" },
-                            body: JSON.stringify({ chapterIndex: i, targetLang: locale }),
-                          })
-                            .then((res) => res.ok ? res.json() : null)
-                            .then((data) => {
-                              if (data?.summary?.summary) {
-                                setChapterSummaries((prev) => ({ ...prev, [i]: data.summary.summary }));
-                              }
-                            })
-                            .finally(() => setSummaryLoadingIdx(null));
-                        }}
-                        className={`ml-auto shrink-0 rounded px-1.5 py-0.5 text-[9px] transition-colors ${
-                          isDark
-                            ? "bg-purple-500/10 text-purple-400 hover:bg-purple-500/20"
-                            : "bg-purple-500/10 text-purple-500 hover:bg-purple-500/20"
-                        }`}
-                      >
-                        <Brain className="h-2.5 w-2.5" />
-                      </button>
-                    )}
                   </div>
                 ))}
               </div>
@@ -2940,45 +2593,6 @@ export default function TextReaderView({
         </>
       )}
 
-      {/* AI 优化朗读开关（TTS 面板旁边） */}
-      {showTtsPanel && !ttsPlaying && aiConfigured && (
-        <div
-          className={`fixed bottom-16 left-1/2 z-[55] -translate-x-1/2 flex items-center gap-3 rounded-2xl px-4 py-2.5 shadow-2xl backdrop-blur-xl ${
-            isDark ? "bg-zinc-800/95 border border-zinc-700" : "bg-white/95 border border-zinc-200"
-          }`}
-        >
-          <Brain className={`h-4 w-4 ${aiTtsEnabled ? "text-accent" : isDark ? "text-zinc-500" : "text-zinc-400"}`} />
-          <span className={`text-xs ${isDark ? "text-zinc-300" : "text-zinc-700"}`}>
-            AI 优化朗读
-          </span>
-          <button
-            onClick={() => setAiTtsEnabled(!aiTtsEnabled)}
-            className={`relative h-5 w-9 rounded-full transition-colors ${
-              aiTtsEnabled ? "bg-accent" : isDark ? "bg-zinc-600" : "bg-zinc-300"
-            }`}
-          >
-            <div
-              className={`absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition-transform ${
-                aiTtsEnabled ? "translate-x-4" : "translate-x-0.5"
-              }`}
-            />
-          </button>
-          {aiTtsEnabled && (
-            <label className="flex items-center gap-1.5">
-              <input
-                type="checkbox"
-                checked={aiTtsRecap}
-                onChange={(e) => setAiTtsRecap(e.target.checked)}
-                className="h-3 w-3 rounded accent-accent"
-              />
-              <span className={`text-[10px] ${isDark ? "text-zinc-400" : "text-zinc-500"}`}>
-                前情提要
-              </span>
-            </label>
-          )}
-        </div>
-      )}
-
       {/* TTS 听书控制面板 - 播放器风格 */}
       {showTtsPanel && ttsPlaying && (
         <div
@@ -2994,20 +2608,6 @@ export default function TextReaderView({
                   {chapterTitle || `第 ${currentPage + 1} 章`}
                 </div>
                 <div className="flex items-center gap-2 mt-0.5">
-                  {/* 模式标签 */}
-                  <span className={`text-[10px] px-1.5 py-0.5 rounded ${
-                    aiTtsEnabled && aiTtsSegments.length > 0
-                      ? "bg-accent/20 text-accent"
-                      : isDark ? "bg-zinc-700 text-zinc-400" : "bg-zinc-200 text-zinc-500"
-                  }`}>
-                    {aiTtsEnabled && aiTtsSegments.length > 0 ? "AI" : "原始"}
-                  </span>
-                  {/* 进度 */}
-                  {aiTtsEnabled && aiTtsSegments.length > 0 ? (
-                    <span className={`text-[10px] ${isDark ? "text-zinc-400" : "text-zinc-500"}`}>
-                      {aiTtsCurrentIndex + 1}/{aiTtsSegments.length}
-                    </span>
-                  ) : null}
                   {/* 睡眠定时 */}
                   {sleepTimer !== null && (
                     <span className={`text-[10px] flex items-center gap-0.5 ${isDark ? "text-amber-400" : "text-amber-600"}`}>
@@ -3017,18 +2617,6 @@ export default function TextReaderView({
                   )}
                 </div>
               </div>
-              {/* 状态指示 */}
-              {aiTtsPreparing && (
-                <Loader2 className="h-4 w-4 animate-spin text-accent shrink-0" />
-              )}
-              {aiTtsError && !aiTtsPreparing && (
-                <span className="text-[10px] text-amber-400 shrink-0">已回退</span>
-              )}
-              {aiTtsCached && !aiTtsPreparing && (
-                <span className={`text-[10px] px-1.5 py-0.5 rounded shrink-0 ${
-                  isDark ? "bg-green-500/20 text-green-400" : "bg-green-50 text-green-600"
-                }`}>缓存</span>
-              )}
             </div>
           </div>
 
@@ -3036,17 +2624,6 @@ export default function TextReaderView({
           <div className="px-4 py-2.5">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-1">
-                {/* 上一句 */}
-                <button
-                  onClick={ttsPrevSegment}
-                  disabled={!aiTtsEnabled || aiTtsSegments.length === 0 || aiTtsCurrentIndex <= 0}
-                  className={`rounded-full p-2 transition-colors disabled:opacity-30 ${
-                    isDark ? "hover:bg-zinc-700 text-zinc-200" : "hover:bg-zinc-100 text-zinc-700"
-                  }`}
-                  title={t.reader.aiTtsPrev || "上一句"}
-                >
-                  <ChevronLeft className="h-4 w-4" />
-                </button>
 
                 {/* 播放/暂停 */}
                 <button
@@ -3070,17 +2647,6 @@ export default function TextReaderView({
                   <Square className="h-3.5 w-3.5" />
                 </button>
 
-                {/* 下一句 */}
-                <button
-                  onClick={ttsNextSegment}
-                  disabled={!aiTtsEnabled || aiTtsSegments.length === 0 || aiTtsCurrentIndex >= aiTtsSegments.length - 1}
-                  className={`rounded-full p-2 transition-colors disabled:opacity-30 ${
-                    isDark ? "hover:bg-zinc-700 text-zinc-200" : "hover:bg-zinc-100 text-zinc-700"
-                  }`}
-                  title={t.reader.aiTtsNext || "下一句"}
-                >
-                  <ChevronRight className="h-4 w-4" />
-                </button>
               </div>
 
               <div className="flex items-center gap-1">
@@ -3182,14 +2748,6 @@ export default function TextReaderView({
               </div>
             </div>
 
-            {/* 错误提示 */}
-            {aiTtsError && !aiTtsPreparing && (
-              <div className={`mt-2 px-2 py-1.5 rounded-lg text-[10px] ${
-                isDark ? "bg-amber-500/10 text-amber-400" : "bg-amber-50 text-amber-600"
-              }`}>
-                AI 优化失败，已回退原始朗读
-              </div>
-            )}
           </div>
         </div>
       )}
@@ -3207,7 +2765,7 @@ export default function TextReaderView({
               继续听书？
             </div>
             <div className={`text-[10px] ${isDark ? "text-zinc-400" : "text-zinc-500"}`}>
-              第 {resumePrompt.chapterIndex + 1} 章 · {resumePrompt.mode === 'ai' ? 'AI 朗读' : '原始朗读'}
+              第 {resumePrompt.chapterIndex + 1} 章
             </div>
           </div>
           <button

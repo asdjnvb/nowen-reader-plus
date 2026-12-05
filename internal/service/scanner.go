@@ -1261,7 +1261,7 @@ func SyncComicsToDatabase() {
 		}
 
 		// 扫描期统一规则：当用户在 site-config.scanRules 启用了规则引擎，
-		// 在新增文件后自动执行（AI 智能识别 + 虚拟归类）。默认关闭，故零侵入。
+		// 在新增文件后自动执行（虚拟归类 + 目录整理）。默认关闭，故零侵入。
 		RunScanRulesForNewlyAdded()
 	}
 

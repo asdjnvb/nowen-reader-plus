@@ -6,7 +6,7 @@ import (
 )
 
 func registerMetadataRoutes(api *gin.RouterGroup) {
-	// Phase 4: Metadata, AI, OPDS, Recommendations, etc.
+	// Phase 4: Metadata, OPDS, Recommendations, etc.
 	// ============================================================
 
 	// Metadata scraping — requires admin + scraper enabled
@@ -22,84 +22,12 @@ func registerMetadataRoutes(api *gin.RouterGroup) {
 		metadataGroup.POST("/batch", meta.Batch)
 		metadataGroup.POST("/translate-batch", meta.TranslateBatch)
 		metadataGroup.GET("/stats", meta.Stats)
-		metadataGroup.POST("/ai-batch", meta.AIBatch)
 		metadataGroup.GET("/library", meta.Library)
 		metadataGroup.POST("/batch-selected", meta.BatchSelected)
 		metadataGroup.POST("/clear", meta.ClearMetadata)
 		metadataGroup.POST("/batch-rename", meta.BatchRename)
-		metadataGroup.POST("/ai-rename", meta.AIRename)
-		metadataGroup.POST("/ai-chat", meta.AIChat)
 		metadataGroup.GET("/folder-tree", meta.FolderTree)
 		metadataGroup.POST("/batch-folder", meta.BatchFolder)
-	}
-
-	// AI services
-	ai := NewAIHandler()
-
-	// AI 状态查询（所有登录用户可查看）
-	aiStatus := api.Group("/ai")
-	aiStatus.Use(middleware.AuthRequired())
-	{
-		aiStatus.GET("/status", ai.Status)
-		aiStatus.GET("/usage", ai.GetUsageStats)
-	}
-
-	// AI 配置管理（仅管理员）
-	aiAdmin := api.Group("/ai")
-	aiAdmin.Use(middleware.AdminRequired())
-	{
-		aiAdmin.GET("/settings", ai.GetSettings)
-		aiAdmin.PUT("/settings", ai.UpdateSettings)
-		aiAdmin.GET("/models", ai.Models)
-		aiAdmin.DELETE("/usage", ai.ResetUsageStats)
-		aiAdmin.POST("/test", ai.TestConnection)
-		aiAdmin.GET("/prompts", ai.GetPromptTemplates)
-		aiAdmin.PUT("/prompts", ai.UpdatePromptTemplates)
-		aiAdmin.DELETE("/prompts", ai.ResetPromptTemplates)
-	}
-
-	// 本地模型管理（仅管理员）
-	localAI := &LocalAIHandler{}
-	localAIGroup := api.Group("/ai/local")
-	localAIGroup.Use(middleware.AdminRequired())
-	{
-		localAIGroup.GET("/status", localAI.GetStatus)
-		localAIGroup.POST("/start", localAI.Start)
-		localAIGroup.POST("/stop", localAI.Stop)
-		localAIGroup.POST("/test", localAI.TestConnection)
-		localAIGroup.GET("/models", localAI.ScanModels)
-		localAIGroup.PUT("/config", localAI.SaveConfig)
-	}
-
-	// AI 使用功能（需要 AI 权限）
-	aiUse := api.Group("/ai")
-	aiUse.Use(middleware.AIRequired())
-	{
-		aiUse.POST("/chat", ai.Chat)
-		aiUse.POST("/semantic-search", ai.SemanticSearch)
-		aiUse.POST("/reading-insight", ai.GenerateReadingInsight)
-		aiUse.POST("/batch-suggest-tags", ai.BatchSuggestTags)
-		aiUse.POST("/enhance-group-detect", ai.EnhanceGroupDetect)
-		aiUse.POST("/suggest-category", ai.SuggestCategory)
-		aiUse.POST("/batch-suggest-category", ai.BatchSuggestCategory)
-		aiUse.POST("/verify-duplicates", ai.VerifyDuplicates)
-		aiUse.POST("/recommend-goal", ai.RecommendGoal)
-	}
-
-	// AI per-comic features — require AI access
-	comicByIDAI := api.Group("/comics/:id")
-	comicByIDAI.Use(middleware.AIRequired())
-	{
-		comicByIDAI.POST("/ai-summary", ai.GenerateSummary)
-		comicByIDAI.POST("/ai-parse-filename", ai.ParseFilename)
-		comicByIDAI.POST("/ai-infer-title", ai.InferTitle)
-		comicByIDAI.POST("/ai-suggest-tags", ai.SuggestTags)
-		comicByIDAI.POST("/ai-analyze-cover", ai.AnalyzeCover)
-		comicByIDAI.POST("/ai-complete-metadata", ai.CompleteMetadata)
-		comicByIDAI.POST("/ai-chapter-recap", ai.ChapterRecap)
-		comicByIDAI.POST("/ai-chapter-summary", ai.ChapterSummary)
-		comicByIDAI.POST("/ai-chapter-summaries", ai.BatchChapterSummaries)
-		comicByIDAI.POST("/ai-translate-page", ai.TranslatePage)
 	}
 
 	// OPDS 1.2 protocol — browser session, Bearer API key, or scoped Basic API key.
@@ -134,13 +62,6 @@ func registerMetadataRoutes(api *gin.RouterGroup) {
 	{
 		recRead.GET("", rec.GetRecommendations)
 		recRead.GET("/similar/:id", rec.GetSimilar)
-	}
-
-	// AI recommendation reasons — require AI access
-	aiRecGroup := api.Group("")
-	aiRecGroup.Use(middleware.AIRequired())
-	{
-		aiRecGroup.POST("/recommendations/ai-reasons", ai.GenerateRecommendationReasons)
 	}
 
 	// Tag translation — requires admin
@@ -204,13 +125,10 @@ func registerMetadataRoutes(api *gin.RouterGroup) {
 		groupWrite.PUT("/:id/tags", group.SetGroupTags)
 		groupWrite.POST("/:id/sync-tags", group.SyncGroupTags)
 		groupWrite.POST("/:id/override-tags", group.OverrideGroupTags)
-		groupWrite.POST("/:id/ai-suggest-tags", group.AISuggestTags)
 		groupWrite.PUT("/:id/categories", group.SetGroupCategories)
 		groupWrite.POST("/:id/sync-categories", group.SyncGroupCategories)
-		groupWrite.POST("/:id/ai-suggest-categories", group.AISuggestCategories)
 		groupWrite.POST("/:id/scrape-metadata", middleware.ScraperRequired(), group.ScrapeMetadata)
 		groupWrite.POST("/:id/apply-metadata", middleware.ScraperRequired(), group.ApplyScrapedMetadata)
-		groupWrite.POST("/:id/ai-recognize", middleware.ScraperRequired(), group.AIRecognize)
 		groupWrite.POST("/auto-group-by-dir", group.AutoGroupByDirectory)
 		groupWrite.POST("/auto-detect", group.AutoDetect)
 		groupWrite.POST("/batch-create", group.BatchCreate)

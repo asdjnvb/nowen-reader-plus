@@ -9,7 +9,7 @@ import (
 )
 
 // RequestTimeout 返回一个全局请求超时中间件。
-// 对于大多数API请求设置超时，防止远程调用（如元数据抓取、AI分析）挂起占用 goroutine。
+// 对于大多数API请求设置超时，防止远程调用（如元数据抓取）挂起占用 goroutine。
 // 排除下载、上传、SSE等需要长连接的路径。
 //
 // 注意：不在独立 goroutine 中调用 c.Next()，避免 Gin Context 并发写入冲突。
@@ -51,7 +51,6 @@ func isLongRunningPath(path string) bool {
 		"/api/comics/batch",
 		"/api/metadata/batch",
 		"/api/metadata/scan",
-		"/api/ai/", // AI 接口调用 LLM 耗时较长，跳过全局超时
 	}
 	for _, prefix := range longRunningPrefixes {
 		if len(path) >= len(prefix) && path[:len(prefix)] == prefix {

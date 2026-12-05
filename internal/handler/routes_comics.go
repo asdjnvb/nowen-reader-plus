@@ -154,10 +154,10 @@ func registerComicRoutes(api *gin.RouterGroup) {
 		imgRead.POST("/warmup-done", img.WarmupDone)
 	}
 
-	// 听书 AI 增强（需要 AI 权限）
+	// 听书文本准备（本地分句，不依赖外部服务）
 	audiobook := &AudiobookHandler{}
 	audiobookGroup := api.Group("/comics/:id")
-	audiobookGroup.Use(middleware.AIRequired())
+	audiobookGroup.Use(middleware.AuthRequired())
 	{
 		audiobookGroup.POST("/chapter/:index/audiobook/prepare", audiobook.Prepare)
 	}

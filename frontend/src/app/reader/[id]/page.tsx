@@ -24,9 +24,6 @@ import ReaderOptionsPanel from "@/components/reader/ReaderOptionsPanel";
 import { Heart, Star, Tag, X, Plus, List, Trash2, ExternalLink } from "lucide-react";
 import { useTranslation, useLocale } from "@/lib/i18n";
 import ForbiddenPage from "@/components/ForbiddenPage";
-import AIChatPanel from "@/components/reader/AIChatPanel";
-import PageTranslateOverlay from "@/components/reader/PageTranslateOverlay";
-import { useAIStatus } from "@/hooks/useAIStatus";
 import { useReaderOptions } from "@/hooks/useReaderOptions";
 import { useComicBookmarks } from "@/hooks/useComicBookmarks";
 import { useCoverAmbientColor } from "@/hooks/useCoverAmbientColor";
@@ -53,7 +50,6 @@ export default function ReaderPage() {
   const comicId = params.id as string;
   const t = useTranslation();
   const { locale } = useLocale();
-  const { aiConfigured } = useAIStatus();
   const [seriesGroupId, setSeriesGroupId] = useState<number | null>(null);
   const {
     options: readerOpts,
@@ -873,27 +869,6 @@ export default function ReaderPage() {
             <p className="text-xs text-white/80 text-center whitespace-nowrap">{t.readerToolbar.gestureHint}</p>
           </div>
         </div>
-      )}
-
-      {/* AI Chat Panel - 移动端调整按钮位置避免与翻译按钮重叠 */}
-      {aiConfigured && readerOpts.showAIChat && (
-        <AIChatPanel
-          comicId={comicId}
-          locale={locale}
-          contextImageUrl={pages[currentPage] || undefined}
-          contextLabel={`${t.reader.currentPage}: ${currentPage + 1} / ${pages.length}`}
-          readerTheme={readerTheme}
-        />
-      )}
-
-      {/* Page Translation Overlay (Phase 4) */}
-      {aiConfigured && !isNovel && !isPdf && readerOpts.showTranslate && (
-        <PageTranslateOverlay
-          comicId={comicId}
-          pageIndex={currentPage}
-          locale={locale}
-          readerTheme={readerTheme}
-        />
       )}
 
       {/* 手势引导提示（首次使用时显示） */}

@@ -137,11 +137,8 @@ func PreviewTxtChapterRule(comicID, pattern string) (int, []string, error) {
 }
 
 // InvalidateConfiguredTxtCache only clears the affected book. It deliberately
-// does not touch EPUB/MOBI readers or unrelated TXT books. Chapter-indexed AI
-// summaries are also cleared because a rule change can redefine every index.
+// does not touch EPUB/MOBI readers or unrelated TXT books.
 func InvalidateConfiguredTxtCache(comicID string) {
-	ClearChapterSummaryCache(comicID)
-
 	configuredTxtReaderMu.Lock()
 	defer configuredTxtReaderMu.Unlock()
 	if entry, ok := configuredTxtReaderCache[comicID]; ok {

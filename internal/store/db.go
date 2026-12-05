@@ -149,7 +149,6 @@ func createTables() error {
 			"password"  TEXT NOT NULL,
 			"nickname"  TEXT NOT NULL DEFAULT '',
 			"role"      TEXT NOT NULL DEFAULT 'user',
-			"aiEnabled" BOOLEAN NOT NULL DEFAULT 0,
 			"createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
 			"updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 		)`,

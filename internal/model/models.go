@@ -12,7 +12,6 @@ type User struct {
 	Password  string    `json:"-"` // never expose in JSON
 	Nickname  string    `json:"nickname"`
 	Role      string    `json:"role"` // "admin" | "user"
-	AiEnabled bool      `json:"aiEnabled"`
 	CreatedAt time.Time `json:"createdAt"`
 	UpdatedAt time.Time `json:"updatedAt"`
 }
@@ -23,7 +22,6 @@ type AuthUser struct {
 	Username  string `json:"username"`
 	Nickname  string `json:"nickname"`
 	Role      string `json:"role"`
-	AiEnabled bool   `json:"aiEnabled"`
 }
 
 type UserSession struct {

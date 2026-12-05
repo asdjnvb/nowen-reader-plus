@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"log"
 	"net/http"
 	"time"
 
@@ -181,66 +180,6 @@ func (h *SeriesHandler) ApplyScrapedMetadata(c *gin.Context) {
 		"syncSuccess": syncSuccess,
 		"syncErrors":  syncErrors,
 	})
-}
-
-func (h *SeriesHandler) AIRecognize(c *gin.Context) {
-	detail, ok := h.manageableDetail(c)
-	if !ok {
-		return
-	}
-	var body struct {
-		Lang       string `json:"lang"`
-		TargetLang string `json:"targetLang"`
-	}
-	_ = c.ShouldBindJSON(&body)
-	lang := body.Lang
-	if lang == "" {
-		lang = body.TargetLang
-	}
-	if lang == "" {
-		lang = "zh"
-	}
-	cfg := service.LoadAIConfig()
-	if !cfg.EnableCloudAI || cfg.CloudAPIKey == "" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "AI 未配置"})
-		return
-	}
-	ids, err := store.GetSeriesMemberComicIDs(detail.Series.ID)
-	if err != nil || len(ids) == 0 {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "目录作品中没有可识别的阅读单元"})
-		return
-	}
-	firstComic, err := store.GetComicByID(ids[0])
-	if err != nil || firstComic == nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "首个阅读单元不可用"})
-		return
-	}
-
-	var coverData []byte
-	if data, _, _, err := service.GetComicThumbnail(firstComic.ID); err == nil {
-		coverData = data
-	}
-	pageImages := make([][]byte, 0, 2)
-	for page := 0; page < 2; page++ {
-		image, err := service.GetPageImage(firstComic.ID, page)
-		if err == nil && image != nil && len(image.Data) > 0 {
-			pageImages = append(pageImages, image.Data)
-		}
-	}
-	if len(coverData) == 0 && len(pageImages) == 0 {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "无法获取阅读单元图片数据"})
-		return
-	}
-	recognized, err := service.AIRecognizeComicContent(cfg, coverData, pageImages, lang)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "AI 识别失败: " + err.Error()})
-		return
-	}
-	meta, err := service.AICompleteMetadata(cfg, firstComic.Filename, detail.Series.Title, coverData, lang)
-	if err != nil {
-		log.Printf("[series] AI metadata completion failed for %s: %v", detail.Series.ID, err)
-	}
-	c.JSON(http.StatusOK, gin.H{"success": true, "recognized": recognized, "metadata": meta})
 }
 
 func detectSeriesContentType(detail *store.SeriesDetail) string {

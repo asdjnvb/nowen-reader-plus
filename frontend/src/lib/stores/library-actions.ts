@@ -261,7 +261,6 @@ export function exitBatchEditMode() {
   state.batchEditMode = false;
   state.batchEditNames = new Map();
   state.batchEditResults = null;
-  state.aiRenameLoading = false;
   notify();
 }
 
@@ -340,52 +339,6 @@ export async function saveBatchRename() {
     // ignore
   } finally {
     getState().batchEditSaving = false;
-    notify();
-  }
-}
-
-export async function aiRename(prompt: string): Promise<string | null> {
-  const state = getState();
-  if (state.aiRenameLoading || state.batchEditNames.size === 0) return null;
-
-  state.aiRenameLoading = true;
-  notify();
-
-  const items = Array.from(state.batchEditNames.values()).map((e) => ({
-    comicId: e.comicId,
-    filename: e.filename,
-    title: e.oldTitle,
-  }));
-
-  const lang = navigator.language.startsWith("zh") ? "zh" : "en";
-
-  try {
-    const res = await fetch(apiPath("/api/metadata/ai-rename"), {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ items, prompt, lang }),
-    });
-    if (!res.ok) {
-      const errData = await res.json().catch(() => ({ error: "Request failed" }));
-      return errData.error || `HTTP ${res.status}`;
-    }
-    const data = await res.json();
-    if (data.results) {
-      const s = getState();
-      const next = new Map(s.batchEditNames);
-      for (const r of data.results) {
-        const entry = next.get(r.comicId);
-        if (entry && r.newTitle) {
-          next.set(r.comicId, { ...entry, newTitle: r.newTitle });
-        }
-      }
-      s.batchEditNames = next;
-    }
-    return null;
-  } catch (err) {
-    return (err as Error).message || "Unknown error";
-  } finally {
-    getState().aiRenameLoading = false;
     notify();
   }
 }

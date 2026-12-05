@@ -30,9 +30,6 @@ const zhCN = {
     upload: "上传",
     uploading: "上传中...",
     stats: "阅读统计",
-    aiSearchPlaceholder: "用自然语言搜索，如「关于巨人的漫画」...",
-    aiSearchTitle: "AI 语义搜索结果",
-    aiSearchNoResults: "未找到匹配结果，试试换个描述方式",
     scanLibrary: "扫描文库",
     backToDashboard: "返回仪表盘",
   },
@@ -106,12 +103,6 @@ const zhCN = {
     tags: "标签",
     category: "分类",
     tagInputPlaceholder: "输入标签 (逗号分隔多个)，回车确认...",
-    aiSuggestTags: "AI 标签",
-    aiSuggestTagsRunning: "AI 标签分析中...",
-    aiSuggestTagsDone: "AI 标签完成",
-    aiSuggestCategory: "AI 分类",
-    aiSuggestCategoryRunning: "AI 分类中...",
-    aiSuggestCategoryDone: "AI 分类完成",
     confirmDelete: "确认删除",
     confirmDeleteMsg: "确定要删除选中的 {count} 本漫画吗？此操作不可撤销。",
   },
@@ -196,39 +187,12 @@ const zhCN = {
     metadataSaved: "元数据已保存",
     metadataSaveFailed: "保存失败",
     noMetadata: "暂无元数据",
-    aiSummary: "AI 生成简介",
-    aiSummaryGenerating: "正在生成简介...",
-    aiSummarySuccess: "简介已生成并保存",
-    aiSuggestTags: "AI 建议标签",
-    aiSuggestTagsLoading: "正在分析...",
-    aiParseFilename: "AI 解析文件名",
-    aiParseFilenameLoading: "正在解析...",
-    aiParseApply: "应用解析结果",
-    aiApplied: "已应用",
-    aiNotConfigured: "请先在设置中配置 AI",
-    aiAddSelected: "添加选中标签",
-    aiAddAll: "全部添加",
     clearAllTags: "清除所有标签",
     clearAllTagsConfirm: "确定要清除所有标签吗？",
     clearAllCategories: "清除所有分类",
     clearAllCategoriesConfirm: "确定要清除所有分类吗？",
     tagsCleared: "标签已清除",
     categoriesCleared: "分类已清除",
-    aiAnalyzeCover: "AI 分析封面",
-    aiAnalyzeCoverLoading: "正在分析封面...",
-    aiAnalyzeCoverResult: "封面分析结果",
-    aiCoverStyle: "画风",
-    aiCoverMood: "氛围",
-    aiCoverTheme: "主题",
-    aiCoverAgeRating: "年龄分级",
-    aiCoverColorTone: "色调",
-    aiCoverCharacters: "角色",
-    aiCoverConfidence: "置信度",
-    aiVisionNotSupported: "当前 AI 服务商不支持图像分析",
-    aiCompleteMetadata: "AI 补全",
-    aiCompleteMetadataLoading: "补全中...",
-    aiSuggestCategory: "AI 分类",
-    aiSuggestCategoryLoading: "分析中...",
     cancel: "取消",
     confirm: "确认",
     deleteSuccess: "已删除",
@@ -343,13 +307,6 @@ const zhCN = {
     ttsSpeed: "语速",
     ttsPaused: "已暂停",
     ttsReading: "朗读中...",
-    aiTts: "AI 优化朗读",
-    aiTtsPreparing: "AI 处理中...",
-    aiTtsRecap: "前情提要",
-    aiTtsPrev: "上一句",
-    aiTtsNext: "下一句",
-    aiTtsFallback: "AI 优化失败，已回退原始朗读",
-    aiTtsCached: "缓存",
     sleepTimer: "睡眠定时",
     sleepTimerCancel: "取消定时",
     sleepTimer15: "15 分钟",
@@ -452,9 +409,7 @@ const zhCN = {
     autoPageInterval: "自动翻页间隔(秒)",
     autoPageIntervalDesc: "设为0则禁用，设置后可在工具栏启停",
     showTranslate: "页面翻译",
-    showTranslateDesc: "显示页面翻译按钮，支持 AI 实时翻译漫画内容",
-    showAIChat: "AI 助手",
-    showAIChatDesc: "显示 AI 助手按钮，可以智能问答漫画内容",
+    showTranslateDesc: "显示页面翻译按钮，用于翻译阅读页文字",
     groupImageFilters: "图片滤镜",
     imageBrightness: "亮度",
     imageContrast: "对比度",
@@ -561,9 +516,6 @@ const zhCN = {
     similarTags: "相似标签",
     similarGenre: "相似类型",
     sameCategory: "同一分类",
-    semanticMatch: "AI 语义匹配",
-    aiReasonLoading: "正在生成 AI 推荐理由...",
-    aiReasonGenerate: "AI 推荐理由",
     loadFailed: "推荐加载失败",
     noRecommendations: "暂无推荐",
   },
@@ -571,7 +523,6 @@ const zhCN = {
   // Settings
   settings: {
     title: "设置",
-    ai: "AI",
     about: "关于",
     groupGeneral: "通用",
     groupData: "数据",
@@ -696,66 +647,6 @@ const zhCN = {
     ebookDetectAllDesc: "无论文件位于哪个目录，只要图片占比高就归类为漫画。可能将图文教材误判为漫画。",
   },
 
-  // AI
-  ai: {
-    title: "AI 功能",
-    cloudAI: "云端 AI",
-    provider: "服务商",
-    compatible: "兼容 API",
-    model: "模型",
-    testConnection: "测试连接",
-    testing: "测试中...",
-    connectionSuccess: "连接成功",
-    connectionFailed: "连接失败",
-    saving: "保存中...",
-    saveSettings: "保存设置",
-    internationalProviders: "国际服务商",
-    chinaProviders: "国内服务商",
-    customProvider: "自定义",
-    visionSupported: "支持视觉分析（封面识别）",
-    textOnly: "仅支持文本（无封面分析）",
-    presetModels: "预设模型",
-    fetchModels: "拉取模型",
-    manualInput: "手动填写",
-    manualModelPlaceholder: "输入模型名称，如 gpt-4o",
-    modelsFetched: "已拉取 {count} 个模型",
-    noModelsFound: "未找到可用模型",
-    // Phase 0 新增
-    maxTokens: "最大输出 Token",
-    maxTokensHint: "AI 单次回复的最大 token 数（默认 2000）",
-    maxRetries: "失败重试次数",
-    maxRetriesHint: "API 调用失败时自动重试的次数（0-5）",
-    advancedSettings: "高级设置",
-    usage: "使用量统计",
-    totalCalls: "总调用次数",
-    successCalls: "成功",
-    failedCalls: "失败",
-    totalTokens: "总 Token 消耗",
-    promptTokens: "输入 Token",
-    outputTokens: "输出 Token",
-    avgDuration: "平均耗时",
-    resetUsage: "重置统计",
-    resetUsageConfirm: "确定要重置 AI 使用量统计吗？",
-    noUsageData: "暂无使用记录",
-    scenario: "场景",
-    recentCalls: "最近调用",
-    duration: "耗时",
-    // 本地模型
-    localAI: "本地模型 (llama.cpp)",
-    localRunning: "运行中",
-    localStopped: "已停止",
-    llamaServerPath: "llama-server 路径",
-    modelPath: "模型文件",
-    startLocal: "启动",
-    stopLocal: "停止",
-    testLocal: "测试",
-    localAdvanced: "高级设置",
-    localPort: "端口",
-    contextSize: "上下文大小",
-    threads: "CPU 线程",
-    gpuLayers: "GPU 层数",
-  },
-
   // Duplicates
   duplicates: {
     title: "重复检测",
@@ -860,10 +751,6 @@ const zhCN = {
     genrePreference: "类型偏好",
     sessionsUnit: "次",
     comicsUnit: "本",
-    aiInsight: "AI 阅读洞察",
-    aiInsightGenerating: "正在生成洞察报告...",
-    aiInsightError: "生成失败",
-    aiInsightEmpty: "暂无足够数据生成洞察",
   },
 
   // 内容类型 Tab
@@ -930,8 +817,6 @@ autoDetect: "智能合集",
     dragToReorder: "拖拽排序",
     noGroups: "还没有合集",
     noGroupsHint: "可以选中多本漫画后合并为合集，或使用智能合集自动发现同合集漫画",
-    aiEnhanceDetect: "智能 + AI 检测",
-    aiDetecting: "AI 深度分析中...",
     searchComicHint: "输入关键词搜索漫画",
     searchGroupHint: "搜索合集...",
     noMatchGroup: "无匹配合集",
@@ -975,17 +860,8 @@ autoDetect: "智能合集",
     tagFromSeries: "合集",
     tagExcluded: "已排除",
     scrapeMetadata: "刮削元数据",
-    scrapeMetadataDesc: "从在线数据库搜索并获取合集信息，支持 AI 智能识别",
+    scrapeMetadataDesc: "从在线数据库搜索并获取合集信息",
     scrapeApplySuccess: "元数据应用成功",
-    // AI 标签建议
-    aiSuggestTags: "AI 标签",
-    aiSuggestTagsLoading: "AI 分析中...",
-    aiSuggestTagsTitle: "AI 建议标签",
-    aiAddSelected: "添加选中",
-    aiAddAll: "全部添加",
-    aiSuggestTagsSuccess: "已添加 {count} 个 AI 建议标签",
-    aiSuggestTagsEmpty: "AI 未生成新标签建议",
-    aiNotConfigured: "请先在设置中配置 AI",
   },
 
   // 合集管理页面
@@ -1057,8 +933,6 @@ autoDetect: "智能合集",
     modeLabel: "刮削模式",
     modeStandard: "标准刮削",
     modeStandardDesc: "从 AniList、Bangumi 等在线源搜索并匹配元数据",
-    modeAI: "AI 智能刮削",
-    modeAIDesc: "AI 内容识别 → 在线搜索 → AI 补全，多级回退",
     scopeLabel: "刮削范围",
     scopeMissing: "仅缺失",
     scopeAll: "全部重刮",
@@ -1068,18 +942,15 @@ autoDetect: "智能合集",
     progressTitle: "刮削进度",
     progressDone: "刮削完成",
     progressRemaining: "剩余",
-    stepRecognize: "AI 识别漫画内容...",
-    stepParse: "AI 解析文件名...",
     stepSearch: "在线搜索元数据...",
     stepApply: "应用元数据...",
-    stepAIComplete: "AI 智能补全...",
     stepProcessing: "处理中...",
     resultSuccess: "成功",
     resultFailed: "失败",
     resultTotal: "总数",
     resultListTitle: "处理结果",
     emptyTitle: "开始为你的书库获取元数据",
-    emptyDesc: "选择刮削模式和范围后，点击「开始刮削」自动从在线数据源获取封面、简介、标签等信息。AI 模式可智能识别漫画内容提高匹配率。",
+    emptyDesc: "选择刮削范围和选项后，点击「开始刮削」自动从在线数据源获取封面、简介、标签等信息。",
     navEntry: "元数据刮削",
     navDisabledBadge: "未启用",
     navDisabledTip: "内容刮削功能当前已关闭，点击前往设置页开启",
@@ -1113,9 +984,6 @@ autoDetect: "智能合集",
     detailSearchTitle: "精准刮削",
     detailSearchDesc: "搜索在线数据源，选择最匹配的结果应用到此书",
     modeStandardShort: "在线源搜索匹配",
-    modeAIShort: "AI识别+搜索+补全",
-    aiNotConfiguredHint: "请先在设置中配置AI服务",
-    aiNotConfiguredShort: "需配置AI",
     rightPanelHint: "点击左侧书籍查看详情",
     rightPanelDesc: "选择一本书查看元数据详情并进行精准刮削，或使用上方批量操作对全库/选中项统一刮削",
     paginationPerPage: "每页",
@@ -1137,11 +1005,6 @@ autoDetect: "智能合集",
     batchEditSaving: "保存中...",
     batchEditSaveBtn: "保存",
     batchEditSaved: "保存完成",
-    aiRenameTitle: "AI 智能命名",
-    aiRenameDesc: "输入命名需求，AI会为所有选中书籍生成合适的名称",
-    aiRenamePlaceholder: "例如：提取纯净书名、去除方括号标记、格式统一为「作者 - 书名」...",
-    aiRenameBtn: "AI 生成名称",
-    aiRenameLoading: "AI 生成中...",
     applyAllTitle: "一键应用相同名称",
     applyAllPlaceholder: "输入统一名称...",
     applyBtn: "应用",
@@ -1150,25 +1013,6 @@ autoDetect: "智能合集",
     sortByFileSize: "大小",
     sortByUpdatedAt: "更新时间",
     sortByMetaStatus: "刮削状态",
-    // AI 聊天面板
-    aiChatTitle: "AI 刮削助手",
-    aiChatSubtitle: "智能对话 · 指令控制",
-    aiChatPlaceholder: "输入问题或指令，如「刮削所有缺失元数据的书」...",
-    aiChatSend: "发送",
-    aiChatClear: "清空对话",
-    aiChatClose: "关闭",
-    aiChatEmpty: "你好！我是你的刮削助手 🤖",
-    aiChatEmptyDesc: "你可以问我关于元数据刮削的问题，或者直接用自然语言下指令。试试看吧！",
-    aiChatQuickScrapeAll: "刮削缺失项",
-    aiChatQuickSetAI: "切换AI模式",
-    aiChatQuickStats: "查看统计",
-    aiChatQuickHelp: "使用帮助",
-    aiChatQuickSelectAll: "全选当页",
-    aiChatQuickFilter: "筛选缺失",
-    aiChatCmdSuccess: "✅ 指令执行成功",
-    aiChatCmdFailed: "❌ 指令执行失败",
-    aiChatStopped: "已中断",
-    aiChatBtnLabel: "AI 助手",
     // 引导教程系统
     guideWelcomeTitle: "欢迎使用元数据刮削",
     guideWelcomeDesc: "这个功能可以帮你自动从在线数据源获取漫画/小说的封面、简介、标签等信息。让我带你快速了解如何使用！",
@@ -1179,14 +1023,11 @@ autoDetect: "智能合集",
     guideListDesc: "左侧列表展示了你书库中的所有书籍。绿色✓表示已有元数据，黄色⚠表示缺失。点击任意书籍可查看详情。",
     guideListAction: "点击一本书查看其元数据详情",
     guideSelectTitle: "批量操作",
-    guideSelectDesc: "勾选书籍后可以进行批量操作：批量刮削、批量命名（支持AI智能命名）、清除元数据等。全选/取消全选可快速切换。",
+    guideSelectDesc: "勾选书籍后可以进行批量操作：批量刮削、批量重命名、清除元数据等。全选/取消全选可快速切换。",
     guideSelectAction: "试试全选当前页的书籍",
     guideScrapeTitle: "刮削控制面板",
-    guideScrapeDesc: "在右侧面板可以设置刮削模式（标准/AI智能）和范围（仅缺失/全部）。AI模式会先通过封面和内页智能识别漫画内容，再搜索匹配，最后AI补全缺失信息。",
+    guideScrapeDesc: "在右侧面板可以选择刮削范围（仅缺失/全部），并设置是否同时更新书名、是否替换封面，然后点击「开始刮削」。",
     guideScrapeAction: "选择刮削模式后点击「开始刮削」",
-    guideAIChatTitle: "AI 刮削助手",
-    guideAIChatDesc: "点击这个按钮打开AI助手，你可以用自然语言控制刮削操作，比如说「帮我刮削所有缺失元数据的书」、「切换到AI模式」等。",
-    guideAIChatAction: "试试打开AI助手并输入指令",
     guideNext: "下一步",
     guidePrev: "上一步",
     guideSkip: "跳过教程",
@@ -1202,25 +1043,25 @@ autoDetect: "智能合集",
     helpTroubleshootTitle: "故障排除",
     helpFaq1Q: "什么是元数据刮削？",
     helpFaq1A: "元数据刮削是从在线数据源（如AniList、Bangumi等）自动获取漫画/小说的封面、简介、作者、标签等信息的过程。这样你的书库看起来更整洁专业。",
-    helpFaq2Q: "标准模式和AI模式有什么区别？",
-    helpFaq2A: "标准模式直接用书名搜索在线数据源匹配；AI模式会先通过封面和内页图片智能识别漫画内容（不依赖文件名），再搜索匹配，最后用AI补全缺失字段，匹配率更高。",
+    helpFaq2Q: "刮削支持哪些数据源？",
+    helpFaq2A: "内置 AniList、Bangumi、MangaDex、MangaUpdates、Kitsu 等在线数据源，另有小说源。可在搜索前按需勾选启用哪些源。",
     helpFaq3Q: "刮削失败怎么办？",
-    helpFaq3A: "可以尝试：1）修改书名使其更接近正式名称；2）使用精准刮削手动搜索；3）切换到AI模式重试；4）检查网络连接是否正常。",
+    helpFaq3A: "可以尝试：1）修改书名使其更接近正式名称；2）使用精准刮削手动搜索；3）换一个数据源重试；4）检查网络连接是否正常。",
     helpFaq4Q: "可以只刮削部分书籍吗？",
     helpFaq4A: "可以！勾选想刮削的书籍，然后点击「刮削选中」。也可以在筛选栏中选择「缺失」只显示需要刮削的书，再点全选后批量刮削。",
     helpFaq5Q: "如何编辑错误的元数据？",
     helpFaq5A: "点击书籍进入详情面板，可以编辑书名和删除标签。使用「精准刮削」搜索正确的元数据重新应用。也可以用批量命名修改多本书的名称。",
-    helpTip1: "💡 使用AI模式刮削时，先确保在设置中配置了AI服务",
-    helpTip2: "💡 AI 智能刮削通过分析封面和内页识别漫画，无需依赖文件名，识别率更高",
-    helpTip3: "💡 通过AI助手可以用自然语言控制操作，比如「刮削所有缺失的」",
+    helpTip1: "💡 建议先补齐书名，再用「仅缺失」范围批量刮削",
+    helpTip2: "💡 文件名越接近正式书名，匹配率越高",
+    helpTip3: "💡 批量命名可以用「一键应用相同名称」快速统一前缀",
     helpTip4: "💡 点击书籍封面可查看详情并进行精准刮削",
     helpTip5: "💡 排序功能可以按刮削状态排序，快速找到缺失元数据的书",
     helpTrouble1Q: "刮削一直显示失败",
     helpTrouble1A: "请检查：1）网络连接是否正常；2）AniList/Bangumi等在线源是否可访问；3）书名是否包含过多特殊字符。尝试简化书名后重试。",
-    helpTrouble2Q: "AI模式不可用",
-    helpTrouble2A: "需要先在「设置 → AI」中配置云端AI服务（如OpenAI、通义千问等）并测试连接成功后才能使用AI相关功能。",
+    helpTrouble2Q: "在线数据源无响应",
+    helpTrouble2A: "在线源偶尔会限流或超时。可以稍后重试、减少单次刮削数量，或在数据源筛选中只保留可用的一两个源。",
     helpTrouble3Q: "刮削结果不准确",
-    helpTrouble3A: "1）使用精准刮削手动搜索正确条目；2）修改书名更接近正式名称；3）试试不同的在线数据源；4）使用AI模式自动清洗书名再搜索。",
+    helpTrouble3A: "1）使用精准刮削手动搜索正确条目；2）修改书名更接近正式名称；3）试试不同的在线数据源；4）换用其他在线数据源再搜索。",
 
     // 合集管理
     collectionTitle: "合集管理",
@@ -1412,9 +1253,6 @@ export interface Translations {
     upload: string;
     uploading: string;
     stats: string;
-    aiSearchPlaceholder: string;
-    aiSearchTitle: string;
-    aiSearchNoResults: string;
     scanLibrary: string;
     backToDashboard: string;
   };
@@ -1479,12 +1317,6 @@ export interface Translations {
     tags: string;
     category: string;
     tagInputPlaceholder: string;
-    aiSuggestTags?: string;
-    aiSuggestTagsRunning?: string;
-    aiSuggestTagsDone?: string;
-    aiSuggestCategory?: string;
-    aiSuggestCategoryRunning?: string;
-    aiSuggestCategoryDone?: string;
     confirmDelete: string;
     confirmDeleteMsg: string;
   };
@@ -1561,39 +1393,12 @@ export interface Translations {
     metadataSaved: string;
     metadataSaveFailed: string;
     noMetadata: string;
-    aiSummary: string;
-    aiSummaryGenerating: string;
-    aiSummarySuccess: string;
-    aiSuggestTags: string;
-    aiSuggestTagsLoading: string;
-    aiParseFilename: string;
-    aiParseFilenameLoading: string;
-    aiParseApply: string;
-    aiApplied: string;
-    aiNotConfigured: string;
-    aiAddSelected: string;
-    aiAddAll: string;
     clearAllTags: string;
     clearAllTagsConfirm: string;
     clearAllCategories: string;
     clearAllCategoriesConfirm: string;
     tagsCleared: string;
     categoriesCleared: string;
-    aiAnalyzeCover: string;
-    aiAnalyzeCoverLoading: string;
-    aiAnalyzeCoverResult: string;
-    aiCoverStyle: string;
-    aiCoverMood: string;
-    aiCoverTheme: string;
-    aiCoverAgeRating: string;
-    aiCoverColorTone: string;
-    aiCoverCharacters: string;
-    aiCoverConfidence: string;
-    aiVisionNotSupported: string;
-    aiCompleteMetadata?: string;
-    aiCompleteMetadataLoading?: string;
-    aiSuggestCategory?: string;
-    aiSuggestCategoryLoading?: string;
     cancel?: string;
     confirm?: string;
     deleteSuccess?: string;
@@ -1704,13 +1509,6 @@ export interface Translations {
     ttsSpeed: string;
     ttsPaused: string;
     ttsReading: string;
-    aiTts: string;
-    aiTtsPreparing: string;
-    aiTtsRecap: string;
-    aiTtsPrev: string;
-    aiTtsNext: string;
-    aiTtsFallback: string;
-    aiTtsCached: string;
     sleepTimer: string;
     sleepTimerCancel: string;
     sleepTimer15: string;
@@ -1807,8 +1605,6 @@ export interface Translations {
     autoPageIntervalDesc: string;
     showTranslate: string;
     showTranslateDesc: string;
-    showAIChat: string;
-    showAIChatDesc: string;
     groupImageFilters: string;
     imageBrightness: string;
     imageContrast: string;
@@ -1907,15 +1703,11 @@ export interface Translations {
     similarTags: string;
     similarGenre: string;
     sameCategory: string;
-    semanticMatch: string;
-    aiReasonLoading: string;
-    aiReasonGenerate: string;
     loadFailed: string;
     noRecommendations: string;
   };
   settings: {
     title: string;
-    ai: string;
     about: string;
     groupGeneral: string;
     groupData: string;
@@ -2035,63 +1827,6 @@ export interface Translations {
     ebookDetectAll: string;
     ebookDetectAllDesc: string;
   };
-  ai: {
-    title: string;
-    cloudAI: string;
-    provider: string;
-    compatible: string;
-    model: string;
-    testConnection: string;
-    testing: string;
-    connectionSuccess: string;
-    connectionFailed: string;
-    saving: string;
-    saveSettings: string;
-    internationalProviders: string;
-    chinaProviders: string;
-    customProvider: string;
-    visionSupported: string;
-    textOnly: string;
-    presetModels: string;
-    fetchModels: string;
-    manualInput: string;
-    manualModelPlaceholder: string;
-    modelsFetched: string;
-    noModelsFound: string;
-    maxTokens: string;
-    maxTokensHint: string;
-    maxRetries: string;
-    maxRetriesHint: string;
-    advancedSettings: string;
-    usage: string;
-    totalCalls: string;
-    successCalls: string;
-    failedCalls: string;
-    totalTokens: string;
-    promptTokens: string;
-    outputTokens: string;
-    avgDuration: string;
-    resetUsage: string;
-    resetUsageConfirm: string;
-    noUsageData: string;
-    scenario: string;
-    recentCalls: string;
-    duration: string;
-    // 本地模型
-    localAI: string;
-    localRunning: string;
-    localStopped: string;
-    llamaServerPath: string;
-    modelPath: string;
-    startLocal: string;
-    stopLocal: string;
-    testLocal: string;
-    localAdvanced: string;
-    localPort: string;
-    contextSize: string;
-    threads: string;
-    gpuLayers: string;
-  };
   duplicates: {
     title: string;
     detect: string;
@@ -2187,10 +1922,6 @@ export interface Translations {
     genrePreference: string;
     sessionsUnit: string;
     comicsUnit: string;
-    aiInsight?: string;
-    aiInsightGenerating?: string;
-    aiInsightError?: string;
-    aiInsightEmpty?: string;
   };
   contentTab: {
     all: string;
@@ -2249,8 +1980,6 @@ export interface Translations {
     dragToReorder: string;
     noGroups: string;
     noGroupsHint: string;
-    aiEnhanceDetect?: string;
-    aiDetecting?: string;
     searchComicHint: string;
     searchGroupHint: string;
     noMatchGroup: string;
@@ -2297,15 +2026,6 @@ export interface Translations {
     scrapeMetadata?: string;
     scrapeMetadataDesc?: string;
     scrapeApplySuccess?: string;
-    // AI 标签建议
-    aiSuggestTags?: string;
-    aiSuggestTagsLoading?: string;
-    aiSuggestTagsTitle?: string;
-    aiAddSelected?: string;
-    aiAddAll?: string;
-    aiSuggestTagsSuccess?: string;
-    aiSuggestTagsEmpty?: string;
-    aiNotConfigured?: string;
   };
   collections?: {
     title: string;
@@ -2370,8 +2090,6 @@ export interface Translations {
     modeLabel: string;
     modeStandard: string;
     modeStandardDesc: string;
-    modeAI: string;
-    modeAIDesc: string;
     scopeLabel: string;
     scopeMissing: string;
     scopeAll: string;
@@ -2381,11 +2099,8 @@ export interface Translations {
     progressTitle: string;
     progressDone: string;
     progressRemaining: string;
-    stepRecognize: string;
-    stepParse: string;
     stepSearch: string;
     stepApply: string;
-    stepAIComplete: string;
     stepProcessing: string;
     resultSuccess: string;
     resultFailed: string;
@@ -2426,9 +2141,6 @@ export interface Translations {
     detailSearchTitle: string;
     detailSearchDesc: string;
     modeStandardShort: string;
-    modeAIShort: string;
-    aiNotConfiguredHint: string;
-    aiNotConfiguredShort: string;
     rightPanelHint: string;
     rightPanelDesc: string;
     paginationPerPage: string;
@@ -2450,11 +2162,6 @@ export interface Translations {
     batchEditSaving: string;
     batchEditSaveBtn: string;
     batchEditSaved: string;
-    aiRenameTitle: string;
-    aiRenameDesc: string;
-    aiRenamePlaceholder: string;
-    aiRenameBtn: string;
-    aiRenameLoading: string;
     applyAllTitle: string;
     applyAllPlaceholder: string;
     applyBtn: string;
@@ -2463,24 +2170,6 @@ export interface Translations {
     sortByFileSize: string;
     sortByUpdatedAt: string;
     sortByMetaStatus: string;
-    aiChatTitle: string;
-    aiChatSubtitle: string;
-    aiChatPlaceholder: string;
-    aiChatSend: string;
-    aiChatClear: string;
-    aiChatClose: string;
-    aiChatEmpty: string;
-    aiChatEmptyDesc: string;
-    aiChatQuickScrapeAll: string;
-    aiChatQuickSetAI: string;
-    aiChatQuickStats: string;
-    aiChatQuickHelp: string;
-    aiChatQuickSelectAll: string;
-    aiChatQuickFilter: string;
-    aiChatCmdSuccess: string;
-    aiChatCmdFailed: string;
-    aiChatStopped: string;
-    aiChatBtnLabel: string;
     guideWelcomeTitle: string;
     guideWelcomeDesc: string;
     guideFilterTitle: string;
@@ -2495,9 +2184,6 @@ export interface Translations {
     guideScrapeTitle: string;
     guideScrapeDesc: string;
     guideScrapeAction: string;
-    guideAIChatTitle: string;
-    guideAIChatDesc: string;
-    guideAIChatAction: string;
     guideNext: string;
     guidePrev: string;
     guideSkip: string;

@@ -3,7 +3,6 @@ package service
 import (
 	"crypto/rand"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"log"
 	"path"
@@ -17,7 +16,7 @@ import (
 )
 
 // ============================================================
-// 扫描期统一规则引擎（AI 智能识别 + 虚拟归类 + 可选目录整理）
+// 扫描期统一规则引擎（虚拟归类 + 可选目录整理）
 //
 // 设计原则：
 //   1. 默认全关，用户在设置页主动启用
@@ -53,7 +52,7 @@ type ScanRuleRunResult struct {
 type ScanRuleProgress struct {
 	Running            bool   `json:"running"`
 	BatchID            string `json:"batchId,omitempty"`
-	Stage              string `json:"stage"`                // collecting | filtering | ai_infer | organize | directory_organize | done
+	Stage              string `json:"stage"`                // collecting | filtering | organize | directory_organize | done
 	StageLabel         string `json:"stageLabel,omitempty"` // 人类可读阶段名
 	Current            int    `json:"current"`              // 已处理项数（按目录桶计数）
 	Total              int    `json:"total"`                // 总项数（目录桶数 + 单文件数）
@@ -267,19 +266,6 @@ func RunScanRules(opts ScanRuleRunOptions) (*ScanRuleRunResult, error) {
 
 	log.Printf("[scan-rules] batch=%s start, total=%d, dryRun=%v", opts.BatchID, result.Total, opts.DryRun)
 
-	// 动作 1：AI 智能识别（按目录去重）
-	if rules.AIInfer != nil && rules.AIInfer.Enabled {
-		updateProgress(func(p *ScanRuleProgress) {
-			p.Stage = "ai_infer"
-			p.StageLabel = "AI 智能识别"
-			p.Current = 0
-		})
-		inferred, skipped, failed := runAIInferAction(opts.BatchID, ids, rules.AIInfer, opts.DryRun)
-		result.Inferred = inferred
-		result.Skipped += skipped
-		result.Failed += failed
-	}
-
 	// 动作 2：虚拟归类（仅在非 dryRun 时真的建分组）
 	if rules.Organize != nil && rules.Organize.Enabled && rules.Organize.AutoGroupByDir {
 		updateProgress(func(p *ScanRuleProgress) {
@@ -327,316 +313,6 @@ func RunScanRules(opts ScanRuleRunOptions) (*ScanRuleRunResult, error) {
 	log.Printf("[scan-rules] batch=%s done in %dms inferred=%d grouped=%d organized=%d skipped=%d failed=%d",
 		opts.BatchID, result.Duration, result.Inferred, result.GroupedNew, result.DirectoryOrganized, result.Skipped, result.Failed)
 	return result, nil
-}
-
-// ============================================================
-// 动作 1: AI 智能识别
-// ============================================================
-
-// runAIInferAction 按目录去重调用 AIInferTitleStructure，
-// 然后把结果写回（受配置控制）每个 comic 与其分组。
-func runAIInferAction(batchID string, ids []string, rule *config.AIInferRule, dryRun bool) (inferred, skipped, failed int) {
-	cfg := LoadAIConfig()
-	if !cfg.EnableCloudAI || cfg.CloudAPIKey == "" {
-		// 全部跳过 + 单条日志说明
-		_ = store.InsertScanRuleOpLog(store.ScanRuleOpLog{
-			BatchID: batchID, Action: "ai_infer", Status: "skipped",
-			Message: "AI not configured",
-		})
-		return 0, len(ids), 0
-	}
-
-	// 1) 把 comicId 按目录分桶
-	type comicInfo struct {
-		ID       string
-		Filename string
-		Title    string
-		Dir      string
-	}
-	bucket := make(map[string][]comicInfo)
-	rootless := []comicInfo{} // 根目录文件每个单独处理
-	for _, id := range ids {
-		c, err := store.GetComicByID(id)
-		if err != nil || c == nil {
-			continue
-		}
-		rel := strings.ReplaceAll(c.Filename, "\\", "/")
-		dir := path.Dir(rel)
-		info := comicInfo{ID: c.ID, Filename: rel, Title: c.Title, Dir: dir}
-		if dir == "." || dir == "/" || dir == "" {
-			rootless = append(rootless, info)
-		} else {
-			bucket[dir] = append(bucket[dir], info)
-		}
-	}
-
-	// 进度总量 = 目录桶数 + 独立文件数（每个代表一次 AI 调用单位）
-	totalSteps := len(bucket) + len(rootless)
-	updateProgress(func(p *ScanRuleProgress) {
-		p.Total = totalSteps
-		p.Current = 0
-	})
-
-	processBucket := func(dir string, items []comicInfo) {
-		if len(items) == 0 {
-			return
-		}
-		dirName := ""
-		if dir != "" {
-			dirName = path.Base(dir)
-		}
-		// 上报“当前正在处理”的目录
-		displayDir := dirName
-		if displayDir == "" {
-			displayDir = path.Base(items[0].Filename)
-		}
-		updateProgress(func(p *ScanRuleProgress) {
-			p.CurrentDir = displayDir
-		})
-		// 收集样本（最多 8 个）
-		samples := make([]string, 0, 8)
-		for i, it := range items {
-			if i >= 8 {
-				break
-			}
-			samples = append(samples, path.Base(it.Filename))
-		}
-
-		existingTitle := items[0].Title
-		structured, err := AIInferTitleStructure(cfg, dirName, samples, existingTitle)
-		if err != nil {
-			failed++
-			updateProgress(func(p *ScanRuleProgress) { p.Failed++; p.Current++ })
-			_ = store.InsertScanRuleOpLog(store.ScanRuleOpLog{
-				BatchID: batchID, Action: "ai_infer", Status: "failed",
-				ComicID: items[0].ID, Message: err.Error(),
-			})
-			return
-		}
-		if structured == nil || structured.Title == "" {
-			skipped += len(items)
-			updateProgress(func(p *ScanRuleProgress) { p.Skipped += len(items); p.Current++ })
-			return
-		}
-		if !meetsConfidence(structured.Confidence, rule.MinConfidence) {
-			skipped += len(items)
-			updateProgress(func(p *ScanRuleProgress) { p.Skipped += len(items); p.Current++ })
-			_ = store.InsertScanRuleOpLog(store.ScanRuleOpLog{
-				BatchID: batchID, Action: "ai_infer", Status: "skipped",
-				ComicID: items[0].ID,
-				Message: fmt.Sprintf("confidence=%s < threshold=%s, dir=%s",
-					structured.Confidence, rule.MinConfidence, dirName),
-			})
-			return
-		}
-
-		// 应用到每个 comic
-		// 关键防御：把桶大小传下去，避免 AI 给出的非占位符模板把整桶 comic 写成同一标题。
-		bucketSize := len(items)
-		localInferred, localSkipped := 0, 0
-		for _, it := range items {
-			applied := applyInferredToComic(it.ID, it.Title, it.Filename, structured, rule, dryRun, bucketSize)
-			if applied {
-				inferred++
-				localInferred++
-				toJSON, _ := json.Marshal(structured)
-				_ = store.InsertScanRuleOpLog(store.ScanRuleOpLog{
-					BatchID: batchID, Action: "ai_infer",
-					Status:    statusOf(dryRun),
-					ComicID:   it.ID,
-					FromValue: it.Title,
-					ToValue:   string(toJSON),
-					Message:   "dir=" + dirName,
-				})
-			} else {
-				skipped++
-				localSkipped++
-			}
-		}
-		updateProgress(func(p *ScanRuleProgress) {
-			p.Inferred += localInferred
-			p.Skipped += localSkipped
-			p.Current++
-		})
-
-		// 如果开启了 ApplyToGroup，把同目录的分组元数据更新一次（首个有分组的）
-		if rule.ApplyToGroup && !dryRun {
-			for _, it := range items {
-				gid := findGroupIDByComicIDLocal(it.ID)
-				if gid > 0 {
-					// 分组名使用作品主名（不带卷号模板），并进行 sanitize 防御
-					cleanGroupName := sanitizeTitle(structured.Title)
-					update := store.GroupMetadataUpdate{
-						Name:      strPtr(cleanGroupName),
-						Author:    strPtr(structured.Author),
-						Publisher: strPtr(structured.Publisher),
-						Language:  strPtr(structured.Language),
-						Genre:     strPtr(structured.Genre),
-						Status:    strPtr(structured.Status),
-					}
-					if structured.Year != nil {
-						y := *structured.Year
-						update.Year = &y
-					}
-					_ = store.UpdateGroupMetadata(gid, update)
-					_ = store.InsertScanRuleOpLog(store.ScanRuleOpLog{
-						BatchID: batchID, Action: "ai_infer_group",
-						Status: "success", GroupID: gid,
-						ToValue: cleanGroupName,
-					})
-					break // 同目录共享分组，只更新一次
-				}
-			}
-		}
-	}
-
-	for dir, items := range bucket {
-		processBucket(dir, items)
-	}
-	for _, it := range rootless {
-		processBucket("", []comicInfo{it})
-	}
-	return
-}
-
-func applyInferredToComic(comicID, oldTitle, oldFilename string, s *InferredTitleStructure,
-	rule *config.AIInferRule, dryRun bool, bucketSize int) bool {
-	if s == nil {
-		return false
-	}
-	if dryRun {
-		return true // 预览模式视为已应用，但不真正写库
-	}
-	if !rule.ApplyToComic {
-		return false
-	}
-
-	updates := map[string]interface{}{}
-	if s.Title != "" {
-		// 关键修复：不能直接用含 {N}/{NNN} 的模板覆盖标题。
-		// 1) 优先把 VolumeTitleTemplate 的占位符替换成本 comic 的实际卷号；
-		// 2) 提取不到卷号或模板为空时，回退到干净的 s.Title；
-		// 3) 最终再 sanitize 一次，剥掉任何残留的 {N+} 碎片。
-		filenameOnly := path.Base(strings.ReplaceAll(oldFilename, "\\", "/"))
-
-		// 防污染：当桶内 ≥2 个 comic、且 AI 给的模板"不含占位符"时，
-		// 模板很可能是 AI 把作品名写错位置，直接套到所有 comic 会导致整桶同标题。
-		// 此时强制忽略模板，回退到本卷文件名派生的智能标题。
-		effectiveTpl := s.VolumeTitleTemplate
-		if bucketSize >= 2 && strings.TrimSpace(effectiveTpl) != "" &&
-			!volumeTemplatePlaceholders.MatchString(effectiveTpl) {
-			log.Printf("[scan-rules] reject non-placeholder template in multi-comic bucket: tpl=%q size=%d comic=%s",
-				effectiveTpl, bucketSize, comicID)
-			effectiveTpl = ""
-		}
-
-		newTitle := renderVolumeTitle(effectiveTpl, s.Title, filenameOnly)
-		newTitle = sanitizeTitle(newTitle)
-
-		// 二次防御：如果桶 ≥2 且新标题仍未带任何卷号信息（与同桶其他 comic 必然撞名），
-		// 改用本地 FilenameToSmartTitle 派生：作品名 + 文件名卷次。
-		if bucketSize >= 2 && newTitle != "" && !containsVolumeMarker(newTitle, filenameOnly) {
-			smart := store.FilenameToSmartTitle(oldFilename)
-			smart = sanitizeTitle(smart)
-			if smart != "" {
-				newTitle = smart
-			}
-		}
-
-		if newTitle != "" && (oldTitle == "" || rule.OverwriteTitle) {
-			updates["title"] = newTitle
-		}
-	} // 仅在为空时填充作者等次要字段，避免覆盖刮削结果
-	c, _ := store.GetComicByID(comicID)
-	if c == nil {
-		return false
-	}
-	if s.Author != "" && c.Author == "" {
-		updates["author"] = s.Author
-	}
-	if s.Publisher != "" && c.Publisher == "" {
-		updates["publisher"] = s.Publisher
-	}
-	if s.Language != "" && c.Language == "" {
-		updates["language"] = s.Language
-	}
-	if s.Genre != "" && c.Genre == "" {
-		updates["genre"] = s.Genre
-	}
-	if s.Year != nil && c.Year == nil {
-		updates["year"] = *s.Year
-	}
-	if len(updates) == 0 {
-		return false
-	}
-	updates["metadataSource"] = "ai_scan_rules"
-	if err := store.UpdateComicFields(comicID, updates); err != nil {
-		return false
-	}
-
-	// 把扫图组/版本/状态作为标签
-	var tags []string
-	if s.ScanGroup != "" {
-		tags = append(tags, "扫图组:"+s.ScanGroup)
-	}
-	if s.Version != "" {
-		tags = append(tags, "版本:"+s.Version)
-	}
-	if s.Status != "" {
-		tags = append(tags, "状态:"+s.Status)
-	}
-	if len(tags) > 0 {
-		_ = store.AddTagsToComic(comicID, tags)
-	}
-	return true
-}
-
-// meetsConfidence 把 AI 自评的 high/medium/low 转成数字比较。
-func meetsConfidence(actual, required string) bool {
-	rank := func(s string) int {
-		switch strings.ToLower(strings.TrimSpace(s)) {
-		case "high":
-			return 3
-		case "medium":
-			return 2
-		case "low":
-			return 1
-		default:
-			return 2 // 未知按 medium 处理
-		}
-	}
-	return rank(actual) >= rank(required)
-}
-
-func statusOf(dryRun bool) string {
-	if dryRun {
-		return "dryRun"
-	}
-	return "success"
-}
-
-func strPtr(s string) *string {
-	if s == "" {
-		return nil
-	}
-	return &s
-}
-
-// findGroupIDByComicIDLocal 是 handler 包里同名函数的内部副本，避免反向依赖。
-func findGroupIDByComicIDLocal(comicID string) int {
-	dbConn := store.DB()
-	if dbConn == nil {
-		return 0
-	}
-	var gid int
-	err := dbConn.QueryRow(
-		`SELECT "groupId" FROM "ComicGroupItem" WHERE "comicId" = ? ORDER BY "sortIndex" ASC LIMIT 1`,
-		comicID,
-	).Scan(&gid)
-	if err != nil {
-		return 0
-	}
-	return gid
 }
 
 // getAllComicIDs 返回所有漫画 ID（受 limit 限制；0=不限）。

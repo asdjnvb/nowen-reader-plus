@@ -1,9 +1,8 @@
 "use client";
 
 import { useState, useCallback, useMemo } from "react";
-import { X, Copy, Trash2, AlertTriangle, FileCheck, FileText, Brain, Loader2, Filter, Eye, ChevronDown, ChevronUp } from "lucide-react";
+import { X, Copy, Trash2, AlertTriangle, FileCheck, FileText, Filter, Eye, ChevronDown, ChevronUp } from "lucide-react";
 import { useTranslation, useLocale } from "@/lib/i18n";
-import { useAIStatus } from "@/hooks/useAIStatus";
 import { apiPath } from "@/lib/base-path";
 
 interface DuplicateComic {
@@ -45,7 +44,6 @@ function formatDate(iso: string): string {
 export default function DuplicateDetector({ open, onClose, onDeleted }: DuplicateDetectorProps) {
   const t = useTranslation();
   const { locale } = useLocale();
-  const { aiConfigured } = useAIStatus();
   const [loading, setLoading] = useState(false);
   const [groups, setGroups] = useState<DuplicateGroup[] | null>(null);
   const [deleteConfirm, setDeleteConfirm] = useState<DuplicateComic | null>(null);
@@ -55,9 +53,6 @@ export default function DuplicateDetector({ open, onClose, onDeleted }: Duplicat
   // Batch delete all duplicates
   const [batchDeleteConfirm, setBatchDeleteConfirm] = useState(false);
   const [batchDeleting, setBatchDeleting] = useState(false);
-  // AI verification state
-  const [aiVerifying, setAiVerifying] = useState(false);
-  const [aiResults, setAiResults] = useState<Record<number, { isDuplicate: boolean; confidence: string; reason: string }>>({});
   // Filter state
   const [filterReason, setFilterReason] = useState<string>("all");
   // Compare mode: show covers side by side
@@ -69,7 +64,6 @@ export default function DuplicateDetector({ open, onClose, onDeleted }: Duplicat
     setLoading(true);
     setGroups(null);
     setKeepSelection({});
-    setAiResults({});
     setFilterReason("all");
     setCompareGroupIdx(null);
     setExpandedGroups(new Set());
@@ -93,44 +87,6 @@ export default function DuplicateDetector({ open, onClose, onDeleted }: Duplicat
       setLoading(false);
     }
   }, []);
-
-  // AI 验证重复组
-  const handleAIVerify = useCallback(async () => {
-    if (!groups || groups.length === 0 || aiVerifying) return;
-    setAiVerifying(true);
-    setAiResults({});
-    try {
-      const payload = groups.map((g) => ({
-        reason: g.reason,
-        comics: g.comics.map((c) => ({
-          id: c.id,
-          filename: c.filename,
-          title: c.title,
-          fileSize: c.fileSize,
-          pageCount: c.pageCount,
-        })),
-      }));
-      const res = await fetch(apiPath("/api/ai/verify-duplicates"), {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ groups: payload, targetLang: locale === "en" ? "en" : "zh" }),
-      });
-      if (res.ok) {
-        const data = await res.json();
-        const newResults: Record<number, { isDuplicate: boolean; confidence: string; reason: string }> = {};
-        for (const r of data.results || []) {
-          if (r.verification) {
-            newResults[r.groupIndex] = r.verification;
-          }
-        }
-        setAiResults(newResults);
-      }
-    } catch {
-      // ignore
-    } finally {
-      setAiVerifying(false);
-    }
-  }, [groups, aiVerifying, locale]);
 
   // Filtered groups
   const filteredGroups = useMemo(() => {
@@ -230,7 +186,6 @@ export default function DuplicateDetector({ open, onClose, onDeleted }: Duplicat
       case "sameSize": return t.duplicates.sameSize;
       case "sameName": return t.duplicates.sameName;
       case "fuzzyName": return locale === "en" ? "Fuzzy title match" : "模糊标题匹配";
-      case "aiVerified": return locale === "en" ? "AI Verified" : "AI 确认";
       default: return reason;
     }
   };
@@ -368,27 +323,9 @@ export default function DuplicateDetector({ open, onClose, onDeleted }: Duplicat
                       <span className={`rounded-md px-2 py-0.5 text-xs font-bold ${confidenceColor(group.confidence)}`}>
                         {group.confidence}%
                       </span>
-                      {/* AI 验证结果标签 */}
-                      {aiResults[gi] && (
-                        <span className={`rounded-md border px-2 py-0.5 text-xs font-medium ${
-                          aiResults[gi].isDuplicate
-                            ? "bg-red-500/15 text-red-400 border-red-500/30"
-                            : "bg-emerald-500/15 text-emerald-400 border-emerald-500/30"
-                        }`}>
-                          {aiResults[gi].isDuplicate
-                            ? (locale === "en" ? "✅ AI: Duplicate" : "✅ AI: 确认重复")
-                            : (locale === "en" ? "❌ AI: Not Duplicate" : "❌ AI: 非重复")}
-                        </span>
-                      )}
                       <span className="text-xs text-muted">
                         {group.comics.length} {t.batch.items}
                       </span>
-                      {/* AI 验证理由 */}
-                      {aiResults[gi]?.reason && (
-                        <span className="text-[10px] text-muted/60 hidden sm:inline">
-                          {aiResults[gi].reason}
-                        </span>
-                      )}
                       {/* Expand/collapse details button */}
                       <button
                         onClick={() => {
@@ -540,22 +477,6 @@ export default function DuplicateDetector({ open, onClose, onDeleted }: Duplicat
                   className="rounded-lg bg-card px-4 py-2 text-sm text-muted transition-colors hover:text-foreground"
                 >
                   {t.duplicates.detect}
-                </button>
-              )}
-              {groups !== null && groups.length > 0 && aiConfigured && (
-                <button
-                  onClick={handleAIVerify}
-                  disabled={aiVerifying}
-                  className={`flex items-center gap-1.5 rounded-lg px-4 py-2 text-sm transition-colors ${
-                    aiVerifying
-                      ? "bg-purple-500/20 text-purple-400 cursor-wait"
-                      : "bg-purple-500/10 text-purple-400 hover:bg-purple-500/20"
-                  }`}
-                >
-                  {aiVerifying ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Brain className="h-3.5 w-3.5" />}
-                  {aiVerifying
-                    ? (locale === "en" ? "AI Verifying..." : "AI 验证中...")
-                    : (locale === "en" ? "AI Verify" : "AI 验证")}
                 </button>
               )}
             </div>

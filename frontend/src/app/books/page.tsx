@@ -21,7 +21,7 @@ import {
 } from "@/hooks/useComics";
 import { Comic } from "@/types/comic";
 import { useTranslation, useLocale } from "@/lib/i18n";
-import { CheckSquare, CheckCheck, LayoutGrid, List, Copy, Upload, Image, BookOpen, Brain, Loader2, Eye, EyeOff, Settings2, FolderTree, Folder, ChevronRight, ArrowLeft } from "lucide-react";
+import { CheckSquare, CheckCheck, LayoutGrid, List, Copy, Upload, Image, BookOpen, Loader2, Eye, EyeOff, Settings2, FolderTree, Folder, ChevronRight, ArrowLeft } from "lucide-react";
 import DuplicateDetector from "@/components/DuplicateDetector";
 import MergeGroupDialog from "@/components/MergeGroupDialog";
 import UploadDialog from "@/components/UploadDialog";
@@ -31,7 +31,6 @@ import AddToGroupDialog from "@/components/AddToGroupDialog";
 import ComicContextMenu from "@/components/ComicContextMenu";
 import ScrollReveal from "@/components/ScrollReveal";
 import { useToast } from "@/components/Toast";
-import { useAIStatus } from "@/hooks/useAIStatus";
 import { createGroup } from "@/api/groups";
 import { toggleComicFavorite, deleteComicById } from "@/api/comics";
 import { deleteSeriesContent } from "@/api/series";
@@ -349,12 +348,6 @@ export default function BooksPage({ favoritesView = false }: { favoritesView?: b
   const fileInputRef = useRef<HTMLInputElement>(null);
   const initializedRef = useRef(false);
 
-  // AI 语义搜索 (Phase 4)
-  const { aiConfigured } = useAIStatus();
-  const [aiSearchMode, setAiSearchMode] = useState(false);
-  const [aiSearchLoading, setAiSearchLoading] = useState(false);
-  const [aiSearchResults, setAiSearchResults] = useState<{comicId:string;title:string;score:number;reason:string;matchedOn:string[]}[]>([]);
-
   // Batch selection
   const [batchMode, setBatchMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
@@ -370,10 +363,6 @@ export default function BooksPage({ favoritesView = false }: { favoritesView?: b
   const [showMergeDialog, setShowMergeDialog] = useState(false);
 
   const [showAddToGroup, setShowAddToGroup] = useState(false);
-
-  // AI 批量标签状态
-  const [aiTagsLoading, setAiTagsLoading] = useState(false);
-  const [aiCategoryLoading, setAiCategoryLoading] = useState(false);
 
   // 挂载保护：防止首次挂载时 effect 将页码重置为1并清除 sessionStorage
   const pageResetGuardRef = useRef(true);
@@ -444,37 +433,6 @@ export default function BooksPage({ favoritesView = false }: { favoritesView?: b
   useEffect(() => {
     localStorage.setItem("home:selectedLibraryIds", JSON.stringify(selectedLibraryIds));
   }, [selectedLibraryIds]);
-
-  // AI 语义搜索 handler
-  const handleAiSearch = useCallback(async (query: string) => {
-    if (!query.trim() || aiSearchLoading) return;
-    setAiSearchLoading(true);
-    setAiSearchResults([]);
-    try {
-      const res = await fetch(apiPath("/api/ai/semantic-search"), {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ query, targetLang: locale }),
-      });
-      if (res.ok) {
-        const data = await res.json();
-        setAiSearchResults(data.results || []);
-      }
-    } catch { /* ignore */ }
-    finally { setAiSearchLoading(false); }
-  }, [aiSearchLoading, locale]);
-
-  // 当 AI 模式下搜索词变化时触发 AI 搜索
-  useEffect(() => {
-    if (aiSearchMode && debouncedSearch && debouncedSearch.length >= 2) {
-      handleAiSearch(debouncedSearch);
-    }
-    if (!debouncedSearch) {
-      setAiSearchResults([]);
-    }
-  }, [aiSearchMode, debouncedSearch]); // eslint-disable-line react-hooks/exhaustive-deps
-
-
 
   // Drag state
   const [dragId, setDragId] = useState<string | null>(null);
@@ -1033,125 +991,6 @@ export default function BooksPage({ favoritesView = false }: { favoritesView?: b
     [selectedIds, exitBatchMode, refetch]
   );
 
-  // AI 批量标签标注
-  const handleAIBatchSuggestTags = useCallback(async () => {
-    const ids = Array.from(selectedIds);
-    if (ids.length === 0) return;
-    setAiTagsLoading(true);
-    try {
-      const res = await fetch(apiPath("/api/ai/batch-suggest-tags"), {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          comicIds: ids,
-          targetLang: locale === "en" ? "en" : "zh",
-          apply: true,
-        }),
-      });
-      if (!res.ok) {
-        const err = await res.json();
-        throw new Error(err.error || "Request failed");
-      }
-      const reader = res.body?.getReader();
-      const decoder = new TextDecoder();
-      if (!reader) throw new Error("No reader");
-      let successCount = 0;
-      let failCount = 0;
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        const chunk = decoder.decode(value, { stream: true });
-        const lines = chunk.split("\n");
-        for (const line of lines) {
-          if (!line.startsWith("data: ")) continue;
-          try {
-            const data = JSON.parse(line.slice(6));
-            if (data.done) {
-              successCount = data.success || successCount;
-              failCount = data.failed || failCount;
-            } else if (data.suggestedTags) {
-              successCount++;
-            } else if (data.error) {
-              failCount++;
-            }
-          } catch {
-            // ignore
-          }
-        }
-      }
-      toast.success(
-        `${t.batch?.aiSuggestTagsDone || "AI 标签完成"}: ${successCount} ✓${failCount > 0 ? ` / ${failCount} ✗` : ""}`
-      );
-      exitBatchMode();
-      await refetch();
-    } catch (err: unknown) {
-      toast.error(err instanceof Error ? err.message : "AI tags failed");
-    } finally {
-      // A streamed batch can apply some tags before the connection fails.
-      emitTagsUpdated("*", "batch");
-      setAiTagsLoading(false);
-    }
-  }, [selectedIds, exitBatchMode, refetch, toast, t, locale]);
-
-  // AI 批量分类
-  const handleAIBatchSuggestCategory = useCallback(async () => {
-    const ids = Array.from(selectedIds);
-    if (ids.length === 0) return;
-    setAiCategoryLoading(true);
-    try {
-      const res = await fetch(apiPath("/api/ai/batch-suggest-category"), {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          comicIds: ids,
-          targetLang: locale === "en" ? "en" : "zh",
-          apply: true,
-        }),
-      });
-      if (!res.ok) {
-        const err = await res.json();
-        throw new Error(err.error || "Request failed");
-      }
-      const reader = res.body?.getReader();
-      const decoder = new TextDecoder();
-      if (!reader) throw new Error("No reader");
-      let successCount = 0;
-      let failCount = 0;
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        const chunk = decoder.decode(value, { stream: true });
-        const lines = chunk.split("\n");
-        for (const line of lines) {
-          if (!line.startsWith("data: ")) continue;
-          try {
-            const data = JSON.parse(line.slice(6));
-            if (data.done) {
-              successCount = data.success || successCount;
-              failCount = data.failed || failCount;
-            } else if (data.suggestedCategories) {
-              successCount++;
-            } else if (data.error) {
-              failCount++;
-            }
-          } catch {
-            // ignore
-          }
-        }
-      }
-      toast.success(
-        `${t.batch?.aiSuggestCategoryDone || "AI 分类完成"}: ${successCount} ✓${failCount > 0 ? ` / ${failCount} ✗` : ""}`
-      );
-      exitBatchMode();
-      await refetch();
-      refetchCategories();
-    } catch (err: unknown) {
-      toast.error(err instanceof Error ? err.message : "AI category failed");
-    } finally {
-      setAiCategoryLoading(false);
-    }
-  }, [selectedIds, exitBatchMode, refetch, refetchCategories, toast, t, locale]);
-
   const handleBatchSetCategory = useCallback(
     async (categorySlugs: string[]) => {
       await batchOperation("setCategory", Array.from(selectedIds), { categorySlugs });
@@ -1291,8 +1130,6 @@ export default function BooksPage({ favoritesView = false }: { favoritesView?: b
         searchPlaceholder={t.navbar.bookSearchPlaceholder}
         onUpload={handleUpload}
         uploading={uploading}
-        aiSearchMode={aiSearchMode}
-        onAiSearchModeChange={aiConfigured ? setAiSearchMode : undefined}
         onScanLibrary={handleScanLibrary}
         scanning={scanningLibrary}
         withinShell
@@ -1825,53 +1662,6 @@ export default function BooksPage({ favoritesView = false }: { favoritesView?: b
               </section>
             )}
 
-            {/* AI Semantic Search Results (Phase 4) */}
-            {aiSearchMode && debouncedSearch && (
-              <div className="mb-6">
-                <div className="mb-3 flex items-center gap-2">
-                  <Brain className="h-4 w-4 text-purple-400" />
-                  <span className="text-sm font-medium text-purple-400">
-                    {t.navbar?.aiSearchTitle || "AI 语义搜索结果"}
-                  </span>
-                  {aiSearchLoading && <Loader2 className="h-3.5 w-3.5 animate-spin text-purple-400" />}
-                </div>
-                {aiSearchResults.length > 0 ? (
-                  <div className="space-y-2">
-                    {aiSearchResults.map((result) => (
-                      <a
-                        key={result.comicId}
-                        href={`/comic/${result.comicId}`}
-                        className="flex items-center gap-4 rounded-xl border border-purple-500/15 bg-purple-500/5 p-3 transition-all hover:border-purple-500/30 hover:bg-purple-500/10"
-                      >
-                        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-purple-500/15">
-                          <span className="text-xs font-bold text-purple-400">{Math.round(result.score)}</span>
-                        </div>
-                        <div className="flex-1 min-w-0">
-                          <p className="text-sm font-medium text-foreground truncate">{result.title}</p>
-                          {result.reason && (
-                            <p className="mt-0.5 text-xs text-purple-400/70 line-clamp-1">{result.reason}</p>
-                          )}
-                        </div>
-                        {result.matchedOn && result.matchedOn.length > 0 && (
-                          <div className="flex shrink-0 gap-1">
-                            {result.matchedOn.slice(0, 3).map((m) => (
-                              <span key={m} className="rounded bg-purple-500/10 px-1.5 py-0.5 text-[9px] text-purple-400/60">
-                                {m}
-                              </span>
-                            ))}
-                          </div>
-                        )}
-                      </a>
-                    ))}
-                  </div>
-                ) : !aiSearchLoading ? (
-                  <p className="text-xs text-muted/50 py-4 text-center">
-                    {t.navbar?.aiSearchNoResults || "未找到匹配结果，试试换个描述方式"}
-                  </p>
-                ) : null}
-              </div>
-            )}
-
             {/* Library Content Header */}
             <div className="mt-6 mb-5 flex flex-col sm:flex-row sm:items-end justify-between gap-1">
               <div>
@@ -2163,10 +1953,6 @@ export default function BooksPage({ favoritesView = false }: { favoritesView?: b
           onSetReadingStatus={selectedHasSeries ? undefined : handleBatchSetReadingStatus}
           onMergeGroup={selectedIds.size >= 2 ? () => setShowMergeDialog(true) : undefined}
           onAddToGroup={() => setShowAddToGroup(true)}
-          onAISuggestTags={aiConfigured && !selectedHasSeries ? handleAIBatchSuggestTags : undefined}
-          aiTagsLoading={aiTagsLoading}
-          onAISuggestCategory={aiConfigured && !selectedHasSeries ? handleAIBatchSuggestCategory : undefined}
-          aiCategoryLoading={aiCategoryLoading}
           isAdmin={hasManageableLibrary}
         />
       )}

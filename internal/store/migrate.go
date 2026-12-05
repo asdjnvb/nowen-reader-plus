@@ -197,16 +197,6 @@ var Migrations = []Migration{
 		}, "\n"),
 	},
 	{
-		Version:     13,
-		Description: "Add aiEnabled field to User for per-user AI access control",
-		SQL: strings.Join([]string{
-			// 为 User 表添加 aiEnabled 字段，默认禁用
-			`ALTER TABLE "User" ADD COLUMN "aiEnabled" BOOLEAN NOT NULL DEFAULT 0;`,
-			// 管理员默认启用 AI
-			`UPDATE "User" SET "aiEnabled" = 1 WHERE "role" = 'admin';`,
-		}, "\n"),
-	},
-	{
 		Version:     14,
 		Description: "Fix novel type backfill: mark .html/.htm files as novel type",
 		SQL:         `UPDATE "Comic" SET "type" = 'novel' WHERE ("filename" LIKE '%.html' OR "filename" LIKE '%.htm') AND "type" = 'comic';`,

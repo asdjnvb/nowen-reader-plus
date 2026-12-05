@@ -1,8 +1,8 @@
 "use client";
 
 import { useState, useRef, useCallback } from "react";
-import { X, Pencil, Undo2, Save, Wand2, Copy, Loader2, CheckCircle, XCircle, AlertCircle, Brain, ChevronUp, ChevronDown, FileText } from "lucide-react";
-import { setBatchEditName, applyNameToAll, undoBatchEditNames, saveBatchRename, aiRename, exitBatchEditMode } from "@/lib/scraper-store";
+import { X, Pencil, Undo2, Save, Copy, Loader2, CheckCircle, XCircle, ChevronUp, ChevronDown, FileText } from "lucide-react";
+import { setBatchEditName, applyNameToAll, undoBatchEditNames, saveBatchRename, exitBatchEditMode } from "@/lib/scraper-store";
 import type { BatchEditNameEntry, BatchRenameResult } from "@/lib/scraper-store";
 
 export function BatchEditPanel({
@@ -10,19 +10,14 @@ export function BatchEditPanel({
   scraperT,
   saving,
   results,
-  aiLoading,
-  aiConfigured,
   onExit,
 }: {
   entries: Map<string, BatchEditNameEntry>;
   scraperT: Record<string, string>;
   saving: boolean;
   results: { comicId: string; status: string; newTitle?: string; message?: string }[] | null;
-  aiLoading: boolean;
-  aiConfigured: boolean;
   onExit: () => void;
 }) {
-  const [aiPrompt, setAiPrompt] = useState("");
   const [applyAllInput, setApplyAllInput] = useState("");
   const [showApplyAll, setShowApplyAll] = useState(false);
 
@@ -53,55 +48,6 @@ export function BatchEditPanel({
       </div>
 
       <div className="flex-1 overflow-y-auto p-4 space-y-4">
-        {/* AI 智能命名区域 - 仅在AI已配置时显示 */}
-        {aiConfigured ? (
-        <div className="rounded-xl border border-purple-500/30 bg-purple-500/5 p-3 space-y-2.5">
-          <div className="flex items-center gap-2">
-            <Wand2 className="h-4 w-4 text-purple-500" />
-            <h4 className="text-xs font-semibold text-foreground">{scraperT.aiRenameTitle || "AI 智能命名"}</h4>
-          </div>
-          <p className="text-[11px] text-muted leading-relaxed">
-            {scraperT.aiRenameDesc || "输入命名需求，AI会为所有选中书籍生成合适的名称"}
-          </p>
-          <textarea
-            value={aiPrompt}
-            onChange={(e) => setAiPrompt(e.target.value)}
-            placeholder={scraperT.aiRenamePlaceholder || "例如：提取纯净书名、去除方括号标记、格式统一为「作者 - 书名」..."}
-            disabled={aiLoading || saving}
-            className="w-full rounded-lg bg-card-hover/50 px-3 py-2 text-xs text-foreground placeholder-muted/50 outline-none border border-border/40 focus:border-purple-500/50 focus:ring-1 focus:ring-purple-500/20 transition-all resize-none disabled:opacity-50"
-            rows={2}
-          />
-          <button
-            onClick={async () => {
-              if (aiPrompt.trim()) {
-                const err = await aiRename(aiPrompt.trim());
-                if (err) {
-                  alert(err);
-                }
-              }
-            }}
-            disabled={aiLoading || !aiPrompt.trim() || saving}
-            className="w-full flex items-center justify-center gap-1.5 rounded-lg bg-gradient-to-r from-violet-500 to-purple-600 px-3 py-1.5 text-xs font-medium text-white transition-all shadow-sm disabled:opacity-50 hover:shadow-md"
-          >
-            {aiLoading ? (
-              <><Loader2 className="h-3 w-3 animate-spin" />{scraperT.aiRenameLoading || "AI 生成中..."}</>
-            ) : (
-              <><Brain className="h-3 w-3" />{scraperT.aiRenameBtn || "AI 生成名称"}</>
-            )}
-          </button>
-        </div>
-        ) : (
-        <div className="rounded-xl border border-border/30 bg-muted/5 p-3 space-y-1.5">
-          <div className="flex items-center gap-2">
-            <Wand2 className="h-4 w-4 text-muted" />
-            <h4 className="text-xs font-semibold text-muted">{scraperT.aiRenameTitle || "AI 智能命名"}</h4>
-          </div>
-          <p className="text-[11px] text-muted leading-relaxed">
-            {scraperT.aiNotConfiguredHint || "请先在设置中配置AI服务"}
-          </p>
-        </div>
-        )}
-
         {/* 一键应用同一名称 */}
         <div className="rounded-xl border border-border/40 bg-card p-3 space-y-2">
           <button

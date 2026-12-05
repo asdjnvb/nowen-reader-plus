@@ -53,17 +53,14 @@ import {
   setGroupTags as setGroupTagsApi,
   syncGroupTags,
   overrideGroupTagsToVolumes,
-  aiSuggestGroupTags,
   fetchGroupCategories,
   setGroupCategories as setGroupCategoriesApi,
   syncGroupCategories,
-  aiSuggestGroupCategories,
 } from "@/api/groups";
 import type { ComicGroupDetail, GroupComicItem } from "@/hooks/useComicTypes";
 import type { InheritPreview, GroupTag, GroupCategory } from "@/api/groups";
 import { GroupMetadataSearch } from "@/components/GroupMetadataSearch";
-import { Sparkles, Brain, FolderOpen } from "lucide-react";
-import { useAIStatus } from "@/hooks/useAIStatus";
+import { Sparkles, FolderOpen } from "lucide-react";
 import { useGlobalSyncEvent } from "@/hooks/useSyncEvent";
 import { formatFileSize, formatDuration, isNovelFile, getReaderUrl } from "@/lib/comic-utils";
 import { apiPath } from "@/lib/base-path";
@@ -105,12 +102,7 @@ export default function GroupDetailPage() {
   const [showTagManager, setShowTagManager] = useState(false);
   const [showScraper, setShowScraper] = useState(false);
 
-  // AI 标签建议状态
-  const { aiConfigured } = useAIStatus();
   const { locale } = useLocale();
-  const [aiSuggestLoading, setAiSuggestLoading] = useState(false);
-  const [aiSuggestedTags, setAiSuggestedTags] = useState<string[]>([]);
-  const [aiSelectedTags, setAiSelectedTags] = useState<Set<string>>(new Set());
 
   // 标签覆盖状态
   const [overrideConfirm, setOverrideConfirm] = useState(false);
@@ -125,8 +117,6 @@ export default function GroupDetailPage() {
   const [categoryCatalogError, setCategoryCatalogError] = useState(false);
   const [categorySyncing, setCategorySyncing] = useState(false);
   const [showCategoryPicker, setShowCategoryPicker] = useState(false);
-  const [aiCategoryLoading, setAiCategoryLoading] = useState(false);
-  const [aiSuggestedCategories, setAiSuggestedCategories] = useState<string[]>([]);
 
   // 系列封面更换状态
   const [showCoverMenu, setShowCoverMenu] = useState(false);
@@ -301,42 +291,6 @@ export default function GroupDetailPage() {
     setCategorySyncing(false);
   }, [group, toast]);
 
-  // AI 建议分类
-  const handleAiSuggestCategories = useCallback(async () => {
-    if (!group) return;
-    setAiCategoryLoading(true);
-    setAiSuggestedCategories([]);
-    try {
-      const result = await aiSuggestGroupCategories(group.id, locale === "en" ? "en" : "zh");
-      if (result?.success && result.suggestedCategories?.length > 0) {
-        setAiSuggestedCategories(result.suggestedCategories);
-      } else {
-        toast.info("AI 未生成新分类建议");
-      }
-    } catch {
-      toast.error("AI 分类建议失败");
-    }
-    setAiCategoryLoading(false);
-  }, [group, locale, toast]);
-
-  // 应用 AI 建议的分类
-  const handleApplyAiCategories = useCallback(async (slugs: string[]) => {
-    if (!group || slugs.length === 0 || categorySaving || categoryLoading || categoryLoadError || categorySyncing) return;
-    setCategorySaving(true);
-    const currentSlugs = groupCategories.map(c => c.slug);
-    const newSlugs = [...new Set([...currentSlugs, ...slugs])];
-    const result = await setGroupCategoriesApi(group.id, newSlugs);
-    if (result?.success) {
-      const addedCount = newSlugs.length - currentSlugs.length;
-      toast.success(`已添加 ${addedCount} 个分类${result.syncedTo > 0 ? `，已同步到 ${result.syncedTo} 卷` : ""}`);
-      setGroupCategories(result.categories);
-      setAiSuggestedCategories([]);
-    } else {
-      toast.error("保存分类失败，请重试");
-    }
-    setCategorySaving(false);
-  }, [group, groupCategories, toast, loadGroupCategories, categorySaving, categoryLoading, categoryLoadError, categorySyncing]);
-
   // 添加系列标签
   const handleAddGroupTag = useCallback(async () => {
     if (tagSaving || tagLoading || tagLoadError) return;
@@ -383,50 +337,6 @@ export default function GroupDetailPage() {
   }, [group, groupTags, toast, loadGroupTags, tagSaving, tagLoading, tagLoadError]);
 
   // 完整同步标签到所有卷
-  // AI 建议标签
-  const handleAiSuggestTags = useCallback(async () => {
-    if (!group || aiSuggestLoading) return;
-    setAiSuggestLoading(true);
-    setAiSuggestedTags([]);
-    setAiSelectedTags(new Set());
-    try {
-      const result = await aiSuggestGroupTags(group.id, locale === "en" ? "en" : "zh");
-      if (result?.success && result.suggestedTags?.length > 0) {
-        setAiSuggestedTags(result.suggestedTags);
-        setAiSelectedTags(new Set(result.suggestedTags));
-      } else {
-        toast.info(t.comicGroup?.aiSuggestTagsEmpty || "AI 未生成新标签建议");
-      }
-    } catch {
-      toast.error("AI 标签建议失败");
-    } finally {
-      setAiSuggestLoading(false);
-    }
-  }, [group, aiSuggestLoading, locale, toast, t.comicGroup]);
-
-  // 应用 AI 建议的标签
-  const handleApplyAiTags = useCallback(async (tagsToAdd: string[]) => {
-    if (tagSaving || tagLoading || tagLoadError) return;
-    if (!group || tagsToAdd.length === 0) return;
-    setTagSaving(true);
-    const currentNames = groupTags.map(t => t.name);
-    const allNames = [...new Set([...currentNames, ...tagsToAdd])];
-    const result = await setGroupTagsApi(group.id, allNames);
-    if (result?.success) {
-      const addedCount = result.added?.length || 0;
-      const syncedTo = result.syncedTo || 0;
-      toast.success(
-        (t.comicGroup?.aiSuggestTagsSuccess || "已添加 {count} 个 AI 建议标签").replace("{count}", String(addedCount))        + (syncedTo > 0 ? `，已同步到 ${syncedTo} 卷` : "")
-      );
-      setAiSuggestedTags([]);
-      setAiSelectedTags(new Set());
-      await loadGroupTags();
-    } else {
-      toast.error("保存标签失败，请重试");
-    }
-    setTagSaving(false);
-  }, [group, groupTags, toast, loadGroupTags, t.comicGroup, tagSaving, tagLoading, tagLoadError]);
-
   const handleSyncTagsToVolumes = useCallback(async () => {
     if (!group) return;
     setTagSyncing(true);
@@ -1196,70 +1106,9 @@ export default function GroupDetailPage() {
                         )}
                         添加
                       </button>
-                      {aiConfigured && (
-                        <button
-                          onClick={handleAiSuggestTags}
-                          disabled={aiSuggestLoading}
-                          className="flex items-center gap-1.5 rounded-lg bg-purple-500/15 px-2.5 py-1.5 text-xs font-medium text-purple-400 transition-colors hover:bg-purple-500/25 disabled:opacity-50"
-                          title={t.comicGroup?.aiSuggestTags || "AI 标签"}
-                        >
-                          {aiSuggestLoading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Brain className="h-3.5 w-3.5" />}
-                          <span className="hidden sm:inline">{aiSuggestLoading ? (t.comicGroup?.aiSuggestTagsLoading || "AI 分析中...") : (t.comicGroup?.aiSuggestTags || "AI 标签")}</span>
-                        </button>
-                      )}
                     </div>
                   )}
 
-                  {/* AI 建议标签展示 */}
-                  {aiSuggestedTags.length > 0 && (
-                    <div className="mt-3 rounded-lg border border-purple-500/20 bg-purple-500/5 p-3">
-                      <div className="mb-2 flex items-center gap-2 text-xs text-purple-400">
-                        <Sparkles className="h-3.5 w-3.5" />
-                        <span>{t.comicGroup?.aiSuggestTagsTitle || "AI 建议标签"}</span>
-                      </div>
-                      <div className="mb-3 flex flex-wrap gap-1.5">
-                        {aiSuggestedTags.map((tag) => (
-                          <button
-                            key={tag}
-                            onClick={() => {
-                              const next = new Set(aiSelectedTags);
-                              if (next.has(tag)) next.delete(tag); else next.add(tag);
-                              setAiSelectedTags(next);
-                            }}
-                            className={`rounded-md px-2 py-1 text-xs transition-all ${
-                              aiSelectedTags.has(tag)
-                                ? "bg-purple-500/20 text-purple-300 ring-1 ring-purple-500/40"
-                                : "bg-card text-muted hover:text-foreground"
-                            }`}
-                          >
-                            {tag}
-                          </button>
-                        ))}
-                      </div>
-                      <div className="flex gap-2">
-                        <button
-                          onClick={() => handleApplyAiTags(Array.from(aiSelectedTags))}
-                          disabled={aiSelectedTags.size === 0 || tagSaving}
-                          className="rounded-md bg-purple-500/20 px-3 py-1 text-xs font-medium text-purple-300 transition-colors hover:bg-purple-500/30 disabled:opacity-40"
-                        >
-                          {t.comicGroup?.aiAddSelected || "添加选中"} ({aiSelectedTags.size})
-                        </button>
-                        <button
-                          onClick={() => handleApplyAiTags(aiSuggestedTags)}
-                          disabled={tagSaving}
-                          className="rounded-md bg-card px-3 py-1 text-xs text-muted transition-colors hover:text-foreground"
-                        >
-                          {t.comicGroup?.aiAddAll || "全部添加"}
-                        </button>
-                        <button
-                          onClick={() => { setAiSuggestedTags([]); setAiSelectedTags(new Set()); }}
-                          className="rounded-md px-2 py-1 text-xs text-muted hover:text-foreground"
-                        >
-                          <X className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
-                    </div>
-                  )}
                   {isAdmin && groupTags.length > 0 && (
                     <p className="mt-1.5 text-[10px] text-muted/50 flex items-center gap-1">
                       <ArrowDownToLine className="h-3 w-3" />
@@ -1366,17 +1215,6 @@ export default function GroupDetailPage() {
                         <Plus className="h-3.5 w-3.5" />
                         <span>选择分类</span>
                       </button>
-                      {aiConfigured && (
-                        <button
-                          onClick={handleAiSuggestCategories}
-                          disabled={aiCategoryLoading}
-                          className="flex items-center gap-1.5 rounded-lg bg-purple-500/15 px-2.5 py-1.5 text-xs font-medium text-purple-400 transition-colors hover:bg-purple-500/25 disabled:opacity-50"
-                          title="AI 智能分类"
-                        >
-                          {aiCategoryLoading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Brain className="h-3.5 w-3.5" />}
-                          <span className="hidden sm:inline">{aiCategoryLoading ? "AI 分析中..." : "AI 分类"}</span>
-                        </button>
-                      )}
                     </div>
                   )}
 
@@ -1422,44 +1260,6 @@ export default function GroupDetailPage() {
                             );
                           })
                         )}
-                      </div>
-                    </div>
-                  )}
-
-                  {/* AI 建议分类展示 */}
-                  {aiSuggestedCategories.length > 0 && (
-                    <div className="mt-3 rounded-lg border border-purple-500/20 bg-purple-500/5 p-3">
-                      <div className="mb-2 flex items-center gap-2 text-xs text-purple-400">
-                        <Sparkles className="h-3.5 w-3.5" />
-                        <span>AI 建议分类</span>
-                      </div>
-                      <div className="mb-3 flex flex-wrap gap-1.5">
-                        {aiSuggestedCategories.map((slug) => {
-                          const cat = allCategories.find(c => c.slug === slug);
-                          return (
-                            <span
-                              key={slug}
-                              className="rounded-md bg-purple-500/20 px-2 py-1 text-xs text-purple-300 ring-1 ring-purple-500/40"
-                            >
-                              {cat ? `${cat.icon} ${cat.name}` : slug}
-                            </span>
-                          );
-                        })}
-                      </div>
-                      <div className="flex gap-2">
-                        <button
-                          onClick={() => handleApplyAiCategories(aiSuggestedCategories)}
-                          disabled={categorySaving || categoryLoading || categoryLoadError || categorySyncing}
-                          className="rounded-md bg-purple-500/20 px-3 py-1 text-xs font-medium text-purple-300 transition-colors hover:bg-purple-500/30 disabled:opacity-40"
-                        >
-                          全部添加 ({aiSuggestedCategories.length})
-                        </button>
-                        <button
-                          onClick={() => setAiSuggestedCategories([])}
-                          className="rounded-md px-2 py-1 text-xs text-muted hover:text-foreground"
-                        >
-                          <X className="h-3.5 w-3.5" />
-                        </button>
                       </div>
                     </div>
                   )}
@@ -1538,7 +1338,7 @@ export default function GroupDetailPage() {
                           ? "bg-card text-muted hover:bg-card-hover hover:text-foreground"
                           : "bg-purple-500/10 text-purple-400 hover:bg-purple-500/20"
                       }`}
-                      title="从在线数据库搜索并获取系列信息，支持 AI 智能识别"
+                      title="从在线数据库搜索并获取系列信息"
                     >
                       <Sparkles className="h-3.5 w-3.5" />
                       {singleSeriesOnly ? "在线刮削（高级）" : (t.comicGroup?.scrapeMetadata || "刮削元数据")}
@@ -1807,7 +1607,7 @@ export default function GroupDetailPage() {
             <div className="p-5">
               <p className="mb-4 text-xs text-muted">
                 {allowGroupMemberSync
-                  ? "从 AniList、Bangumi 等在线数据库搜索系列信息，或使用 AI 智能识别。"
+                  ? "从 AniList、Bangumi 等在线数据库搜索系列信息。"
                   : "在线结果只用于合集自身的展示信息，不会覆盖目录作品及其阅读单元。"}
               </p>
               <GroupMetadataSearch

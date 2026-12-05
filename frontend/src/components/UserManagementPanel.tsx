@@ -18,7 +18,6 @@ import {
   Globe,
   Lock,
   UserX,
-  Brain,
   BookOpen,
   ChevronDown,
   ChevronRight,
@@ -49,7 +48,6 @@ interface UserItem {
   username: string;
   nickname: string;
   role: string;
-  aiEnabled: boolean;
 }
 
 type RegistrationMode = "open" | "invite" | "closed";
@@ -114,7 +112,6 @@ export function UserManagementPanel() {
   const [newPassword, setNewPassword] = useState("");
   const [newNickname, setNewNickname] = useState("");
   const [newRole, setNewRole] = useState<"user" | "admin">("user");
-  const [newAiEnabled, setNewAiEnabled] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [creating, setCreating] = useState(false);
 
@@ -267,7 +264,6 @@ export function UserManagementPanel() {
       setNewPassword("");
       setNewNickname("");
       setNewRole("user");
-      setNewAiEnabled(false);
       setSelectedLibAccess([]);
       setSelectedGroupIds([]);
       setShowAdvanced(false);
@@ -376,23 +372,6 @@ export function UserManagementPanel() {
       fetchUsers();
     } catch (err) {
       showMessage(err instanceof Error ? err.message : "更新角色失败", true);
-    }
-  };
-
-  // 更新 AI 权限
-  const handleUpdateAiEnabled = async (userId: string, aiEnabled: boolean) => {
-    try {
-      const res = await fetch(apiPath("/api/auth/users"), {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "updateAiEnabled", userId, aiEnabled }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "更新失败");
-      showMessage(aiEnabled ? "已启用 AI 权限" : "已关闭 AI 权限");
-      fetchUsers();
-    } catch (err) {
-      showMessage(err instanceof Error ? err.message : "更新 AI 权限失败", true);
     }
   };
 
@@ -622,22 +601,6 @@ export function UserManagementPanel() {
                 </div>
               </div>
 
-              {/* AI 权限（仅普通用户） */}
-              {newRole === "user" && (
-                <div className="flex items-center gap-3">
-                  <label className="flex items-center gap-2 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={newAiEnabled}
-                      onChange={(e) => setNewAiEnabled(e.target.checked)}
-                      className="rounded border-border text-accent focus:ring-accent"
-                    />
-                    <Brain className="h-4 w-4 text-purple-400" />
-                    <span className="text-sm text-foreground">启用 AI 功能</span>
-                  </label>
-                </div>
-              )}
-
               {/* 可访问的库（仅普通用户） */}
               {newRole === "user" && libraries.length > 0 && (
                 <div>
@@ -789,12 +752,6 @@ export function UserManagementPanel() {
                           当前
                         </span>
                       )}
-                      {(isAdmin || u.aiEnabled) && (
-                        <span className="inline-flex items-center gap-0.5 rounded-full bg-purple-500/10 px-1.5 py-0.5 text-[10px] font-medium text-purple-400" title="AI 已启用">
-                          <Brain className="h-2.5 w-2.5" />
-                          AI
-                        </span>
-                      )}
                     </div>
                     <div className="text-xs text-muted truncate">@{u.username}</div>
                   </div>
@@ -826,21 +783,6 @@ export function UserManagementPanel() {
                         <span className="hidden sm:inline">重置密码</span>
                       </button>
 
-                      {/* AI 权限开关 */}
-                      {!isAdmin && (
-                        <button
-                          onClick={() => handleUpdateAiEnabled(u.id, !u.aiEnabled)}
-                          className={`flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs transition-colors ${
-                            u.aiEnabled
-                              ? "text-purple-400 hover:bg-purple-500/10"
-                              : "text-muted hover:bg-purple-500/10 hover:text-purple-400"
-                          }`}
-                          title={u.aiEnabled ? "关闭 AI 权限" : "开启 AI 权限"}
-                        >
-                          <Brain className="h-3.5 w-3.5" />
-                          <span className="hidden sm:inline">{u.aiEnabled ? "AI" : "AI"}</span>
-                        </button>
-                      )}
                       {/* 切换角色 */}
                       <button
                         onClick={() => handleUpdateRole(u.id, isAdmin ? "user" : "admin")}
@@ -1151,10 +1093,6 @@ export function UserManagementPanel() {
         <p className="flex items-center gap-1.5">
           <Users className="h-3.5 w-3.5 shrink-0" />
           权限组用于批量管理普通用户的书库访问权限
-        </p>
-        <p className="flex items-center gap-1.5">
-          <Brain className="h-3.5 w-3.5 shrink-0" />
-          AI 图标亮起表示该用户可使用 AI 功能，管理员默认拥有 AI 权限
         </p>
         <p className="flex items-center gap-1.5">
           <Shield className="h-3.5 w-3.5 shrink-0" />

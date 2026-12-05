@@ -366,15 +366,6 @@ export async function overrideGroupTagsToVolumes(groupId: number): Promise<TagOv
   }
 }
 
-/** AI 建议系列标签 */
-export async function aiSuggestGroupTags(groupId: number, targetLang: string = "zh"): Promise<{ success: boolean; suggestedTags: string[] } | null> {
-  try {
-    return await apiClient.post(`/api/groups/${groupId}/ai-suggest-tags`, { targetLang });
-  } catch {
-    return null;
-  }
-}
-
 // ============================================================
 // P5: 系列级分类管�?
 // ============================================================
@@ -409,18 +400,6 @@ export async function setGroupCategories(
 export async function syncGroupCategories(groupId: number): Promise<{ success: boolean; totalVolumes: number; syncedVolumes: number } | null> {
   try {
     return await apiClient.post(`/api/groups/${groupId}/sync-categories`);
-  } catch {
-    return null;
-  }
-}
-
-/** AI 建议系列分类 */
-export async function aiSuggestGroupCategories(
-  groupId: number,
-  targetLang: string = "zh"
-): Promise<{ success: boolean; suggestedCategories: string[] } | null> {
-  try {
-    return await apiClient.post(`/api/groups/${groupId}/ai-suggest-categories`, { targetLang });
   } catch {
     return null;
   }

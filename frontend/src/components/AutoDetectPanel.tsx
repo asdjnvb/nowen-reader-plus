@@ -13,12 +13,9 @@ import {
   Layers,
   ChevronDown,
   ChevronRight,
-  Sparkles,
-  Cpu,
 } from "lucide-react";
 import { useTranslation, useLocale } from "@/lib/i18n";
 import { autoDetectGroups, batchCreateGroups } from "@/api/groups";
-import { useAIStatus } from "@/hooks/useAIStatus";
 import { apiPath } from "@/lib/base-path";
 import type { AutoDetectGroup } from "@/hooks/useComicTypes";
 
@@ -37,9 +34,7 @@ export default function AutoDetectPanel({
 }: AutoDetectPanelProps) {
   const t = useTranslation();
   const { locale } = useLocale();
-  const { aiConfigured } = useAIStatus();
   const [loading, setLoading] = useState(false);
-  const [aiLoading, setAiLoading] = useState(false);
   const [suggestions, setSuggestions] = useState<AutoDetectGroup[] | null>(null);
   const [selectedIndices, setSelectedIndices] = useState<Set<number>>(new Set());
   const [expandedIndices, setExpandedIndices] = useState<Set<number>>(new Set());
@@ -55,7 +50,6 @@ export default function AutoDetectPanel({
   useEffect(() => {
     if (open) {
       setLoading(false);
-      setAiLoading(false);
       setSuggestions(null);
       setSelectedIndices(new Set());
       setExpandedIndices(new Set());
@@ -84,43 +78,6 @@ export default function AutoDetectPanel({
       setLoading(false);
     }
   }, []);
-
-  // AI 增强检测
-  const handleAIDetect = useCallback(async () => {
-    setAiLoading(true);
-    setSuggestions(null);
-    setSelectedIndices(new Set());
-    setExpandedIndices(new Set());
-    setCreatedCount(0);
-    try {
-      const res = await fetch(apiPath("/api/ai/enhance-group-detect"), {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ targetLang: locale === "en" ? "en" : "zh", contentType: contentType || "" }),
-      });
-      if (!res.ok) {
-        const err = await res.json();
-        throw new Error(err.error || "AI detection failed");
-      }
-      const data = await res.json();
-      const results: AutoDetectGroup[] = (data.suggestions || []).map(
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        (s: any) => ({
-          name: s.name,
-          comicIds: s.comicIds,
-          titles: s.titles || [],
-          reason: s.reason || "",
-          source: s.source || "ai",
-        })
-      );
-      setSuggestions(results);
-      setSelectedIndices(new Set(results.map((_, i) => i)));
-    } catch {
-      setSuggestions([]);
-    } finally {
-      setAiLoading(false);
-    }
-  }, [locale]);
 
   const toggleSelect = useCallback((index: number) => {
     setSelectedIndices((prev) => {
@@ -243,28 +200,12 @@ export default function AutoDetectPanel({
                   <Wand2 className="h-4 w-4" />
                   {t.comicGroup?.autoDetect || "开始检测"}
                 </button>
-                {aiConfigured && (
-                  <button
-                    onClick={handleAIDetect}
-                    disabled={aiLoading}
-                    className="flex items-center gap-2 rounded-xl bg-amber-500/20 px-6 py-2.5 text-sm font-medium text-amber-400 transition-colors hover:bg-amber-500/30 disabled:opacity-50"
-                  >
-                    {aiLoading ? (
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                    ) : (
-                      <Wand2 className="h-4 w-4" />
-                    )}
-                    {aiLoading
-                      ? (t.comicGroup?.aiDetecting || "AI 分析中...")
-                      : (t.comicGroup?.aiEnhanceDetect || "AI 增强检测")}
-                  </button>
-                )}
               </div>
             </div>
           )}
 
           {/* 加载中 */}
-          {(loading || aiLoading) && (
+          {loading && (
             <div className="flex flex-col items-center justify-center py-16">
               <div className="mb-4 h-8 w-8 animate-spin rounded-full border-2 border-muted border-t-accent" />
               <p className="text-sm text-muted">
@@ -274,7 +215,7 @@ export default function AutoDetectPanel({
           )}
 
           {/* 无结果 */}
-          {!loading && !aiLoading && suggestions !== null && suggestions.length === 0 && createdCount === 0 && (
+          {!loading && suggestions !== null && suggestions.length === 0 && createdCount === 0 && (
             <div className="flex flex-col items-center justify-center py-16">
               <div className="mb-4 flex h-16 w-16 items-center justify-center rounded-2xl bg-emerald-500/10">
                 <Check className="h-8 w-8 text-emerald-400" />
@@ -299,7 +240,7 @@ export default function AutoDetectPanel({
           )}
 
           {/* 检测结果列表 */}
-          {!loading && !aiLoading && suggestions !== null && suggestions.length > 0 && (
+          {!loading && suggestions !== null && suggestions.length > 0 && (
             <div className="space-y-3">
               {/* 统计 + 自动继承开关 + 全选 */}
               <div className="flex items-center justify-between">
@@ -405,19 +346,6 @@ export default function AutoDetectPanel({
                             >
                               {suggestion.name}
                             </h3>
-                            {/* 来源标签 */}
-                            {suggestion.source === "ai" && (
-                              <span className="inline-flex items-center gap-0.5 rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[9px] font-medium text-amber-400 flex-shrink-0">
-                                <Sparkles className="h-2.5 w-2.5" />
-                                AI
-                              </span>
-                            )}
-                            {suggestion.source === "local" && (
-                              <span className="inline-flex items-center gap-0.5 rounded-full bg-accent/15 px-1.5 py-0.5 text-[9px] font-medium text-accent flex-shrink-0">
-                                <Cpu className="h-2.5 w-2.5" />
-                                {locale === "en" ? "Rule" : "规则"}
-                              </span>
-                            )}
                           </div>
                         )}
                         <p className="text-[10px] text-muted">
@@ -441,15 +369,6 @@ export default function AutoDetectPanel({
                     {/* 展开的漫画列表 */}
                     {isExpanded && (
                       <div className="border-t border-border/20 px-4 py-2">
-                        {/* AI 分析理由 */}
-                        {suggestion.source === "ai" && suggestion.reason && (
-                          <div className="mb-2 flex items-start gap-1.5 rounded-lg bg-amber-500/5 px-3 py-2">
-                            <Sparkles className="h-3 w-3 text-amber-400 flex-shrink-0 mt-0.5" />
-                            <p className="text-[11px] text-amber-300/80 leading-relaxed">
-                              {suggestion.reason}
-                            </p>
-                          </div>
-                        )}
                         <div className="space-y-1.5 max-h-48 overflow-y-auto">
                           {suggestion.titles.map((title, ti) => (
                             <div
@@ -498,16 +417,6 @@ export default function AutoDetectPanel({
                   >
                     {t.comicGroup?.autoDetect || "重新检测"}
                   </button>
-                  {aiConfigured && (
-                    <button
-                      onClick={handleAIDetect}
-                      disabled={aiLoading}
-                      className="flex items-center gap-1.5 rounded-lg bg-amber-500/10 px-4 py-2 text-sm text-amber-400 transition-colors hover:bg-amber-500/20 disabled:opacity-50"
-                    >
-                      {aiLoading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Wand2 className="h-3.5 w-3.5" />}
-                      {t.comicGroup?.aiEnhanceDetect || "AI 增强"}
-                    </button>
-                  )}
                 </div>
               )}
             </div>

@@ -34,8 +34,6 @@ interface NavbarProps {
   searchPlaceholder?: string;
   onUpload?: () => void;
   uploading?: boolean;
-  aiSearchMode?: boolean;
-  onAiSearchModeChange?: (mode: boolean) => void;
   onScanLibrary?: () => void;
   scanning?: boolean;
   withinShell?: boolean;
@@ -48,8 +46,6 @@ export default function Navbar({
   searchPlaceholder,
   onUpload,
   uploading,
-  aiSearchMode = false,
-  onAiSearchModeChange,
   onScanLibrary,
   scanning,
   withinShell = false,
@@ -93,9 +89,7 @@ export default function Navbar({
 
         {/* Right Actions */}
         <div className="flex items-center gap-1 sm:gap-2 shrink-0">
-          <SearchIconButton query={searchQuery} onChange={onSearchChange}
-            placeholder={aiSearchMode ? undefined : searchPlaceholder}
-            aiSearchMode={aiSearchMode} onAiSearchModeChange={onAiSearchModeChange} />
+          <SearchIconButton query={searchQuery} onChange={onSearchChange} placeholder={searchPlaceholder} />
           {/* Upload */}
           {isAdmin && onUpload && (
           <button
