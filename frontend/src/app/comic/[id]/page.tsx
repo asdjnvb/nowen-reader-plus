@@ -1488,16 +1488,21 @@ export default function ComicDetailPage() {
                 /* 元数据只读展示 */
                 <div className="space-y-2 rounded-xl bg-card p-4">
                   {comic.author && (
-                    <div className="flex items-center gap-2 text-sm">
-                      <User className="h-4 w-4 text-muted" />
+                    <div className="flex items-start gap-2 text-sm">
+                      <User className="mt-0.5 h-4 w-4 text-muted" />
                       <span className="text-muted">{t.metadata?.author || "Author"}:</span>
-                      <span className="flex flex-wrap items-center gap-1 text-foreground">
+                      <div className="flex flex-wrap gap-1">
                         {comic.author.split(/[,，]/).map((name) => stripAuthorLabel(name)).filter(Boolean).map((name) => (
-                          <Link key={name} href={authorFilterHref(name)} className="rounded-sm transition-colors hover:text-accent focus-visible:outline-2 focus-visible:outline-offset-2">
+                          <Link
+                            key={name}
+                            href={authorFilterHref(name)}
+                            title={name}
+                            className="rounded bg-accent/10 px-1.5 py-0.5 text-xs text-accent transition-opacity hover:opacity-75 focus-visible:outline-2 focus-visible:outline-offset-2"
+                          >
                             {name}
                           </Link>
                         ))}
-                      </span>
+                      </div>
                     </div>
                   )}
                   {comic.publisher && (
