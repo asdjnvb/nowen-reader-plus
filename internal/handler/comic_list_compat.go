@@ -52,6 +52,7 @@ func (h *ComicHandler) ListComicsCompatible(c *gin.Context) {
 		Search:           search,
 		Author:           c.Query("author"),
 		Genre:            c.Query("genre"),
+		Publisher:        c.Query("publisher"),
 		Tags:             tags,
 		FavoritesOnly:    c.Query("favorites") == "true",
 		SortBy:           "pageCount",

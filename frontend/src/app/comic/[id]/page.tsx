@@ -72,7 +72,7 @@ import {
 } from "@/lib/sync-event";
 import { formatFileSize, getReaderUrl, getDetailUrl, isNovelComic } from "@/lib/comic-utils";
 import { apiPath } from "@/lib/base-path";
-import { tagFilterHref, authorFilterHref, categoryFilterHref, genreFilterHref, stripAuthorLabel } from "@/lib/tag-navigation";
+import { tagFilterHref, authorFilterHref, publisherFilterHref, categoryFilterHref, genreFilterHref, stripAuthorLabel } from "@/lib/tag-navigation";
 
 export default function ComicDetailPage() {
   const params = useParams();
@@ -1511,9 +1511,14 @@ export default function ComicDetailPage() {
                       <span className="shrink-0 text-muted">{t.metadata?.publisher || "Publisher"}:</span>
                       <div className="flex flex-wrap gap-1">
                         {comic.publisher.split(/[,，]/).map((name) => name.trim()).filter(Boolean).map((name) => (
-                          <span key={name} title={name} className="rounded bg-accent/10 px-1.5 py-0.5 text-xs text-accent">
+                          <Link
+                            key={name}
+                            href={publisherFilterHref(name)}
+                            title={name}
+                            className="rounded bg-accent/10 px-1.5 py-0.5 text-xs text-accent transition-opacity hover:opacity-75 focus-visible:outline-2 focus-visible:outline-offset-2"
+                          >
                             {name}
-                          </span>
+                          </Link>
                         ))}
                       </div>
                     </div>

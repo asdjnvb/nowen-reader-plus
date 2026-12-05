@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { authorFilterHref, tagFilterHref, stripAuthorLabel } from "@/lib/tag-navigation";
+import { authorFilterHref, publisherFilterHref, tagFilterHref, stripAuthorLabel } from "@/lib/tag-navigation";
 import {
   ArrowLeft,
   BookOpen,
@@ -979,9 +979,14 @@ export default function SeriesDetailPage() {
                         <span className="shrink-0 text-muted">原作:</span>
                         <div className="flex flex-wrap gap-1">
                           {firstComic.publisher.split(/[,，]/).map((name) => name.trim()).filter(Boolean).map((name) => (
-                            <span key={name} title={name} className="rounded bg-accent/10 px-1.5 py-0.5 text-xs text-accent">
+                            <Link
+                              key={name}
+                              href={publisherFilterHref(name)}
+                              title={name}
+                              className="rounded bg-accent/10 px-1.5 py-0.5 text-xs text-accent transition-opacity hover:opacity-75 focus-visible:outline-2 focus-visible:outline-offset-2"
+                            >
                               {name}
-                            </span>
+                            </Link>
                           ))}
                         </div>
                       </div>

@@ -332,6 +332,13 @@ export default function BooksPage({ favoritesView = false }: { favoritesView?: b
     }
     return null;
   });
+  const [publisherFilter, setPublisherFilter] = useState<string | null>(() => {
+    if (typeof window !== "undefined") {
+      const params = new URLSearchParams(window.location.search);
+      if (params.has("publisher")) return initialMetadata.publisher || "";
+    }
+    return null;
+  });
   const [genreFilter, setGenreFilter] = useState<string | null>(() => {
     if (typeof window !== "undefined") {
       const params = new URLSearchParams(window.location.search);
@@ -722,6 +729,7 @@ export default function BooksPage({ favoritesView = false }: { favoritesView?: b
     pageSize,
     search: debouncedSearch || undefined,
     author: authorFilter || undefined,
+    publisher: publisherFilter || undefined,
     genre: genreFilter || undefined,
     tags: selectedTags.length > 0 ? selectedTags : undefined,
     favoritesOnly: favoritesOnly || undefined,
@@ -764,14 +772,14 @@ export default function BooksPage({ favoritesView = false }: { favoritesView?: b
 
   // Reset to page 1 when filters change（使用受保护的 setter，在挂载保护期内不会重置页码）
   const filterKeyRef = useRef(
-    JSON.stringify([debouncedSearch, authorFilter, genreFilter, selectedTags, favoritesOnly, selectedCategory, sortBy, sortOrder, readingStatusFilter, uncategorized, untagged, selectedLibraryIds, effectiveDirectoryPath])
+    JSON.stringify([debouncedSearch, authorFilter, publisherFilter, genreFilter, selectedTags, favoritesOnly, selectedCategory, sortBy, sortOrder, readingStatusFilter, uncategorized, untagged, selectedLibraryIds, effectiveDirectoryPath])
   );
   useEffect(() => {
-    const newKey = JSON.stringify([debouncedSearch, authorFilter, genreFilter, selectedTags, favoritesOnly, selectedCategory, sortBy, sortOrder, readingStatusFilter, uncategorized, untagged, selectedLibraryIds, effectiveDirectoryPath]);
+    const newKey = JSON.stringify([debouncedSearch, authorFilter, publisherFilter, genreFilter, selectedTags, favoritesOnly, selectedCategory, sortBy, sortOrder, readingStatusFilter, uncategorized, untagged, selectedLibraryIds, effectiveDirectoryPath]);
     if (filterKeyRef.current === newKey) return; // 值没变，不重置
     filterKeyRef.current = newKey;
     safeSetCurrentPage(1);
-  }, [debouncedSearch, authorFilter, selectedTags, favoritesOnly, selectedCategory, sortBy, sortOrder, readingStatusFilter, uncategorized, untagged, selectedLibraryIds, effectiveDirectoryPath, safeSetCurrentPage]);
+  }, [debouncedSearch, authorFilter, publisherFilter, selectedTags, favoritesOnly, selectedCategory, sortBy, sortOrder, readingStatusFilter, uncategorized, untagged, selectedLibraryIds, effectiveDirectoryPath, safeSetCurrentPage]);
 
   // Use real comics if API has been initialized (even if current page is empty due to filters)
   const useRealData = apiTotal > 0 || apiComics.length > 0 || initializedRef.current;
@@ -1270,7 +1278,7 @@ export default function BooksPage({ favoritesView = false }: { favoritesView?: b
     () => sortedComics.some((comic) => seriesIdFromShelfId(comic.id) !== null),
     [sortedComics]
   );
-  const hasActiveFilters = !!searchQuery || !!authorFilter || !!genreFilter || !!readingStatusFilter
+  const hasActiveFilters = !!searchQuery || !!authorFilter || !!publisherFilter || !!genreFilter || !!readingStatusFilter
     || uncategorized || untagged || !!selectedCategory || selectedTags.length > 0 || selectedLibraryIds.length > 0 || !!effectiveDirectoryPath;
   const libraryIsEmpty = apiTotal === 0 && !favoritesOnly && !hasActiveFilters;
 
@@ -1565,7 +1573,7 @@ export default function BooksPage({ favoritesView = false }: { favoritesView?: b
             </div>
 
               {/* Active metadata filter chips */}
-              {(authorFilter || genreFilter || selectedCategory || selectedTags.length > 0) && (
+              {(authorFilter || publisherFilter || genreFilter || selectedCategory || selectedTags.length > 0) && (
                 <div className="mt-2 flex flex-wrap items-center gap-2">
                   <span className="text-xs text-muted">筛选:</span>
                   {authorFilter && (
@@ -1575,6 +1583,15 @@ export default function BooksPage({ favoritesView = false }: { favoritesView?: b
                       title={`${t.metadata?.author || "作者"}: ${authorFilter}`}
                     >
                       {t.metadata?.author || "作者"}: {authorFilter} <span aria-hidden="true">×</span>
+                    </button>
+                  )}
+                  {publisherFilter && (
+                    <button
+                      onClick={() => setPublisherFilter(null)}
+                      className="motion-button inline-flex items-center gap-1 rounded-full border border-border/50 bg-card px-2.5 py-1 text-xs text-foreground"
+                      title={`${t.metadata?.publisher || "原作"}: ${publisherFilter}`}
+                    >
+                      {t.metadata?.publisher || "原作"}: {publisherFilter} <span aria-hidden="true">×</span>
                     </button>
                   )}
                   {genreFilter && (
@@ -1615,6 +1632,7 @@ export default function BooksPage({ favoritesView = false }: { favoritesView?: b
                     onClick={() => {
                       setSearchQuery("");
                       setAuthorFilter(null);
+                      setPublisherFilter(null);
                       setGenreFilter(null);
                       setCurrentPage(1);
                       sessionStorage.removeItem(favoritesView ? "favoritesPage" : "homePage");

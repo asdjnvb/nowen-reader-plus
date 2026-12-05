@@ -63,6 +63,7 @@ type ComicListOptions struct {
 	Search                string
 	Author                string   // 作者过滤（支持逗号分隔的多个作者）
 	Genre                 string   // 类型过滤（支持逗号分隔的多个类型）
+	Publisher             string   // 出版社（界面显示为「原作」）过滤
 	Tags                  []string
 	FavoritesOnly         bool
 	SortBy                string // "title" | "addedAt" | "lastReadAt" | "rating" | "custom"
@@ -262,6 +263,14 @@ func comicListFilter(opts ComicListOptions) (joinClause, whereClause string, joi
 			args = append(args, strings.ToLower(name), lower+",%", "%,"+lower+",%", "%,"+lower)
 		}
 		conditions = append(conditions, `(`+strings.Join(genreParts, " OR ")+`)`)
+	}
+
+	// Publisher filtering: 界面上这个字段叫「原作」，值来自 ComicInfo.xml 的 Publisher。
+	// 多值用逗号分隔，按 token 精确匹配（与作者/类型一致）。
+	if value := strings.TrimSpace(opts.Publisher); value != "" {
+		lower := escapeLikePattern(strings.ToLower(value))
+		conditions = append(conditions, `(LOWER(c."publisher") = ? OR LOWER(c."publisher") LIKE ? ESCAPE '\' OR LOWER(c."publisher") LIKE ? ESCAPE '\' OR LOWER(c."publisher") LIKE ? ESCAPE '\')`)
+		args = append(args, strings.ToLower(value), lower+",%", "%,"+lower+",%", "%,"+lower)
 	}
 
 	// Tag filtering: find comics that have ANY of the specified tags

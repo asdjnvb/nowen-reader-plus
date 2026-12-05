@@ -77,6 +77,7 @@ func (h *ComicHandler) ListComics(c *gin.Context) {
 		Search:           search,
 		Author:           c.Query("author"),
 		Genre:            c.Query("genre"),
+		Publisher:        c.Query("publisher"),
 		Tags:             tags,
 		FavoritesOnly:    favoritesOnly,
 		SortBy:           sortBy,

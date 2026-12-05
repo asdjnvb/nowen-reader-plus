@@ -5,7 +5,7 @@
  * plus signs. Author/category/genre use their own query keys so they can be
  * combined with tags without collisions.
  */
-export type MetadataFilterKind = "tags" | "author" | "category" | "genre";
+export type MetadataFilterKind = "tags" | "author" | "publisher" | "category" | "genre";
 
 export function metadataFilterHref(
   kind: MetadataFilterKind,
@@ -30,6 +30,10 @@ export function authorFilterHref(name: string, basePath = "/books"): string {
   return metadataFilterHref("author", name, basePath);
 }
 
+export function publisherFilterHref(name: string, basePath = "/books"): string {
+  return metadataFilterHref("publisher", name, basePath);
+}
+
 export function categoryFilterHref(slug: string, basePath = "/books"): string {
   return metadataFilterHref("category", slug, basePath);
 }
@@ -50,6 +54,7 @@ export function stripAuthorLabel(value: string): string {
 export interface MetadataFilters {
   tags: string[] | null;
   author: string | null;
+  publisher: string | null;
   category: string | null;
   genre: string | null;
 }
@@ -64,6 +69,7 @@ export function readMetadataFilters(search: string): MetadataFilters {
   return {
     tags,
     author: params.get("author")?.trim() || null,
+    publisher: params.get("publisher")?.trim() || null,
     category: params.get("category")?.trim() || null,
     genre: params.get("genre")?.trim() || null,
   };
