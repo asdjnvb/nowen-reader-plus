@@ -98,7 +98,10 @@ function InlineEditField({
   useEffect(() => {
     if (editing && inputRef.current) {
       inputRef.current.focus();
-      if (inputRef.current instanceof HTMLTextAreaElement) {
+      if (
+        inputRef.current instanceof HTMLTextAreaElement &&
+        (typeof CSS === "undefined" || !CSS.supports("field-sizing", "content"))
+      ) {
         inputRef.current.style.height = "auto";
         inputRef.current.style.height = inputRef.current.scrollHeight + "px";
       }
@@ -122,6 +125,7 @@ function InlineEditField({
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === "Enter" && type !== "textarea") {
+      if (e.nativeEvent.isComposing || e.keyCode === 229) return;
       e.preventDefault();
       handleSave();
     }
@@ -160,8 +164,10 @@ function InlineEditField({
             value={inputValue}
             onChange={(e) => {
               setInputValue(e.target.value);
-              e.target.style.height = "auto";
-              e.target.style.height = e.target.scrollHeight + "px";
+              if (typeof CSS === "undefined" || !CSS.supports("field-sizing", "content")) {
+                e.target.style.height = "auto";
+                e.target.style.height = e.target.scrollHeight + "px";
+              }
             }}
             onKeyDown={(e) => {
               if (e.key === "Escape") handleCancel();
@@ -169,7 +175,7 @@ function InlineEditField({
             placeholder={placeholder}
             disabled={saving}
             rows={3}
-            className="w-full rounded-lg bg-card-hover/60 px-2.5 py-1.5 text-xs text-foreground outline-none border border-accent/40 focus:border-accent focus:ring-1 focus:ring-accent/30 transition-all disabled:opacity-50 resize-none leading-relaxed"
+            className="w-full rounded-lg bg-card-hover/60 px-2.5 py-1.5 text-xs text-foreground outline-none border border-accent/40 focus:border-accent focus:ring-1 focus:ring-accent/30 transition-all disabled:opacity-50 resize-none leading-relaxed [field-sizing:content] min-h-[4.5rem] max-h-60"
           />
         ) : (
           <input
@@ -239,7 +245,7 @@ function EditableTitle({
           value={inputValue}
           onChange={(e) => setInputValue(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === "Enter") handleSave();
+            if (e.key === "Enter" && !e.nativeEvent.isComposing && e.keyCode !== 229) handleSave();
             if (e.key === "Escape") { setEditing(false); setInputValue(value); }
           }}
           autoFocus

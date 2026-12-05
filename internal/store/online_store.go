@@ -12,6 +12,9 @@ import (
 // tables (which have a foreign key to Comic) can be reused unchanged. It is
 // marked with contentType='online' and is excluded from normal shelf queries.
 func UpsertOnlineComic(id, title, filename, author, description, coverURL, comicType, sourceName string, pageCount int) error {
+	if db == nil {
+		return errStoreClosed
+	}
 	if id == "" {
 		return fmt.Errorf("online comic id is required")
 	}
@@ -41,6 +44,9 @@ func UpsertOnlineComic(id, title, filename, author, description, coverURL, comic
 
 // IsOnlineComic reports whether a comic row is the shadow of an online book.
 func IsOnlineComic(id string) (bool, error) {
+	if db == nil {
+		return false, errStoreClosed
+	}
 	var contentType sql.NullString
 	err := db.QueryRow(`SELECT "contentType" FROM "Comic" WHERE "id" = ?`, id).Scan(&contentType)
 	if err == sql.ErrNoRows {
@@ -55,6 +61,9 @@ func IsOnlineComic(id string) (bool, error) {
 // SetOnlineComicInLibrary adds or removes an online book from the dedicated
 // online shelf. The shadow Comic row must already exist (ensureOnlineComic).
 func SetOnlineComicInLibrary(id string, inLibrary bool) error {
+	if db == nil {
+		return errStoreClosed
+	}
 	if id == "" {
 		return fmt.Errorf("online comic id is required")
 	}
@@ -83,6 +92,9 @@ func SetOnlineComicInLibrary(id string, inLibrary bool) error {
 // OnlineComicInLibrary reports whether a specific online book was added to the
 // online shelf.
 func OnlineComicInLibrary(id string) (bool, error) {
+	if db == nil {
+		return false, errStoreClosed
+	}
 	var inLibrary sql.NullInt64
 	err := db.QueryRow(`SELECT "inLibrary" FROM "Comic" WHERE "id" = ? AND "contentType" = 'online'`, id).Scan(&inLibrary)
 	if err == sql.ErrNoRows {
@@ -97,6 +109,9 @@ func OnlineComicInLibrary(id string) (bool, error) {
 // OnlineLibraryStatus returns the shelf membership for the requested IDs in
 // one query. Unknown IDs are simply absent from the map.
 func OnlineLibraryStatus(ids []string) (map[string]bool, error) {
+	if db == nil {
+		return nil, errStoreClosed
+	}
 	status := make(map[string]bool, len(ids))
 	if len(ids) == 0 {
 		return status, nil
@@ -135,6 +150,9 @@ func OnlineLibraryStatus(ids []string) (map[string]bool, error) {
 
 // CountOnlineLibraryComics returns the number of online books on the shelf.
 func CountOnlineLibraryComics() (int, error) {
+	if db == nil {
+		return 0, errStoreClosed
+	}
 	var count int
 	err := db.QueryRow(`SELECT COUNT(*) FROM "Comic" WHERE "contentType" = 'online' AND "inLibrary" = 1 AND "comicType" != 'comic'`).Scan(&count)
 	return count, err
@@ -163,6 +181,9 @@ type OnlineMeta struct {
 
 // SaveOnlineMeta stores the metadata snapshot for an online book.
 func SaveOnlineMeta(id string, meta OnlineMeta) error {
+	if db == nil {
+		return errStoreClosed
+	}
 	if id == "" {
 		return fmt.Errorf("online comic id is required")
 	}
@@ -180,6 +201,9 @@ func SaveOnlineMeta(id string, meta OnlineMeta) error {
 // LoadOnlineMeta reads the cached metadata snapshot, returning nil when the
 // book has never been cached.
 func LoadOnlineMeta(id string) (*OnlineMeta, error) {
+	if db == nil {
+		return nil, errStoreClosed
+	}
 	var raw sql.NullString
 	err := db.QueryRow(`SELECT "onlineMeta" FROM "Comic" WHERE "id" = ?`, id).Scan(&raw)
 	if err == sql.ErrNoRows {
@@ -201,6 +225,9 @@ func LoadOnlineMeta(id string) (*OnlineMeta, error) {
 // UpdateOnlineComicDetails refreshes the shelf-visible fields of an online
 // book from a freshly fetched snapshot.
 func UpdateOnlineComicDetails(id, title, author, description, coverURL string, pageCount int) error {
+	if db == nil {
+		return errStoreClosed
+	}
 	if id == "" {
 		return fmt.Errorf("online comic id is required")
 	}

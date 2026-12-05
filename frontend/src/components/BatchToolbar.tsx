@@ -189,7 +189,7 @@ export default function BatchToolbar({
               value={tagInput}
               onChange={(e) => setTagInput(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === "Enter" && tagInput.trim()) {
+                if (e.key === "Enter" && !e.nativeEvent.isComposing && e.keyCode !== 229 && tagInput.trim()) {
                   onAddTags(tagInput.split(",").map((t) => t.trim()).filter(Boolean));
                   setTagInput("");
                   setShowTagInput(false);
@@ -247,7 +247,7 @@ export default function BatchToolbar({
                 value={removeTagInput}
                 onChange={(e) => setRemoveTagInput(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === "Enter" && removeTagInput.trim()) {
+                  if (e.key === "Enter" && !e.nativeEvent.isComposing && e.keyCode !== 229 && removeTagInput.trim()) {
                     onRemoveTags(removeTagInput.split(",").map((t) => t.trim()).filter(Boolean));
                     setRemoveTagInput("");
                     setShowRemoveTagInput(false);

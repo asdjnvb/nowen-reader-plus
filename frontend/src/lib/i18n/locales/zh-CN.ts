@@ -459,6 +459,8 @@ const zhCN = {
     createAccount: "创建账户",
     hasAccount: "已有账户？去登录",
     noAccount: "没有账户？去注册",
+    showPassword: "显示密码",
+    hidePassword: "隐藏密码",
   },
 
   // Metadata
@@ -1650,6 +1652,8 @@ export interface Translations {
     createAccount: string;
     hasAccount: string;
     noAccount: string;
+    showPassword: string;
+    hidePassword: string;
   };
   metadata: {
     searchPlaceholder: string;

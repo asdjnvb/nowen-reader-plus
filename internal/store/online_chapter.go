@@ -63,6 +63,9 @@ func onlineChapterPath(comicID string, index int) string {
 // index. A temporary file + rename keeps a partially written chapter from ever
 // being served as a cache hit.
 func SaveOnlineChapter(comicID string, index int, payload OnlineChapterPayload) error {
+	if db == nil {
+		return errStoreClosed
+	}
 	if comicID == "" || index < 0 {
 		return os.ErrInvalid
 	}
@@ -96,6 +99,9 @@ func SaveOnlineChapter(comicID string, index int, payload OnlineChapterPayload) 
 // LoadOnlineChapter returns a cached chapter body. The disk file is the source
 // of truth: a stale DB row without a file is treated as a miss.
 func LoadOnlineChapter(comicID string, index int) (*OnlineChapterPayload, bool) {
+	if db == nil {
+		return nil, false
+	}
 	if comicID == "" || index < 0 {
 		return nil, false
 	}
@@ -112,6 +118,9 @@ func LoadOnlineChapter(comicID string, index int) (*OnlineChapterPayload, bool) 
 
 // CachedChapterIndexes returns the set of chapter indexes available offline.
 func CachedChapterIndexes(comicID string) (map[int]bool, error) {
+	if db == nil {
+		return nil, errStoreClosed
+	}
 	result := make(map[int]bool)
 	if comicID == "" {
 		return result, nil
@@ -136,6 +145,9 @@ func CachedChapterIndexes(comicID string) (map[int]bool, error) {
 
 // CachedChapterCount is the number of fully cached chapters.
 func CachedChapterCount(comicID string) int {
+	if db == nil {
+		return 0
+	}
 	if comicID == "" {
 		return 0
 	}
@@ -150,6 +162,9 @@ func CachedChapterCount(comicID string) int {
 // DeleteOnlineChapter removes one cached chapter (used by the reader's
 // "reload" action so a bad chapter can be fetched again).
 func DeleteOnlineChapter(comicID string, index int) error {
+	if db == nil {
+		return errStoreClosed
+	}
 	_ = os.Remove(onlineChapterPath(comicID, index))
 	_, err := db.Exec(`DELETE FROM "OnlineChapterCache" WHERE "comicId" = ? AND "chapterIndex" = ?`, comicID, index)
 	return err
@@ -157,6 +172,9 @@ func DeleteOnlineChapter(comicID string, index int) error {
 
 // ClearOnlineChapters drops the whole chapter cache for a book.
 func ClearOnlineChapters(comicID string) error {
+	if db == nil {
+		return errStoreClosed
+	}
 	if comicID == "" {
 		return os.ErrInvalid
 	}
@@ -169,6 +187,9 @@ func ClearOnlineChapters(comicID string) error {
 
 // SaveCacheJob stores the progress of an in-flight or finished cache job.
 func SaveCacheJob(job OnlineCacheJob) error {
+	if db == nil {
+		return errStoreClosed
+	}
 	if job.ComicID == "" {
 		return os.ErrInvalid
 	}
@@ -189,6 +210,9 @@ func SaveCacheJob(job OnlineCacheJob) error {
 
 // LoadCacheJob reads the persisted progress for a book.
 func LoadCacheJob(comicID string) (*OnlineCacheJob, error) {
+	if db == nil {
+		return nil, errStoreClosed
+	}
 	if comicID == "" {
 		return nil, nil
 	}
@@ -213,6 +237,9 @@ func LoadCacheJob(comicID string) (*OnlineCacheJob, error) {
 
 // ClearCacheJob removes a finished job record.
 func ClearCacheJob(comicID string) error {
+	if db == nil {
+		return errStoreClosed
+	}
 	_, err := db.Exec(`DELETE FROM "OnlineCacheJob" WHERE "comicId" = ?`, comicID)
 	return err
 }
