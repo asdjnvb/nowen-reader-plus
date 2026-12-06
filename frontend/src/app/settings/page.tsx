@@ -57,6 +57,16 @@ const SiteSettingsPanel = dynamic(
   { loading: LoadingSkeleton }
 );
 
+const MetadataSettingsPanel = dynamic(
+  () => import("@/components/MetadataSettingsPanel").then((mod) => mod.MetadataSettingsPanel),
+  { loading: LoadingSkeleton }
+);
+
+const PageCompressCard = dynamic(
+  () => import("@/components/PageCompressCard").then((mod) => mod.PageCompressCard),
+  { loading: LoadingSkeleton }
+);
+
 const SourceManagementPanel = dynamic(
   () => import("@/components/SourceManagementPanel").then((mod) => mod.SourceManagementPanel),
   { loading: LoadingSkeleton }
@@ -96,6 +106,7 @@ const NASDiagnosticsPanel = dynamic(
 type SettingsTab =
   | "account"
   | "site"
+  | "metadata"
   | "sources"
   | "scan-rules"
   | "users"
@@ -140,7 +151,7 @@ export default function SettingsPage() {
     "account",
     "reader",
     ...(isAdmin
-      ? ["site" as const, "sources" as const, "scan-rules" as const, "users" as const, "libraries" as const, "user-groups" as const, "diagnostics" as const]
+      ? ["site" as const, "metadata" as const, "sources" as const, "scan-rules" as const, "users" as const, "libraries" as const, "user-groups" as const, "diagnostics" as const]
       : []),
     "about",
   ];
@@ -172,7 +183,7 @@ export default function SettingsPage() {
       title: "个人",
       tabs: [
         { id: "account", label: "我的账户", icon: <UserCog className="h-[18px] w-[18px]" />, desc: "密码、昵称", keywords: ["密码", "昵称", "password", "profile"] },
-        { id: "reader", label: "阅读与显示", icon: <Eye className="h-[18px] w-[18px]" />, desc: "模式、方向、隐私、语言", keywords: ["reader", "reading", "page", "zoom", "direction", "animation", "progress", "阅读器", "阅读", "方向", "缩放", "翻页", "模式", "进度", "隐私", "成人", "封面", "语言", "中文", "英文"] },
+        { id: "reader", label: "阅读与显示", icon: <Eye className="h-[18px] w-[18px]" />, desc: "模式、方向、画质压缩、语言", keywords: ["reader", "reading", "page", "zoom", "direction", "animation", "progress", "阅读器", "阅读", "方向", "缩放", "翻页", "模式", "进度", "隐私", "成人", "封面", "语言", "中文", "英文", "画质", "压缩", "压缩阈值", "目标体积"] },
       ],
     },
     {
@@ -180,8 +191,9 @@ export default function SettingsPage() {
       tabs: [
         ...(isAdmin
           ? [
-              { id: "site" as const, label: "站点配置", icon: <Globe className="h-[18px] w-[18px]" />, desc: "名称、识别、元数据", keywords: ["站点", "名称", "图标", "识别", "电子书", "缩略图", "刮削", "元数据", "默认语言", "site"] },
-              { id: "sources" as const, label: "在线书源", icon: <Link2 className="h-[18px] w-[18px]" />, desc: "OPDS、HTML 规则、缓存", keywords: ["书源", "在线", "OPDS", "source", "RSS", "缓存"] },
+              { id: "site" as const, label: "站点配置", icon: <Globe className="h-[18px] w-[18px]" />, desc: "名称、图标、内容识别", keywords: ["站点", "名称", "图标", "识别", "电子书", "缩略图", "site"] },
+              { id: "metadata" as const, label: "元数据与翻译", icon: <Database className="h-[18px] w-[18px]" />, desc: "刮削、数据源、代理、翻译", keywords: ["元数据", "刮削", "数据源", "代理", "翻译", "标签", "成人源", "语言", "metadata", "scraper", "translate", "proxy"] },
+              { id: "sources" as const, label: "在线书源", icon: <Link2 className="h-[18px] w-[18px]" />, desc: "书源导入、搜索健康、缓存", keywords: ["书源", "在线", "导入", "Legado", "开源阅读", "搜索健康", "校验", "缓存", "source"] },
             ]
           : []),
       ],
@@ -269,13 +281,14 @@ export default function SettingsPage() {
     >
       {activeTab === "account" && <AccountPanel />}
       {activeTab === "site" && <SiteSettingsPanel />}
+      {activeTab === "metadata" && <MetadataSettingsPanel />}
       {activeTab === "sources" && <SourceManagementPanel />}
       {activeTab === "scan-rules" && <ScanRulesPanel />}
       {activeTab === "users" && <UserManagementPanel />}
       {activeTab === "libraries" && <LibraryManagementPanel />}
       {activeTab === "user-groups" && <UserGroupManagementPanel />}
       {activeTab === "diagnostics" && <NASDiagnosticsPanel />}
-      {activeTab === "reader" && <ReaderPreferencesPanel />}
+      {activeTab === "reader" && <ReaderPreferencesPanel isAdmin={isAdmin} />}
       {activeTab === "about" && <AboutPanel />}
     </div>
   );
@@ -475,7 +488,7 @@ export default function SettingsPage() {
   );
 }
 /* ── Reader Preferences Panel ── */
-function ReaderPreferencesPanel() {
+function ReaderPreferencesPanel({ isAdmin }: { isAdmin: boolean }) {
   const { options, updateOptions, loaded } = useReaderOptions();
   const { locale, setLocale } = useLocale();
   const [resetConfirm, setResetConfirm] = useState(false);
@@ -692,6 +705,9 @@ function ReaderPreferencesPanel() {
           </div>
         </div>
       </div>
+
+      {/* 站点级压缩设置：只管理员可见，与上面的个人偏好各自保存 */}
+      {isAdmin && <PageCompressCard />}
     </div>
   );
 }

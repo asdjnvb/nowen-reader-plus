@@ -274,7 +274,7 @@ function MoreMenu({
                 <button
                   onClick={() =>
                     handleAction(() =>
-                      router.push("/settings?tab=site&highlight=scraperEnabled#scraperEnabled")
+                      router.push("/settings?tab=metadata&highlight=scraperEnabled#scraperEnabled")
                     )
                   }
                   title={

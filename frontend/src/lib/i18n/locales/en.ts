@@ -505,6 +505,14 @@ const en: Translations = {
     metadataSource: "Source",
     scrapeMetadata: "Scrape Metadata",
     selectSources: "Select sources",
+    sessionProxy: "Proxy this search",
+    sessionProxyHint:
+      "Only this search goes through the proxy; site settings stay unchanged. Works even when the site proxy is off.",
+    sessionProxyUnavailable: "Set a proxy address in Settings → Metadata → Network proxy first",
+    sessionProxyDefault: "Site proxy is on, searches already go through it",
+    sessionProxyDefaultShort: "Proxied",
+    sessionProxyOn: "This search uses proxy",
+    sessionProxyActive: "Last search went through the proxy",
     sources: {
       anilist: "AniList",
       anilist_novel: "AniList (Novels)",
@@ -549,6 +557,9 @@ const en: Translations = {
     writeBackFailed: "Write-back failed",
     openScrapeModal: "Open scrape panel",
     scrapeModalHint: "Search, preview diffs, pick fields to write",
+    scrapePanelHint: "Search online, preview diffs, write per field",
+    collapse: "Collapse",
+    expand: "Expand",
   },
 
   // Recommendations

@@ -139,6 +139,16 @@ function normalizeRules(input?: Partial<ScanRulesConfig>): ScanRulesConfig {
   };
 }
 
+/** 分区：归类整理 / 入库排除 / 过滤条件 / 运行记录，一次只显示一块。 */
+type ScanTab = "organize" | "exclude" | "filter" | "history";
+
+const SCAN_TABS: { id: ScanTab; label: string; icon: typeof FolderTree }[] = [
+  { id: "organize", label: "归类整理", icon: FolderTree },
+  { id: "exclude", label: "入库排除", icon: AlertTriangle },
+  { id: "filter", label: "过滤条件", icon: Filter },
+  { id: "history", label: "运行记录", icon: History },
+];
+
 export function ScanRulesPanel() {
   const [rules, setRules] = useState<ScanRulesConfig>(DEFAULTS);
   const [loading, setLoading] = useState(true);
@@ -149,6 +159,8 @@ export function ScanRulesPanel() {
   const [logs, setLogs] = useState<OpLog[]>([]);
   const [showLogs, setShowLogs] = useState(false);
   const [progress, setProgress] = useState<Progress | null>(null);
+  // 分区：一次只渲染一块，避免整页过长（与「元数据与翻译」页签同一套写法）。
+  const [tab, setTab] = useState<ScanTab>("organize");
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
   // 还原标题交互状态
   const [restoring, setRestoring] = useState(false);
@@ -392,35 +404,21 @@ export function ScanRulesPanel() {
   }
 
   return (
-    <div className="space-y-6">
-      <ScanExclusionsPanel />
-      {/* 顶部说明卡片 */}
-      <div className="rounded-2xl border border-border/40 bg-gradient-to-br from-accent/5 via-card to-card p-5 sm:p-6">
-        <div className="flex items-start gap-4">
-          <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-accent/15 text-accent shrink-0">
-            <Sparkles className="h-6 w-6" />
-          </div>
-          <div className="flex-1 min-w-0">
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-              <div>
-                <h2 className="text-lg font-bold text-foreground">扫描期统一规则</h2>
-                <p className="mt-1 text-sm text-muted leading-relaxed">
-                  新文件入库后可自动完成：智能识别、多层目录归类、整理目录生成。
-                  <br />
-                  <span className="text-accent/80 font-medium">
-                    推荐使用硬链接模式：不移动原文件，只在目标目录生成整理后的镜像。
-                  </span>
-                </p>
-              </div>
-              <button
-                onClick={applyRecommendedPreset}
-                className="shrink-0 rounded-lg border border-accent/40 bg-accent/10 px-3 py-2 text-sm font-medium text-accent hover:bg-accent/15"
-              >
-                一键套用推荐配置
-              </button>
-            </div>
-          </div>
+    <div className="max-w-3xl space-y-4">
+      {/* 页头：标题与推荐配置压成一行，把高度让给分区内容 */}
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h2 className="text-base font-semibold text-foreground">扫描自动化</h2>
+          <p className="mt-1 text-sm text-muted">
+            新文件入库后自动识别、多层目录归类、生成整理目录。推荐硬链接模式：不移动原文件，只在目标目录生成镜像。
+          </p>
         </div>
+        <button
+          onClick={applyRecommendedPreset}
+          className="shrink-0 rounded-lg border border-accent/40 bg-accent/10 px-3 py-2 text-xs font-medium text-accent hover:bg-accent/15"
+        >
+          套用推荐配置
+        </button>
       </div>
 
       {/* 进度条：仅在有进度数据时展示 */}
@@ -428,6 +426,53 @@ export function ScanRulesPanel() {
         <ProgressCard progress={progress} />
       )}
 
+      {/* 分区切换：一次只渲染一块 */}
+      <div role="tablist" aria-label="扫描自动化分区" className="flex gap-1 overflow-x-auto rounded-lg border border-border bg-card p-1">
+        {SCAN_TABS.map((item) => {
+          const Icon = item.icon;
+          const active = tab === item.id;
+          const badge =
+            item.id === "organize"
+              ? rules.enabled
+                ? undefined
+                : "已关闭"
+              : item.id === "history" && logs.length > 0
+                ? `${logs.length}`
+                : undefined;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => setTab(item.id)}
+              className={`inline-flex min-h-9 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-2 text-xs font-medium transition-colors ${
+                active ? "bg-accent text-white shadow-sm" : "text-muted hover:bg-card-hover hover:text-foreground"
+              }`}
+            >
+              <Icon className="h-3.5 w-3.5" />
+              {item.label}
+              {badge && (
+                <span
+                  className={`rounded px-1.5 py-0.5 text-[10px] font-normal ${
+                    active ? "bg-white/20 text-white" : "bg-card-hover text-muted"
+                  }`}
+                >
+                  {badge}
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* 排除面板常挂载、按分区隐藏：切走再切回不会丢掉未保存的输入 */}
+      <div className={tab === "exclude" ? "" : "hidden"}>
+        <ScanExclusionsPanel />
+      </div>
+
+      {tab === "organize" && (
+        <>
       {/* 全局开关 */}
       <SectionCard title="总开关" icon={<Check className="h-4 w-4" />}>
         <Toggle
@@ -513,7 +558,7 @@ export function ScanRulesPanel() {
               }
               className={`rounded-lg border px-3 py-2 text-left text-xs transition-colors ${
                 rules.directoryOrganize.mode === "move"
-                  ? "border-amber-400/60 bg-amber-400/10 text-amber-300"
+                  ? "border-amber-400/60 bg-amber-400/10 text-amber-600 dark:text-amber-400"
                   : "border-border/50 hover:bg-card-hover"
               }`}
             >
@@ -565,14 +610,17 @@ export function ScanRulesPanel() {
           </FieldRow>
         )}
         {rules.directoryOrganize.mode === "move" && (
-          <div className="rounded-lg border border-amber-400/30 bg-amber-400/5 p-3 text-xs text-amber-200">
+          <div className="rounded-lg border border-amber-400/30 bg-amber-400/5 p-3 text-xs text-amber-600 dark:text-amber-400">
             会直接修改当前扫描目录里的文件/文件夹路径，并同步更新数据库引用。建议先点“预览（试运行）”确认整理结果。
           </div>
         )}
       </SectionCard>
 
-      {/* 过滤器 */}
-      <SectionCard title="入库后自动化过滤（高级）" icon={<Filter className="h-4 w-4" />}>
+        </>
+      )}
+
+      {tab === "filter" && (
+        <SectionCard title="入库后自动化过滤（高级）" icon={<Filter className="h-4 w-4" />}>
         <FieldRow label="包含扩展名（逗号分隔）">
           <input
             type="text"
@@ -627,12 +675,34 @@ export function ScanRulesPanel() {
             className="w-full rounded-lg border border-border/50 bg-card px-3 py-1.5 text-sm font-mono"
           />
         </FieldRow>
-        <p className="text-xs text-muted">这里仅影响虚拟归类与目录整理。阻止文件入库请使用上方的“扫描入库排除”。</p>
+        <p className="text-xs text-muted">这里仅影响虚拟归类与目录整理。阻止文件入库请使用「入库排除」分区。</p>
       </SectionCard>
+      )}
 
-      {/* 操作栏 */}
-      <div className="sticky bottom-0 -mx-4 sm:mx-0 px-4 sm:px-0 pb-4 sm:pb-0 bg-background/80 backdrop-blur-xl">
-        <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-border/40 bg-card p-3">
+      {/* 状态消息：放在操作栏上方，切到任何分区都能看到执行结果 */}
+      {message && (
+        <div
+          className={`flex items-start gap-3 rounded-lg border px-3 py-2 text-sm ${
+            message.type === "error"
+              ? "border-rose-500/30 bg-rose-500/10 text-rose-600 dark:text-rose-400"
+              : message.type === "info"
+                ? "border-sky-500/30 bg-sky-500/10 text-sky-600 dark:text-sky-400"
+                : "border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
+          }`}
+        >
+          {message.type === "error" ? (
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+          ) : (
+            <Check className="mt-0.5 h-4 w-4 shrink-0" />
+          )}
+          <span>{message.text}</span>
+        </div>
+      )}
+
+      {/* 操作栏：固定在底部，切分区时始终可达 */}
+      <div className="sticky bottom-3 z-10 flex flex-wrap items-center gap-2 rounded-lg border border-border bg-card/95 p-2.5 backdrop-blur">
+        <div className="flex flex-wrap items-center gap-2">
+          {tab !== "exclude" && (
           <button
             onClick={save}
             disabled={saving}
@@ -641,6 +711,7 @@ export function ScanRulesPanel() {
             {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}
             保存
           </button>
+          )}
           <button
             onClick={() => runEngine(true)}
             disabled={running}
@@ -684,6 +755,7 @@ export function ScanRulesPanel() {
             <button
               onClick={() => {
                 fetchLogs();
+                setTab("history");
                 setShowLogs(true);
               }}
               className="flex items-center gap-2 rounded-lg border border-border/50 px-3 py-2 text-xs text-muted hover:text-foreground hover:bg-card-hover"
@@ -695,29 +767,9 @@ export function ScanRulesPanel() {
         </div>
       </div>
 
-      {/* 状态消息 */}
-      {message && (
-        <div
-          className={`flex items-start gap-3 rounded-xl border p-3 text-sm ${
-            message.type === "error"
-              ? "border-rose-400/30 bg-rose-400/5 text-rose-300"
-              : message.type === "info"
-              ? "border-sky-400/30 bg-sky-400/5 text-sky-300"
-              : "border-emerald-400/30 bg-emerald-400/5 text-emerald-300"
-          }`}
-        >
-          {message.type === "error" ? (
-            <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
-          ) : (
-            <Check className="h-4 w-4 shrink-0 mt-0.5" />
-          )}
-          <span>{message.text}</span>
-        </div>
-      )}
-
       {/* 上次执行结果 */}
-      {lastResult && (
-        <div className="rounded-2xl border border-border/40 bg-card p-4">
+      {tab === "history" && lastResult && (
+        <div className="rounded-lg border border-border bg-card p-4">
           <div className="flex items-center gap-2 mb-3">
             <Info className="h-4 w-4 text-accent" />
             <h3 className="text-sm font-semibold text-foreground">
@@ -807,8 +859,8 @@ export function ScanRulesPanel() {
       )}
 
       {/* 操作日志 */}
-      {showLogs && (
-        <div className="rounded-2xl border border-border/40 bg-card overflow-hidden">
+      {tab === "history" && showLogs && (
+        <div className="overflow-hidden rounded-lg border border-border bg-card">
           <div className="flex items-center justify-between px-4 py-3 border-b border-border/30">
             <h3 className="text-sm font-semibold text-foreground flex items-center gap-2">
               <History className="h-4 w-4" />
@@ -867,15 +919,13 @@ function SectionCard({
   children: React.ReactNode;
 }) {
   return (
-    <div className="rounded-2xl border border-border/40 bg-card overflow-hidden">
-      <div className="px-5 py-3 border-b border-border/30 flex items-center gap-2">
-        <span className="flex h-6 w-6 items-center justify-center rounded-md bg-accent/10 text-accent">
-          {icon}
-        </span>
+    <section className="rounded-lg border border-border bg-card p-5">
+      <div className="mb-4 flex items-center gap-2">
+        <span className="flex h-4 w-4 items-center justify-center text-accent">{icon}</span>
         <h3 className="text-sm font-semibold text-foreground">{title}</h3>
       </div>
-      <div className="p-4 space-y-3">{children}</div>
-    </div>
+      <div className="space-y-3">{children}</div>
+    </section>
   );
 }
 
@@ -900,7 +950,7 @@ function Toggle({
         type="button"
         onClick={() => onChange(!checked)}
         className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors ${
-          checked ? "bg-accent" : "bg-card-hover border border-border/50"
+          checked ? "bg-accent" : "bg-muted/40"
         }`}
       >
         <span
@@ -936,7 +986,7 @@ function Stat({
   error?: boolean;
 }) {
   const color = error
-    ? "text-rose-300"
+    ? "text-rose-600 dark:text-rose-400"
     : accent
     ? "text-accent"
     : dim
@@ -953,13 +1003,13 @@ function Stat({
 function statusClass(status: string): string {
   switch (status) {
     case "success":
-      return "bg-emerald-400/10 text-emerald-300";
+      return "bg-emerald-400/10 text-emerald-600 dark:text-emerald-400";
     case "failed":
-      return "bg-rose-400/10 text-rose-300";
+      return "bg-rose-400/10 text-rose-600 dark:text-rose-400";
     case "skipped":
-      return "bg-amber-400/10 text-amber-300";
+      return "bg-amber-400/10 text-amber-600 dark:text-amber-400";
     case "dryRun":
-      return "bg-sky-400/10 text-sky-300";
+      return "bg-sky-400/10 text-sky-600 dark:text-sky-400";
     default:
       return "bg-muted/10 text-muted";
   }
@@ -1014,7 +1064,7 @@ function ProgressCard({ progress }: { progress: Progress }) {
         {progress.running ? (
           <Loader2 className="h-5 w-5 animate-spin text-accent shrink-0" />
         ) : isDone ? (
-          <Check className="h-5 w-5 text-emerald-300 shrink-0" />
+          <Check className="h-5 w-5 text-emerald-600 dark:text-emerald-400 shrink-0" />
         ) : (
           <Activity className="h-5 w-5 text-accent shrink-0" />
         )}
@@ -1024,12 +1074,12 @@ function ProgressCard({ progress }: { progress: Progress }) {
               {isDone ? "本轮已完成" : `正在执行 · ${stage.label}`}
             </span>
             {progress.dryRun && (
-              <span className="rounded bg-sky-400/10 text-sky-300 px-1.5 py-0.5 text-[10px] font-medium">
+              <span className="rounded bg-sky-400/10 text-sky-600 dark:text-sky-400 px-1.5 py-0.5 text-[10px] font-medium">
                 预览模式
               </span>
             )}
             {!progress.manual && (
-              <span className="rounded bg-amber-400/10 text-amber-300 px-1.5 py-0.5 text-[10px] font-medium">
+              <span className="rounded bg-amber-400/10 text-amber-600 dark:text-amber-400 px-1.5 py-0.5 text-[10px] font-medium">
                 扫描自动触发
               </span>
             )}
@@ -1065,7 +1115,7 @@ function ProgressCard({ progress }: { progress: Progress }) {
       <div className="mt-2 text-[11px] text-muted/70 flex items-center gap-3">
         {progress.batchId && <span className="font-mono">{progress.batchId.slice(0, 16)}…</span>}
         <span>耗时 {elapsedText}</span>
-        {progress.error && <span className="text-rose-300">· {progress.error}</span>}
+        {progress.error && <span className="text-rose-600 dark:text-rose-400">· {progress.error}</span>}
       </div>
     </div>
   );
@@ -1085,7 +1135,7 @@ function MiniStat({
   error?: boolean;
 }) {
   const color = error
-    ? "text-rose-300"
+    ? "text-rose-600 dark:text-rose-400"
     : accent
     ? "text-accent"
     : dim

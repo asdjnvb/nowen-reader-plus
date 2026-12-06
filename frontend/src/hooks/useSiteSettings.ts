@@ -8,6 +8,13 @@ interface SiteSettings {
   siteIcon: string;
   scraperEnabled: boolean;
   adultSourcesEnabled: boolean;
+  /** 被站点关闭的刮削数据源 ID 列表；空数组表示全部可用。 */
+  metadataDisabledSources: string[];
+  /** 站点代理地址（密码已掩码）与「地址是否合法可用」。 */
+  metadataProxy: string;
+  metadataProxyEffective: boolean;
+  /** 刮削链路是否默认走代理；为 false 时面板上的「本次走代理」才有意义。 */
+  metadataProxyEnabled: boolean;
   iconVersion: number;
   /** 阅读页压缩的站点级总开关与默认值。 */
   pageCompressEnabled: boolean;
@@ -25,6 +32,10 @@ const defaultSettings: SiteSettings = {
   siteIcon: "",
   scraperEnabled: false,
   adultSourcesEnabled: false,
+  metadataDisabledSources: [],
+  metadataProxy: "",
+  metadataProxyEffective: false,
+  metadataProxyEnabled: true,
   iconVersion,
   pageCompressEnabled: true,
   pageCompressThresholdKB: 1024,
@@ -48,6 +59,11 @@ async function fetchSiteSettings(): Promise<SiteSettings> {
       siteIcon: data.siteIcon || "",
       scraperEnabled: data.scraperEnabled ?? false,
       adultSourcesEnabled: data.adultSourcesEnabled ?? false,
+      metadataDisabledSources: Array.isArray(data.metadataDisabledSources) ? data.metadataDisabledSources : [],
+      metadataProxy: data.metadataProxy || "",
+      // 接口回传的是掩码后的地址字符串，空串表示「没有可用代理」。
+      metadataProxyEffective: Boolean(data.metadataProxyEffective),
+      metadataProxyEnabled: data.metadataProxyEnabled ?? true,
       iconVersion: version,
       pageCompressEnabled: data.pageCompressEnabled ?? true,
       pageCompressThresholdKB: data.pageCompressThresholdKB || 1024,

@@ -53,7 +53,7 @@ import {
 import { useTranslation, useLocale } from "@/lib/i18n";
 import ForbiddenPage from "@/components/ForbiddenPage";
 import { useToast } from "@/components/Toast";
-import { MetadataScrapeModal } from "@/components/MetadataScrapeModal";
+import { MetadataScrapePanel } from "@/components/MetadataScrapePanel";
 import { SimilarComics } from "@/components/Recommendations";
 import { fetchGroupedComicMap, fetchGroupDetail } from "@/api/groups";
 import type { ComicGroupDetail, GroupComicItem } from "@/hooks/useComicTypes";
@@ -167,7 +167,6 @@ export default function ComicDetailPage() {
   const [coverPickerMode, setCoverPickerMode] = useState<"page" | "embedded">("page");
   const [embeddedImages, setEmbeddedImages] = useState<{ index: number; path: string }[]>([]);
   const [metadataTranslating, setMetadataTranslating] = useState(false);
-  const [showScrapeModal, setShowScrapeModal] = useState(false);
   const [translateEngine, setTranslateEngine] = useState<string>("");
   const [showEngineMenu, setShowEngineMenu] = useState(false);
   const [translateEngines, setTranslateEngines] = useState<{id: string; name: string; available: boolean; speed: string; quality: string}[]>([]);
@@ -1769,23 +1768,18 @@ export default function ComicDetailPage() {
               );
             })}
 
-            {/* Metadata Scraping */}
+            {/* Metadata Scraping — 内嵌面板，不再使用弹窗 */}
             {canManage && (
-              <div>
-                <h3 className="mb-3 text-xs font-medium uppercase tracking-wider text-muted">
-                  {t.metadata?.scrapeMetadata || "Scrape Metadata"}
-                </h3>
-                <button
-                  onClick={() => setShowScrapeModal(true)}
-                  className="flex w-full items-center justify-center gap-2 rounded-xl border border-border/40 bg-card/50 px-3 py-2.5 text-sm text-foreground/80 transition-colors hover:border-accent/50 hover:bg-card-hover hover:text-foreground"
-                >
-                  <Database className="h-4 w-4 text-accent" />
-                  <span>{t.metadata?.openScrapeModal || "打开刮削面板"}</span>
-                </button>
-                <p className="mt-1.5 text-[11px] text-muted">
-                  {t.metadata?.scrapeModalHint || "搜索、预览差异、按字段勾选写入"}
-                </p>
-              </div>
+              <MetadataScrapePanel
+                comic={comic}
+                onApplied={() => {
+                  invalidateSwCache(`/api/comics/${comic.id}/thumbnail`);
+                  invalidateComicsCache();
+                  setCoverKey(Date.now());
+                  refetch();
+                  emitScrapeApplied(comic.id, "detail");
+                }}
+              />
             )}
 
             {/* Similar Comics */}
@@ -1793,22 +1787,6 @@ export default function ComicDetailPage() {
           </div>
         </div>
       </main>
-
-      {/* 刮削弹窗 */}
-      {showScrapeModal && (
-        <MetadataScrapeModal
-          comic={comic}
-          open={showScrapeModal}
-          onClose={() => setShowScrapeModal(false)}
-          onApplied={() => {
-            invalidateSwCache(`/api/comics/${comic.id}/thumbnail`);
-            invalidateComicsCache();
-            setCoverKey(Date.now());
-            refetch();
-            emitScrapeApplied(comic.id, "detail");
-          }}
-        />
-      )}
 
       {/* Delete Confirm Modal */}
       {showDeleteConfirm && (

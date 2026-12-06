@@ -102,7 +102,7 @@ type RowStatus = "failed" | "warning" | "ok" | "unchecked";
 const STATUS_ORDER: Record<RowStatus, number> = { failed: 0, warning: 1, unchecked: 2, ok: 3 };
 
 const STATUS_META: Record<RowStatus, { label: string; className: string }> = {
-  failed: { label: "未通过", className: "bg-rose-500/10 text-rose-600 dark:text-rose-300" },
+  failed: { label: "未通过", className: "bg-rose-500/10 text-rose-600 dark:text-rose-400" },
   warning: { label: "通过（有警告）", className: "bg-amber-500/10 text-amber-600 dark:text-amber-300" },
   ok: { label: "通过", className: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-300" },
   unchecked: { label: "未校验", className: "bg-background text-muted" },
@@ -194,7 +194,7 @@ function VerifyReport({ result }: { result: VerifyResult }) {
           className={`inline-flex items-center gap-1 rounded px-2 py-0.5 ${
             result.ok
               ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-300"
-              : "bg-rose-500/10 text-rose-600 dark:text-rose-300"
+              : "bg-rose-500/10 text-rose-600 dark:text-rose-400"
           }`}
         >
           {result.ok ? <CheckCircle2 className="h-3 w-3" /> : <XCircle className="h-3 w-3" />}
@@ -793,13 +793,21 @@ export function SourceManagementPanel() {
 
   return (
     <div className="space-y-4">
+      <div>
+        <h2 className="text-base font-semibold text-foreground">在线书源</h2>
+        <p className="mt-1 text-sm text-muted">
+          用开源阅读 / Legado 的规则书源直接从书站搜索、翻目录、读正文，内容按需缓存，不进书库也能先试读。
+          书源描述的是「怎么从网页里取数据」，支持 CSS / XPath / JSONPath 与正则；不执行 JavaScript，动态渲染的站点用不了。
+          出站请求受私网拦截与体积上限保护，配置了网络代理时同样走代理。
+        </p>
+      </div>
+
       {/* 区块切换：三块内容互斥显示，点哪块就只有哪块，不再靠滚动定位。 */}
       <div
         role="tablist"
         aria-label="在线书源区块"
-        className="sticky top-0 z-20 -mx-1 overflow-x-auto rounded-xl border border-border bg-card/95 p-1.5 shadow-sm backdrop-blur"
+        className="flex gap-1 rounded-lg border border-border bg-card p-1"
       >
-        <div className="flex min-w-max items-center gap-1.5">
           {TABS.map((item) => {
             const Icon = item.icon;
             const active = tab === item.id;
@@ -810,18 +818,18 @@ export function SourceManagementPanel() {
                 role="tab"
                 aria-selected={active}
                 onClick={() => setTab(item.id)}
-                className={`inline-flex items-center gap-2 whitespace-nowrap rounded-lg px-4 py-2.5 text-sm font-medium transition-colors ${
+                className={`inline-flex min-h-9 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-2 text-xs font-medium transition-colors ${
                   active
                     ? "bg-accent text-white shadow-sm"
                     : "text-muted hover:bg-card-hover hover:text-foreground"
                 }`}
               >
-                <Icon className="h-[18px] w-[18px]" />
+                <Icon className="h-3.5 w-3.5" />
                 {item.label}
                 {item.id === "list" && instances.length > 0 && (
                   <span
-                    className={`rounded px-1.5 py-0.5 text-[11px] font-semibold ${
-                      active ? "bg-white/20 text-white" : "bg-background text-muted"
+                    className={`rounded px-1.5 py-0.5 text-[10px] font-normal ${
+                      active ? "bg-white/20 text-white" : "bg-card-hover text-muted"
                     }`}
                   >
                     {instances.length}
@@ -829,8 +837,8 @@ export function SourceManagementPanel() {
                 )}
                 {item.id === "health" && failedCount > 0 && (
                   <span
-                    className={`rounded px-1.5 py-0.5 text-[11px] font-semibold ${
-                      active ? "bg-white/20 text-white" : "bg-rose-500/10 text-rose-600 dark:text-rose-300"
+                    className={`rounded px-1.5 py-0.5 text-[10px] font-normal ${
+                      active ? "bg-white/20 text-white" : "bg-rose-500/10 text-rose-600 dark:text-rose-400"
                     }`}
                   >
                     {failedCount}
@@ -839,26 +847,21 @@ export function SourceManagementPanel() {
               </button>
             );
           })}
-        </div>
       </div>
 
       {tab === "import" && (
         <section className="rounded-lg border border-border bg-card p-5">
-          <div className="flex items-start gap-3">
-            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-background text-accent">
-              <Globe2 className="h-5 w-5" />
-            </span>
-            <div className="min-w-0">
-              <h3 className="text-sm font-semibold text-foreground">在线书源（开源阅读 3.0）</h3>
-              <p className="mt-1 text-xs leading-5 text-muted">
-                导入 Legado / 开源阅读 3.0 书源 JSON，在线搜索、发现与阅读，内容按需缓存。支持 CSS、XPath、JSONPath 与正则规则；不执行 JavaScript，动态渲染站点不可用。远程请求受私网拦截与大小限制保护。
-              </p>
-            </div>
+          <div className="mb-4 flex items-center gap-2">
+            <Globe2 className="h-4 w-4 text-accent" />
+            <h3 className="text-sm font-semibold text-foreground">导入书源</h3>
           </div>
+          <p className="mb-4 text-xs leading-5 text-muted">
+            粘贴单个书源对象或整个书源数组，也可以填订阅地址、上传 JSON 文件。导入后在「书源列表」里启用，搜索页就能选它。
+          </p>
           {hasAdultInstance && !siteSettings.adultSourcesEnabled && (
             <div className="mt-4 flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs leading-5 text-amber-700 dark:text-amber-300">
               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-              <span>已配置成人向书源，但站点设置中的「启用成人向刮削源」尚未开启，这些书源目前无法访问。</span>
+              <span>已配置成人向书源，但「元数据与翻译」里的「启用成人向刮削源」尚未开启，这些书源目前无法访问。</span>
             </div>
           )}
 
@@ -1158,7 +1161,7 @@ export function SourceManagementPanel() {
                                         className={`shrink-0 rounded px-1.5 py-0.5 text-[11px] ${
                                           result.ok
                                             ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-300"
-                                            : "bg-rose-500/10 text-rose-600 dark:text-rose-300"
+                                            : "bg-rose-500/10 text-rose-600 dark:text-rose-400"
                                         }`}
                                       >
                                         {result.ok ? "校验通过" : "校验未通过"}
@@ -1317,7 +1320,7 @@ export function SourceManagementPanel() {
                   checked={form.adult}
                   onChange={(value) => updateForm("adult", value)}
                   label="成人向书源"
-                  description="需要同时开启站点设置中的成人向来源开关。"
+                  description="需要同时在「元数据与翻译」里开启成人向来源开关。"
                 />
               </div>
 

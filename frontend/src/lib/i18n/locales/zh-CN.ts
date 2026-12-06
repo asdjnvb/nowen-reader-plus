@@ -502,6 +502,13 @@ const zhCN = {
     metadataSource: "数据来源",
     scrapeMetadata: "刮削元数据",
     selectSources: "选择数据源",
+    sessionProxy: "本次搜索走代理",
+    sessionProxyHint: "只在本次搜索使用代理，不修改站点设置；站点代理关闭时也能用",
+    sessionProxyUnavailable: "请先在「设置 → 元数据 → 网络代理」填写代理地址",
+    sessionProxyDefault: "站点代理已开启，搜索默认就走代理",
+    sessionProxyDefaultShort: "已走代理",
+    sessionProxyOn: "本次搜索走代理",
+    sessionProxyActive: "上一次搜索已通过代理完成",
     sources: {
       anilist: "AniList (动漫列表)",
       anilist_novel: "AniList (轻小说)",
@@ -546,6 +553,9 @@ const zhCN = {
     writeBackFailed: "写回失败",
     openScrapeModal: "打开刮削面板",
     scrapeModalHint: "搜索、预览差异、按字段勾选写入",
+    scrapePanelHint: "在线搜索、差异预览、按字段写入",
+    collapse: "收起",
+    expand: "展开",
   },
 
   // Recommendations
@@ -1748,6 +1758,13 @@ export interface Translations {
     metadataSource: string;
     scrapeMetadata: string;
     selectSources: string;
+    sessionProxy: string;
+    sessionProxyHint: string;
+    sessionProxyUnavailable: string;
+    sessionProxyDefault: string;
+    sessionProxyDefaultShort: string;
+    sessionProxyOn: string;
+    sessionProxyActive: string;
     sources: {
       anilist: string;
       anilist_novel: string;
@@ -1792,6 +1809,9 @@ export interface Translations {
     writeBackFailed: string;
     openScrapeModal: string;
     scrapeModalHint: string;
+    scrapePanelHint: string;
+    collapse: string;
+    expand: string;
   };
   recommend: {
     title: string;

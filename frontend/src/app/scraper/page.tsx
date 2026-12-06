@@ -432,10 +432,10 @@ export default function ScraperPage() {
             {scraperT.title || "元数据刮削"}
           </h1>
           <p className="text-sm text-muted">
-            内容刮削功能当前已关闭。请在「设置 → 站点设置」中启用「内容刮削」开关后再使用。
+            内容刮削功能当前已关闭。请在「设置 → 元数据与翻译」中启用「启用内容刮削」开关后再使用。
           </p>
           <button
-            onClick={() => router.push("/settings?tab=site")}
+            onClick={() => router.push("/settings?tab=metadata&highlight=scraperEnabled")}
             className="mt-2 rounded-lg bg-accent px-4 py-2 text-sm font-medium text-white hover:bg-accent/90 transition-colors"
           >
             前往设置
@@ -1556,7 +1556,7 @@ export default function ScraperPage() {
                             title={
                               p.enabled
                                 ? p.displayName
-                                : `${p.displayName}（未启用：需在站点设置里开启成人向来源或补全账号）`
+                                : `${p.displayName}（未启用：需在「元数据与翻译」里开启成人向来源或补全账号）`
                             }
                             onClick={() => toggleBatchSource(p.id)}
                             className={`rounded-md px-1.5 py-1 text-[10px] transition-all ${
