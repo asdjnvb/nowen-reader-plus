@@ -285,9 +285,10 @@ func jmDecrypt(ts, encoded, secret string) ([]byte, error) {
 
 // jmTransport 限制建连与 TLS 握手时间：域名不可达时要快速失败，
 // 否则一次搜索会把所有域名的超时都等满。
+// 代理沿用站点刮削代理配置（未配置时回退环境变量，行为与之前一致）。
 func jmTransport() *http.Transport {
 	return &http.Transport{
-		Proxy: http.ProxyFromEnvironment,
+		Proxy: metadataProxyFunc(),
 		DialContext: (&net.Dialer{
 			Timeout:   jmDialTimeout,
 			KeepAlive: 30 * time.Second,

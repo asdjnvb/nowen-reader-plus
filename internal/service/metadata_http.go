@@ -25,7 +25,8 @@ func retryAfterFromHeader(resp *http.Response, fallback time.Duration) time.Dura
 }
 
 func httpGet(rawURL string, headers map[string]string, timeout time.Duration) (*http.Response, error) {
-	client := &http.Client{Timeout: timeout}
+	// 走刮削专用客户端：按站点配置应用代理（未配置时行为与默认 transport 一致）。
+	client := metadataHTTPClient(timeout)
 
 	for attempt := 0; attempt <= maxRetries429; attempt++ {
 		req, err := http.NewRequest("GET", rawURL, nil)
@@ -60,7 +61,7 @@ func httpGet(rawURL string, headers map[string]string, timeout time.Duration) (*
 }
 
 func httpPostJSON(rawURL string, body []byte, headers map[string]string, timeout time.Duration) (*http.Response, error) {
-	client := &http.Client{Timeout: timeout}
+	client := metadataHTTPClient(timeout)
 
 	for attempt := 0; attempt <= maxRetries429; attempt++ {
 		req, err := http.NewRequest("POST", rawURL, strings.NewReader(string(body)))

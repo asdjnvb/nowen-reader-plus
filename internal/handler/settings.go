@@ -38,9 +38,23 @@ type SiteConfigResponse struct {
 	ScraperEnabled       bool     `json:"scraperEnabled"`
 	AdultSourcesEnabled  bool     `json:"adultSourcesEnabled"`
 	LocalMetadataEnabled bool     `json:"localMetadataEnabled"`
-	EbookTypeAutoDetect  string   `json:"ebookTypeAutoDetect"` // off | comics | all
-	PdfRendererPath      string   `json:"pdfRendererPath"`     // PDF 渲染外部工具路径
-	TagScript            string   `json:"tagScript"`           // 标签繁简：off | t2s | s2t
+	// 被站点关闭的刮削数据源 ID 列表；空列表表示全部启用。
+	MetadataDisabledSources []string `json:"metadataDisabledSources"`
+	// 出站代理（刮削 + 在线书源共用同一地址，各自开关）：
+	// 地址回显时密码替换成 ***，用 hasPassword 标记是否已配置。
+	MetadataProxy            string `json:"metadataProxy"`
+	MetadataProxyPasswordSet bool   `json:"metadataProxyPasswordSet"`
+	MetadataProxyEnabled     bool   `json:"metadataProxyEnabled"`
+	SourceProxyEnabled       bool   `json:"sourceProxyEnabled"`
+	MetadataProxyBypass      string `json:"metadataProxyBypass"`
+	MetadataProxyFromEnv     bool   `json:"metadataProxyFromEnv"`
+	// 实际生效的地址（已掩码），空表示当前按直连处理。
+	MetadataProxyEffective string `json:"metadataProxyEffective"`
+	// 已保存地址不合法时给出原因，前端直接提示，不必等下一次刮削失败。
+	MetadataProxyError  string `json:"metadataProxyError"`
+	EbookTypeAutoDetect string `json:"ebookTypeAutoDetect"` // off | comics | all
+	PdfRendererPath     string `json:"pdfRendererPath"`     // PDF 渲染外部工具路径
+	TagScript           string `json:"tagScript"`           // 标签繁简：off | t2s | s2t
 	// 哔咔（Bika）刮削源凭据。密码只回传「是否已配置」，永不回显明文。
 	BikaEmail       string `json:"bikaEmail"`
 	BikaPasswordSet bool   `json:"bikaPasswordSet"`
@@ -108,14 +122,20 @@ func (h *SettingsHandler) GetSettings(c *gin.Context) {
 		ScraperEnabled:       config.IsScraperEnabled(),
 		AdultSourcesEnabled:  config.IsAdultSourcesEnabled(),
 		LocalMetadataEnabled: config.IsLocalMetadataEnabled(),
-		EbookTypeAutoDetect:  cfg.ScannerConfig.EbookAutoDetectMode(),
-		PdfRendererPath:      cfg.PdfRendererPath,
-		TagScript:            config.GetTagScript(),
-		BikaEmail:            cfg.BikaEmail,
-		BikaPasswordSet:      cfg.BikaPassword != "",
-		BikaAPI:              cfg.BikaAPI,
-		JmAPI:                cfg.JmAPI,
-		JmImage:              cfg.JmImage,
+		MetadataDisabledSources: func() []string {
+			if cfg.MetadataDisabledSources == nil {
+				return []string{}
+			}
+			return cfg.MetadataDisabledSources
+		}(),
+		EbookTypeAutoDetect: cfg.ScannerConfig.EbookAutoDetectMode(),
+		PdfRendererPath:     cfg.PdfRendererPath,
+		TagScript:           config.GetTagScript(),
+		BikaEmail:           cfg.BikaEmail,
+		BikaPasswordSet:     cfg.BikaPassword != "",
+		BikaAPI:             cfg.BikaAPI,
+		JmAPI:               cfg.JmAPI,
+		JmImage:             cfg.JmImage,
 
 		PageCompressEnabled:     config.GetPageCompressEnabled(),
 		PageCompressThresholdKB: config.GetPageCompressThresholdKB(),
@@ -123,6 +143,23 @@ func (h *SettingsHandler) GetSettings(c *gin.Context) {
 		PageCompressQuality:     config.GetPageCompressQuality(),
 		PageCompressTargetKB:    config.GetPageCompressTargetKB(),
 	}
+
+	// 代理信息：地址按原文回显（密码掩码），另给出「实际生效」与「格式是否合法」，
+	// 便于前端区分「没配」「关了」「配错了」三种状态。
+	proxyRaw := config.MetadataProxyRaw()
+	resp.MetadataProxy = config.MaskMetadataProxyURL(proxyRaw)
+	resp.MetadataProxyPasswordSet = config.ProxyURLHasPassword(proxyRaw)
+	resp.MetadataProxyEnabled = config.IsMetadataProxyEnabled()
+	resp.SourceProxyEnabled = config.IsSourceProxyEnabled()
+	resp.MetadataProxyBypass = cfg.MetadataProxyBypass
+	resp.MetadataProxyFromEnv = config.MetadataProxyFromEnv()
+	if proxyRaw != "" {
+		if _, err := config.NormalizeMetadataProxyURL(proxyRaw); err != nil {
+			resp.MetadataProxyError = err.Error()
+		}
+	}
+	// 回显「已配置且合法」的地址，是否真正生效由两个场景开关决定，前端自行组合。
+	resp.MetadataProxyEffective = config.MaskMetadataProxyURL(config.MetadataProxyAddress())
 
 	if resp.TagScript == "" {
 		resp.TagScript = "off"
@@ -140,33 +177,40 @@ func (h *SettingsHandler) GetSettings(c *gin.Context) {
 // PUT /api/site-settings — Update site settings
 func (h *SettingsHandler) UpdateSettings(c *gin.Context) {
 	var body struct {
-		SiteName                *string  `json:"siteName"`
-		ComicsDir               *string  `json:"comicsDir"`
-		ExtraComicsDirs         []string `json:"extraComicsDirs"`
-		NovelsDir               *string  `json:"novelsDir"`
-		ExtraNovelsDirs         []string `json:"extraNovelsDirs"`
-		ThumbnailWidth          *int     `json:"thumbnailWidth"`
-		ThumbnailHeight         *int     `json:"thumbnailHeight"`
-		PageSize                *int     `json:"pageSize"`
-		Language                *string  `json:"language"`
-		Theme                   *string  `json:"theme"`
-		RegistrationMode        *string  `json:"registrationMode"`
-		ScraperEnabled          *bool    `json:"scraperEnabled"`
-		AdultSourcesEnabled     *bool    `json:"adultSourcesEnabled"`
-		LocalMetadataEnabled    *bool    `json:"localMetadataEnabled"`
-		EbookTypeAutoDetect     *string  `json:"ebookTypeAutoDetect"`
-		PdfRendererPath         *string  `json:"pdfRendererPath"`
-		TagScript               *string  `json:"tagScript"`
-		BikaEmail               *string  `json:"bikaEmail"`
-		BikaPassword            *string  `json:"bikaPassword"` // 留空表示不修改
-		BikaAPI                 *string  `json:"bikaApi"`
-		JmAPI                   *string  `json:"jmApi"`
-		JmImage                 *string  `json:"jmImage"`
-		PageCompressEnabled     *bool    `json:"pageCompressEnabled"`
-		PageCompressThresholdKB *int     `json:"pageCompressThresholdKB"`
-		PageCompressMaxWidth    *int     `json:"pageCompressMaxWidth"`
-		PageCompressQuality     *int     `json:"pageCompressQuality"`
-		PageCompressTargetKB    *int     `json:"pageCompressTargetKB"`
+		SiteName             *string  `json:"siteName"`
+		ComicsDir            *string  `json:"comicsDir"`
+		ExtraComicsDirs      []string `json:"extraComicsDirs"`
+		NovelsDir            *string  `json:"novelsDir"`
+		ExtraNovelsDirs      []string `json:"extraNovelsDirs"`
+		ThumbnailWidth       *int     `json:"thumbnailWidth"`
+		ThumbnailHeight      *int     `json:"thumbnailHeight"`
+		PageSize             *int     `json:"pageSize"`
+		Language             *string  `json:"language"`
+		Theme                *string  `json:"theme"`
+		RegistrationMode     *string  `json:"registrationMode"`
+		ScraperEnabled       *bool    `json:"scraperEnabled"`
+		AdultSourcesEnabled  *bool    `json:"adultSourcesEnabled"`
+		LocalMetadataEnabled *bool    `json:"localMetadataEnabled"`
+		// nil 表示不修改；传入数组则整表替换被禁用的数据源。
+		MetadataDisabledSources *[]string `json:"metadataDisabledSources"`
+		// 出站代理：传空串表示清空（恢复直连）；密码可用 *** 占位表示沿用已保存的值。
+		MetadataProxy        *string `json:"metadataProxy"`
+		MetadataProxyEnabled *bool   `json:"metadataProxyEnabled"`
+		SourceProxyEnabled   *bool   `json:"sourceProxyEnabled"`
+		MetadataProxyBypass  *string `json:"metadataProxyBypass"`
+		EbookTypeAutoDetect     *string `json:"ebookTypeAutoDetect"`
+		PdfRendererPath         *string `json:"pdfRendererPath"`
+		TagScript               *string `json:"tagScript"`
+		BikaEmail               *string `json:"bikaEmail"`
+		BikaPassword            *string `json:"bikaPassword"` // 留空表示不修改
+		BikaAPI                 *string `json:"bikaApi"`
+		JmAPI                   *string `json:"jmApi"`
+		JmImage                 *string `json:"jmImage"`
+		PageCompressEnabled     *bool   `json:"pageCompressEnabled"`
+		PageCompressThresholdKB *int    `json:"pageCompressThresholdKB"`
+		PageCompressMaxWidth    *int    `json:"pageCompressMaxWidth"`
+		PageCompressQuality     *int    `json:"pageCompressQuality"`
+		PageCompressTargetKB    *int    `json:"pageCompressTargetKB"`
 		// ConvertExistingTags 为 true 时，保存后立刻把库里已有标签也转成目标字形。
 		ConvertExistingTags bool `json:"convertExistingTags"`
 	}
@@ -222,6 +266,55 @@ func (h *SettingsHandler) UpdateSettings(c *gin.Context) {
 	}
 	if body.LocalMetadataEnabled != nil {
 		current.LocalMetadataEnabled = body.LocalMetadataEnabled
+	}
+	if body.MetadataDisabledSources != nil {
+		// 只保留已注册的源 ID，顺带去重与规整大小写，避免脏数据写进配置。
+		known := map[string]bool{}
+		for _, id := range service.MetadataProviderIDs() {
+			known[strings.ToLower(id)] = true
+		}
+		clean := make([]string, 0, len(*body.MetadataDisabledSources))
+		seen := map[string]bool{}
+		for _, raw := range *body.MetadataDisabledSources {
+			id := strings.ToLower(strings.TrimSpace(raw))
+			if id == "" || !known[id] || seen[id] {
+				continue
+			}
+			seen[id] = true
+			clean = append(clean, id)
+		}
+		current.MetadataDisabledSources = clean
+	}
+	if body.MetadataProxyEnabled != nil {
+		enabled := *body.MetadataProxyEnabled
+		current.MetadataProxyEnabled = &enabled
+	}
+	if body.SourceProxyEnabled != nil {
+		enabled := *body.SourceProxyEnabled
+		current.SourceProxyEnabled = &enabled
+	}
+	if body.MetadataProxy != nil {
+		if strings.TrimSpace(*body.MetadataProxy) == "" {
+			// 清空地址同时把开关收回默认，避免留下「开着但没地址」的暧昧状态。
+			current.MetadataProxy = ""
+			current.MetadataProxyEnabled = nil
+		} else {
+			// 前端回传的是掩码后的地址，先把 *** 换回已保存的密码再校验。
+			merged := config.MergeMetadataProxyPassword(*body.MetadataProxy, current.MetadataProxy)
+			normalized, proxyErr := config.NormalizeMetadataProxyURL(merged)
+			if proxyErr != nil {
+				c.JSON(http.StatusBadRequest, gin.H{
+					"error":  "代理地址不合法",
+					"detail": proxyErr.Error(),
+					"field":  "metadataProxy",
+				})
+				return
+			}
+			current.MetadataProxy = normalized
+		}
+	}
+	if body.MetadataProxyBypass != nil {
+		current.MetadataProxyBypass = strings.TrimSpace(*body.MetadataProxyBypass)
 	}
 	if body.EbookTypeAutoDetect != nil {
 		mode := *body.EbookTypeAutoDetect
@@ -297,9 +390,10 @@ func (h *SettingsHandler) UpdateSettings(c *gin.Context) {
 		return
 	}
 
-	// 响应里的 config 必须脱敏，避免把哔咔密码回传给前端。
+	// 响应里的 config 必须脱敏，避免把哔咔密码、代理密码回传给前端。
 	sanitized := current
 	sanitized.BikaPassword = ""
+	sanitized.MetadataProxy = config.MaskMetadataProxyURL(current.MetadataProxy)
 	resp := gin.H{"success": true, "config": sanitized}
 	if body.ConvertExistingTags && current.TagScript != "" && current.TagScript != "off" {
 		if result, convErr := store.ConvertTagScript(current.TagScript); convErr != nil {

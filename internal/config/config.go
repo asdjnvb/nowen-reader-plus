@@ -3,6 +3,8 @@ package config
 import (
 	"encoding/json"
 	"fmt"
+	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -29,6 +31,24 @@ type SiteConfig struct {
 	RegistrationMode    string         `json:"registrationMode,omitempty"`    // "open" | "invite" | "closed"，默认 "open"
 	ScraperEnabled      *bool          `json:"scraperEnabled,omitempty"`      // 是否启用内容刮削功能，默认 false
 	AdultSourcesEnabled *bool          `json:"adultSourcesEnabled,omitempty"` // 是否启用成人向书源/刮削源，默认 false
+	// MetadataDisabledSources 记录被站点管理员关闭的刮削数据源 ID（只存被禁用的，
+	// 默认全部可用）。它叠加在数据源自身的 Enabled() 之上：搜索、批量刮削、
+	// 可选源列表都统一以 provider.Enabled() 为准，因此这一处开关即可全局生效。
+	MetadataDisabledSources []string `json:"metadataDisabledSources,omitempty"`
+	// MetadataProxy 刮削出站代理地址，支持 http:// / https:// / socks5:// 三种写法，
+	// 可带账号密码（http://user:pass@host:port）。留空表示不使用代理。
+	// 作用于刮削与在线书源两类出站请求（公开源搜索、哔咔、禁漫、刮削封面下载、
+	// 书源搜索/目录/正文）；翻译引擎与本地静态资源不受影响。
+	MetadataProxy string `json:"metadataProxy,omitempty"`
+	// MetadataProxyEnabled 代理开关（nil 视为 true）。关掉后保留地址但不生效，
+	// 便于临时切回直连而不必清空配置。
+	MetadataProxyEnabled *bool `json:"metadataProxyEnabled,omitempty"`
+	// SourceProxyEnabled 在线书源是否复用同一个代理（nil 视为 true）。
+	// 单独留开关是因为书源多在国内站，用户常常只想让刮削走代理。
+	SourceProxyEnabled *bool `json:"sourceProxyEnabled,omitempty"`
+	// MetadataProxyBypass 直连名单：命中这些域名后缀的请求不走代理。
+	// 逗号/空格/换行分隔，例如「picacomic.com, bilibili.com」。留空表示全部走代理。
+	MetadataProxyBypass string `json:"metadataProxyBypass,omitempty"`
 	// LocalMetadataEnabled 控制「自动读取本地内嵌元数据」：新入库时读包内 ComicInfo.xml / epub OPF，
 	// 以及启动时对历史作品做一次回填。默认开启（nil 视为 true）。
 	LocalMetadataEnabled *bool `json:"localMetadataEnabled,omitempty"`
@@ -604,6 +624,255 @@ func IsAdultSourcesEnabled() bool {
 		return *cfg.AdultSourcesEnabled
 	}
 	return false
+}
+
+// IsMetadataSourceDisabled 返回指定刮削数据源是否被站点管理员关闭。
+// 只记录「被禁用」的源，默认全部开启；未配置时一律返回 false。
+func IsMetadataSourceDisabled(id string) bool {
+	id = strings.ToLower(strings.TrimSpace(id))
+	if id == "" {
+		return false
+	}
+	for _, disabled := range loadSiteConfig().MetadataDisabledSources {
+		if strings.EqualFold(strings.TrimSpace(disabled), id) {
+			return true
+		}
+	}
+	return false
+}
+
+// ============================================================
+// 刮削出站代理
+// ============================================================
+
+// MetadataProxyEnvVar 是刮削代理的部署层覆盖变量：设置后优先级高于站点设置，
+// 便于在容器/无 UI 环境里统一指定出口。
+const MetadataProxyEnvVar = "NOWEN_METADATA_PROXY"
+
+// maskedProxyPassword 是回显给前端时替换真实密码的占位符。
+// 前端原样回传时再换回已保存的密码，避免明文密码经过网络与页面。
+const maskedProxyPassword = "***"
+
+// MetadataProxyRaw 返回代理地址原文（可能带掩码或非法内容），供设置页回显。
+func MetadataProxyRaw() string {
+	if v := strings.TrimSpace(os.Getenv(MetadataProxyEnvVar)); v != "" {
+		return v
+	}
+	return strings.TrimSpace(loadSiteConfig().MetadataProxy)
+}
+
+// MetadataProxyFromEnv 报告当前生效的代理是否来自环境变量覆盖。
+func MetadataProxyFromEnv() bool {
+	return strings.TrimSpace(os.Getenv(MetadataProxyEnvVar)) != ""
+}
+
+// IsMetadataProxyEnabled 返回代理开关是否打开。未显式配置时视为开启，
+// 是否真的使用代理仍取决于地址是否配置且合法。
+func IsMetadataProxyEnabled() bool {
+	cfg := loadSiteConfig()
+	if cfg.MetadataProxyEnabled != nil {
+		return *cfg.MetadataProxyEnabled
+	}
+	return true
+}
+
+// IsSourceProxyEnabled 返回「在线书源是否复用同一代理」的开关。
+// 未显式配置时视为开启：配了代理就两个场景一起走，关掉只会让书源回到直连。
+func IsSourceProxyEnabled() bool {
+	cfg := loadSiteConfig()
+	if cfg.SourceProxyEnabled != nil {
+		return *cfg.SourceProxyEnabled
+	}
+	return true
+}
+
+// MetadataProxyAddress 返回规范化后的代理地址，不考虑开关。
+// 地址为空或格式非法时返回空串；供「刮削」与「在线书源」两处按各自的开关取用。
+func MetadataProxyAddress() string {
+	normalized, err := NormalizeMetadataProxyURL(MetadataProxyRaw())
+	if err != nil {
+		return ""
+	}
+	return normalized
+}
+
+// GetMetadataProxy 返回规范化后可直接使用的代理地址（刮削链路，受总开关约束）。
+// 关闭开关、未配置或格式非法时返回空串（此时调用方按直连处理，不报错中断刮削）。
+func GetMetadataProxy() string {
+	if !IsMetadataProxyEnabled() {
+		return ""
+	}
+	return MetadataProxyAddress()
+}
+
+// GetMetadataProxyBypass 返回直连名单（已小写、去重、去掉通配前缀）。
+func GetMetadataProxyBypass() []string {
+	return parseMetadataProxyBypass(loadSiteConfig().MetadataProxyBypass)
+}
+
+// parseMetadataProxyBypass 把「逗号/空格/换行分隔」的名单解析成规范化的域名后缀列表。
+// 允许直接粘贴整条 URL 或 *.example.com 这类写法，最终只保留可比较的主机名部分。
+func parseMetadataProxyBypass(raw string) []string {
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	fields := strings.FieldsFunc(raw, func(r rune) bool {
+		switch r {
+		case ',', ';', '，', '；', ' ', '\t', '\n', '\r':
+			return true
+		}
+		return false
+	})
+	out := make([]string, 0, len(fields))
+	seen := make(map[string]bool, len(fields))
+	for _, field := range fields {
+		item := strings.ToLower(strings.TrimSpace(field))
+		if item == "" {
+			continue
+		}
+		// 允许直接粘贴整条 URL，只取主机名。
+		if u, err := url.Parse(item); err == nil && u.Host != "" {
+			item = strings.ToLower(u.Hostname())
+		}
+		item = strings.TrimPrefix(item, "*.")
+		item = strings.TrimPrefix(item, ".")
+		item = strings.TrimSuffix(item, ".")
+		if item == "" || seen[item] {
+			continue
+		}
+		seen[item] = true
+		out = append(out, item)
+	}
+	return out
+}
+
+// ShouldBypassMetadataProxy 判断主机是否命中直连名单。
+func ShouldBypassMetadataProxy(host string) bool {
+	return proxyBypassMatches(host, GetMetadataProxyBypass())
+}
+
+// proxyBypassMatches 的匹配规则是「等于」或「以 .后缀 结尾」，
+// 所以 example.com 能匹配 a.example.com，但不会误匹配 notexample.com。
+func proxyBypassMatches(host string, suffixes []string) bool {
+	host = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(host), "."))
+	if host == "" || len(suffixes) == 0 {
+		return false
+	}
+	// host 可能带端口。
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = strings.ToLower(h)
+	}
+	for _, suffix := range suffixes {
+		if host == suffix || strings.HasSuffix(host, "."+suffix) {
+			return true
+		}
+	}
+	return false
+}
+
+// NormalizeMetadataProxyURL 校验并规范化代理地址。
+// 允许省略协议（默认 http://），支持 http / https / socks5 / socks5h，
+// 可带账号密码。路径与查询串会被丢弃——代理地址只需要协议、凭证和主机端口。
+func NormalizeMetadataProxyURL(raw string) (string, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return "", fmt.Errorf("代理地址为空")
+	}
+	if !strings.Contains(raw, "://") {
+		raw = "http://" + raw
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "", fmt.Errorf("代理地址格式不合法")
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "http", "https", "socks5", "socks5h":
+	default:
+		return "", fmt.Errorf("不支持的代理协议 %q，只支持 http / https / socks5", u.Scheme)
+	}
+	if u.Host == "" || u.Hostname() == "" {
+		return "", fmt.Errorf("代理地址缺少主机名或端口")
+	}
+	u.Scheme = strings.ToLower(u.Scheme)
+	u.Path = ""
+	u.RawPath = ""
+	u.RawQuery = ""
+	u.Fragment = ""
+	return u.String(), nil
+}
+
+// MaskMetadataProxyURL 把地址里的密码替换成占位符，用于回显。
+// 不用 url.UserPassword 是因为它会把 * 转义成 %2A，回显出来是一串难看的编码；
+// 这里按「协议://用户名:***@主机端口」手工拼接，保证界面上看到的就是三个星号。
+func MaskMetadataProxyURL(raw string) string {
+	original := strings.TrimSpace(raw)
+	if original == "" {
+		return ""
+	}
+	parseTarget := original
+	if !strings.Contains(parseTarget, "://") {
+		parseTarget = "http://" + parseTarget
+	}
+	u, err := url.Parse(parseTarget)
+	if err != nil || u.Host == "" || u.User == nil {
+		return original
+	}
+	if _, hasPassword := u.User.Password(); !hasPassword {
+		return original
+	}
+	username := url.User(u.User.Username()).String()
+	return strings.ToLower(u.Scheme) + "://" + username + ":" + maskedProxyPassword + "@" + u.Host
+}
+
+// ProxyURLHasPassword 报告地址里是否带了真实密码（掩码占位符不算），供设置页显示「已配置」。
+func ProxyURLHasPassword(raw string) bool {
+	parseTarget := strings.TrimSpace(raw)
+	if parseTarget == "" {
+		return false
+	}
+	if !strings.Contains(parseTarget, "://") {
+		parseTarget = "http://" + parseTarget
+	}
+	u, err := url.Parse(parseTarget)
+	if err != nil || u.User == nil {
+		return false
+	}
+	password, hasPassword := u.User.Password()
+	return hasPassword && password != maskedProxyPassword
+}
+
+// MergeMetadataProxyPassword 把前端回传的掩码占位符换回已保存的密码。
+// 前端只拿到 ***，直接保存会把真实密码覆盖成三个星号。
+func MergeMetadataProxyPassword(incoming, stored string) string {
+	incoming = strings.TrimSpace(incoming)
+	stored = strings.TrimSpace(stored)
+	if incoming == "" || stored == "" {
+		return incoming
+	}
+	parseOf := func(s string) (*url.URL, error) {
+		if !strings.Contains(s, "://") {
+			s = "http://" + s
+		}
+		return url.Parse(s)
+	}
+	iu, err := parseOf(incoming)
+	if err != nil || iu.User == nil {
+		return incoming
+	}
+	password, hasPassword := iu.User.Password()
+	if !hasPassword || password != maskedProxyPassword {
+		return incoming
+	}
+	su, err := parseOf(stored)
+	if err != nil || su.User == nil {
+		return incoming
+	}
+	storedPassword, hasStoredPassword := su.User.Password()
+	if !hasStoredPassword {
+		return incoming
+	}
+	iu.User = url.UserPassword(iu.User.Username(), storedPassword)
+	return iu.String()
 }
 
 // IsLocalMetadataEnabled 返回是否自动读取本地内嵌元数据（ComicInfo.xml / epub OPF）。

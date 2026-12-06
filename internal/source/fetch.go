@@ -10,6 +10,8 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"github.com/nowen-reader/nowen-reader/internal/netproxy"
 )
 
 const (
@@ -29,9 +31,27 @@ func isBlockedIP(ip net.IP) bool {
 		ip.IsLinkLocalMulticast() || ip.IsMulticast() || ip.IsUnspecified()
 }
 
+// hostOf 从原始 URL 中取主机名，解析失败返回空串（后续校验会给出具体错误）。
+func hostOf(rawURL string) string {
+	parsed, err := url.Parse(rawURL)
+	if err != nil {
+		return ""
+	}
+	return parsed.Hostname()
+}
+
 // assertPublicHost blocks SSRF by resolving the host and rejecting any
 // non-public address. Local debugging can opt in via NOWEN_ALLOW_PRIVATE_SOURCES.
 func assertPublicHost(rawURL string) error {
+	return checkPublicHost(rawURL, false)
+}
+
+// checkPublicHost 是 assertPublicHost 的实现。
+//
+// allowUnresolved 为 true 表示这次请求会经站点代理转发（DNS 由代理解析）：
+// 此时本地解析失败不再阻断，否则被污染的域名会在请求发出前就被拒掉，
+// 代理配置形同虚设。解析成功时仍照旧拒绝私网地址，恶意书源指向内网依旧挡得住。
+func checkPublicHost(rawURL string, allowUnresolved bool) error {
 	parsed, err := url.Parse(rawURL)
 	if err != nil {
 		return fmt.Errorf("invalid URL: %w", err)
@@ -55,9 +75,15 @@ func assertPublicHost(rawURL string) error {
 	}
 	addresses, err := net.LookupIP(host)
 	if err != nil {
+		if allowUnresolved {
+			return nil
+		}
 		return fmt.Errorf("resolve host: %w", err)
 	}
 	if len(addresses) == 0 {
+		if allowUnresolved {
+			return nil
+		}
 		return fmt.Errorf("host has no addresses")
 	}
 	for _, ip := range addresses {
@@ -110,16 +136,18 @@ func FetchWithOptions(ctx context.Context, rawURL, referer string, maxBytes int6
 
 // FetchDetailed is FetchWithOptions with the status and headers kept.
 func FetchDetailed(ctx context.Context, rawURL, referer string, maxBytes int64, headers map[string]string, opts RequestOptions) (*FetchResult, error) {
-	if err := assertPublicHost(rawURL); err != nil {
+	usesProxy := netproxy.UsesProxy(netproxy.ScopeSource, hostOf(rawURL))
+	if err := checkPublicHost(rawURL, usesProxy); err != nil {
 		return nil, err
 	}
 	client := &http.Client{
-		Timeout: fetchTimeout,
+		Timeout:   fetchTimeout,
+		Transport: netproxy.Transport(netproxy.ScopeSource),
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) >= maxRedirects {
 				return fmt.Errorf("too many redirects")
 			}
-			return assertPublicHost(req.URL.String())
+			return checkPublicHost(req.URL.String(), netproxy.UsesProxy(netproxy.ScopeSource, req.URL.Hostname()))
 		},
 	}
 	method := http.MethodGet

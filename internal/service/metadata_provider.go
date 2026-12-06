@@ -3,6 +3,8 @@ package service
 import (
 	"sort"
 	"sync"
+
+	"github.com/nowen-reader/nowen-reader/internal/config"
 )
 
 // MetadataProvider is the common contract for metadata sources. Search returns
@@ -41,10 +43,29 @@ var (
 )
 
 // RegisterMetadataProvider adds or replaces a provider by ID.
+// 注册时统一套一层站点开关：provider 自身的 Enabled()（成人源总开关、凭据是否配置等）
+// 与站点级「禁用列表」取交集，调用方只要看 Enabled() 就能拿到最终可用状态，
+// 搜索、批量刮削、可选源列表无需各自重复判断。
 func RegisterMetadataProvider(provider MetadataProvider) {
 	metadataProvidersMu.Lock()
 	defer metadataProvidersMu.Unlock()
-	metadataProviders[provider.ID()] = provider
+	metadataProviders[provider.ID()] = gatedMetadataProvider{inner: provider}
+}
+
+// gatedMetadataProvider 在真实 provider 之外叠加站点级启用判断。
+type gatedMetadataProvider struct {
+	inner MetadataProvider
+}
+
+func (g gatedMetadataProvider) ID() string          { return g.inner.ID() }
+func (g gatedMetadataProvider) DisplayName() string { return g.inner.DisplayName() }
+func (g gatedMetadataProvider) ContentType() string { return g.inner.ContentType() }
+func (g gatedMetadataProvider) Adult() bool         { return g.inner.Adult() }
+func (g gatedMetadataProvider) Enabled() bool {
+	return g.inner.Enabled() && !config.IsMetadataSourceDisabled(g.inner.ID())
+}
+func (g gatedMetadataProvider) Search(query, lang string) []ComicMetadata {
+	return g.inner.Search(query, lang)
 }
 
 func lookupMetadataProvider(id string) (MetadataProvider, bool) {

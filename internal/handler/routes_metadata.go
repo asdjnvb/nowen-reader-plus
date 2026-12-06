@@ -33,6 +33,14 @@ func registerMetadataRoutes(api *gin.RouterGroup) {
 		metadataGroup.POST("/batch-folder", meta.BatchFolder)
 	}
 
+	// 刮削代理连通性测试：只要求管理员身份，不要求「刮削已开启」——
+	// 排查「为什么刮不到」时，往往正是在刮削开关未打开的情况下先测出口。
+	metaAdmin := api.Group("/metadata")
+	metaAdmin.Use(middleware.AdminRequired())
+	{
+		metaAdmin.POST("/proxy-test", meta.ProxyTest)
+	}
+
 	// OPDS 1.2 protocol — browser session, Bearer API key, or scoped Basic API key.
 	opds := NewOPDSHandler()
 	opdsGroup := api.Group("/opds")

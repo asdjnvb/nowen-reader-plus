@@ -48,6 +48,15 @@ func BuildRatingUpdates(meta ComicMetadata) map[string]interface{} {
 	return updates
 }
 
+// NormalizeGenreScript 按站点「标签繁简」配置转换 genre 文本的字形。
+//
+// genre 与标签同源（都来自刮削），但它单独存在 Comic."genre" 里、不经过标签归一化，
+// 所以这里补一层：繁体源刮削出的「純愛, 巨乳」会入库为「纯爱, 巨乳」，
+// 与标签、类型筛选保持同一种写法。配置为 off 时不做任何改动。
+func NormalizeGenreScript(genre string) string {
+	return store.NormalizeTagScript(genre)
+}
+
 // ApplyMetadata updates comic fields in DB from metadata.
 func ApplyMetadata(comicID string, meta ComicMetadata, lang string, overwrite bool, opts ...ApplyOption) (*store.ComicListItem, error) {
 	// 解析可选参数
@@ -83,8 +92,10 @@ func ApplyMetadata(comicID string, meta ComicMetadata, lang string, overwrite bo
 	if meta.Language != "" && opt.FieldAllowed(FieldLanguage) && shouldUpdate(existing.Language) {
 		updates["language"] = meta.Language
 	}
+	// genre 与标签同源，统一按「标签繁简」转换后再入库，避免详情的类型栏出现繁体。
+	genreValue := NormalizeGenreScript(meta.Genre)
 	if meta.Genre != "" && opt.FieldAllowed(FieldGenre) && shouldUpdate(existing.Genre) {
-		updates["genre"] = meta.Genre
+		updates["genre"] = genreValue
 	}
 	if meta.Year != nil && opt.FieldAllowed(FieldYear) {
 		if overwrite || existing.Year == nil {
@@ -123,9 +134,9 @@ func ApplyMetadata(comicID string, meta ComicMetadata, lang string, overwrite bo
 		}()
 	}
 
-	// Add genres as tags
-	if meta.Genre != "" && opt.FieldAllowed(FieldGenre) {
-		genres := strings.Split(meta.Genre, ",")
+	// Add genres as tags（用转换后的同一个串，保证类型与标签写法一致）
+	if genreValue != "" && opt.FieldAllowed(FieldGenre) {
+		genres := strings.Split(genreValue, ",")
 		var tagNames []string
 		for _, g := range genres {
 			g = strings.TrimSpace(g)
@@ -160,7 +171,7 @@ func fetchCoverBytes(coverURL string) ([]byte, error) {
 		return data, err
 	}
 
-	client := &http.Client{Timeout: 30 * time.Second}
+	client := metadataHTTPClient(30 * time.Second)
 	req, err := http.NewRequest("GET", coverURL, nil)
 	if err != nil {
 		return nil, err
@@ -281,7 +292,7 @@ func downloadGroupCoverToLocal(groupID int, coverURL string) {
 
 // downloadGroupCoverToLocalInternal 执行实际的封面下载和保存逻辑。
 func downloadGroupCoverToLocalInternal(groupID int, coverURL string, thumbDir string, cachePath string) {
-	client := &http.Client{Timeout: 30 * time.Second}
+	client := metadataHTTPClient(30 * time.Second)
 	req, err := http.NewRequest("GET", coverURL, nil)
 	if err != nil {
 		return
@@ -378,7 +389,7 @@ func DownloadSeriesCover(seriesID, coverURL string) {
 		seriesCoverDownload.Delete(seriesID)
 	}()
 
-	client := &http.Client{Timeout: 30 * time.Second}
+	client := metadataHTTPClient(30 * time.Second)
 	req, err := http.NewRequest(http.MethodGet, coverURL, nil)
 	if err != nil {
 		return

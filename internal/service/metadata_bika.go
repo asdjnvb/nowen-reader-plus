@@ -139,7 +139,7 @@ func bikaDo(host, method, path string, body []byte, token string) (int, []byte, 
 		req.Header.Set(k, v)
 	}
 
-	client := &http.Client{Timeout: bikaTimeout}
+	client := metadataHTTPClient(bikaTimeout)
 	resp, err := client.Do(req)
 	if err != nil {
 		return 0, nil, err
@@ -398,7 +398,7 @@ func BikaFetchImage(fileServer, path string) ([]byte, string, error) {
 
 // fetchImageFromCandidates 依次尝试候选地址，取到第一张成功返回的图片。
 func fetchImageFromCandidates(candidates []string, token string) ([]byte, string, error) {
-	client := &http.Client{Timeout: bikaTimeout}
+	client := metadataHTTPClient(bikaTimeout)
 	var lastErr error
 	for _, target := range candidates {
 		req, err := http.NewRequest("GET", target, nil)

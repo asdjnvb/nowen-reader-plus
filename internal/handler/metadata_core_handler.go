@@ -7,6 +7,8 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
+	"github.com/nowen-reader/nowen-reader/internal/config"
+	"github.com/nowen-reader/nowen-reader/internal/netproxy"
 	"github.com/nowen-reader/nowen-reader/internal/service"
 	"github.com/nowen-reader/nowen-reader/internal/store"
 )
@@ -16,17 +18,22 @@ type MetadataHandler struct{}
 func NewMetadataHandler() *MetadataHandler { return &MetadataHandler{} }
 
 // POST /api/metadata/search
-// Also handles GET /api/metadata/search?q=...&sources=...&lang=...
+// Also handles GET /api/metadata/search?q=...&sources=...&lang=...&proxy=1
+//
+// proxy=1 表示「本次搜索临时走代理」：用站点已保存的代理地址，
+// 不受站点级代理开关影响，也只在这一次请求内生效。
 func (h *MetadataHandler) Search(c *gin.Context) {
 	var query, lang string
 	var sources []string
 
 	var contentType string
+	useProxy := false
 
 	if c.Request.Method == "GET" {
 		query = c.Query("q")
 		lang = c.DefaultQuery("lang", "en")
 		contentType = c.Query("contentType")
+		useProxy = c.Query("proxy") == "1" || c.Query("proxy") == "true"
 		if s := c.Query("sources"); s != "" {
 			sources = strings.Split(s, ",")
 		}
@@ -36,6 +43,7 @@ func (h *MetadataHandler) Search(c *gin.Context) {
 			Sources     []string `json:"sources"`
 			Lang        string   `json:"lang"`
 			ContentType string   `json:"contentType"`
+			Proxy       bool     `json:"proxy"`
 		}
 		if err := c.ShouldBindJSON(&body); err != nil {
 			c.JSON(400, gin.H{"error": "invalid request body"})
@@ -45,6 +53,7 @@ func (h *MetadataHandler) Search(c *gin.Context) {
 		sources = body.Sources
 		lang = body.Lang
 		contentType = body.ContentType
+		useProxy = body.Proxy
 		if lang == "" {
 			lang = "en"
 		}
@@ -55,13 +64,33 @@ func (h *MetadataHandler) Search(c *gin.Context) {
 		return
 	}
 
-	results := service.SearchMetadata(query, sources, lang, contentType)
+	// 临时代理：地址只校验不落库，缺地址时直接告诉前端去设置里补，
+	// 而不是静默直连让人以为代理没生效。
+	ctx := c.Request.Context()
+	proxyAddr := ""
+	if useProxy {
+		proxyAddr = config.MetadataProxyAddress()
+		if proxyAddr == "" {
+			c.JSON(400, gin.H{
+				"error":     "尚未配置代理地址，请先在「设置 → 元数据 → 网络代理」里填写",
+				"errorCode": "metadata_proxy_not_configured",
+			})
+			return
+		}
+		ctx = netproxy.WithSessionProxy(ctx, proxyAddr)
+	}
+
+	results := service.SearchMetadataContext(ctx, query, sources, lang, contentType)
 	if results == nil {
 		results = []service.ComicMetadata{}
 	}
 	// 给每条结果标上与查询词的匹配度，前端据此展示可信程度。
 	// 字段仍是平铺的，老消费方不受影响。
-	c.JSON(200, gin.H{"results": service.ScoreResults(query, results), "query": query})
+	c.JSON(200, gin.H{
+		"results": service.ScoreResults(query, results),
+		"query":   query,
+		"proxy":   proxyAddr != "",
+	})
 }
 
 // POST /api/metadata/apply

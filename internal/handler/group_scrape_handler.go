@@ -135,7 +135,8 @@ func (h *GroupHandler) ApplyScrapedMetadata(c *gin.Context) {
 	}
 	if meta.Genre != "" && shouldApply("genre") {
 		if body.Overwrite || group.Genre == "" {
-			update.Genre = &meta.Genre
+			genre := service.NormalizeGenreScript(meta.Genre)
+			update.Genre = &genre
 		}
 	}
 	if meta.Publisher != "" && shouldApply("publisher") {
@@ -256,7 +257,7 @@ func syncMetadataToComicIDs(comicIDs []string, meta service.ComicMetadata, field
 			updates["language"] = meta.Language
 		}
 		if meta.Genre != "" && shouldApply("genre") {
-			updates["genre"] = meta.Genre
+			updates["genre"] = service.NormalizeGenreScript(meta.Genre)
 		}
 		if meta.Description != "" && shouldApply("description") {
 			updates["description"] = meta.Description
