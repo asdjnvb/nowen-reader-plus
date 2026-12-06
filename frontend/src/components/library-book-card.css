@@ -45,6 +45,8 @@
 .library-book-card:hover, .library-book-card:focus-within {
   border-color: #7185a6;
   transform: translateY(-3px);
+  /* 抬到相邻卡片之上，标签折叠浮层才不会被下一行盖住 */
+  z-index: 30;
 }
 
 .library-book-card.library-selected {

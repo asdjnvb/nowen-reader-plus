@@ -2,7 +2,8 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import { memo, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import { createPortal } from "react-dom";
 import { Comic } from "@/types/comic";
 import { BookOpen, Heart, Star, Info, GripVertical, Globe, Check, Layers, Loader2 } from "lucide-react";
 import NSFWCoverGuard from "@/components/NSFWCoverGuard";
@@ -150,6 +151,160 @@ function TagChip({
 }
 
 /**
+ * 折叠出来的 +N：悬停 / 聚焦 / 点击展开浮层，浮层里每个标签同样可点（只看该标签）。
+ * 浮层 portal 到 body + fixed 定位：书库页的卡片、网格、滚动容器都可能裁剪绝对定位元素，
+ * 挂到 body 才不会被裁掉或被相邻卡片盖住。
+ */
+function TagMore({
+  tags,
+  tagMap,
+  onTagClick,
+}: {
+  tags: string[];
+  tagMap?: Map<string, ApiComicTag>;
+  onTagClick?: (tag: string) => void;
+}) {
+  const btnRef = useRef<HTMLButtonElement | null>(null);
+  const popRef = useRef<HTMLDivElement | null>(null);
+  const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [open, setOpen] = useState(false);
+  const [pos, setPos] = useState<{ left: number; top: number; width: number; up: boolean } | null>(null);
+
+  const cancelClose = useCallback(() => {
+    if (closeTimer.current) {
+      clearTimeout(closeTimer.current);
+      closeTimer.current = null;
+    }
+  }, []);
+
+  // 留缓冲：鼠标从 +N 移到浮层中间有空隙
+  const scheduleClose = useCallback(() => {
+    cancelClose();
+    closeTimer.current = setTimeout(() => setOpen(false), 240);
+  }, [cancelClose]);
+
+  const openNow = useCallback(() => {
+    cancelClose();
+    setOpen(true);
+  }, [cancelClose]);
+
+  // 浮层挂在 body 上，位置必须自己算：贴着 +N 展开，下方不够就向上翻，右侧越界就收进视口
+  const place = useCallback(() => {
+    const btn = btnRef.current;
+    if (!btn) return;
+    const rect = btn.getBoundingClientRect();
+    const width = 240;
+    const up = window.innerHeight - rect.bottom < 180 && rect.top > 180;
+    let left = rect.left;
+    if (left + width > window.innerWidth - 8) left = Math.max(8, window.innerWidth - 8 - width);
+    setPos({ left, top: up ? rect.top - 6 : rect.bottom + 6, width, up });
+  }, []);
+
+  useLayoutEffect(() => {
+    if (open) place();
+  }, [open, place]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onMove = () => place();
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setOpen(false);
+    };
+    const onDown = (event: MouseEvent) => {
+      const target = event.target as Node | null;
+      if (btnRef.current?.contains(target) || popRef.current?.contains(target)) return;
+      setOpen(false);
+    };
+    window.addEventListener("scroll", onMove, true);
+    window.addEventListener("resize", onMove);
+    window.addEventListener("keydown", onKey);
+    document.addEventListener("mousedown", onDown);
+    return () => {
+      window.removeEventListener("scroll", onMove, true);
+      window.removeEventListener("resize", onMove);
+      window.removeEventListener("keydown", onKey);
+      document.removeEventListener("mousedown", onDown);
+    };
+  }, [open, place]);
+
+  useEffect(() => () => {
+    if (closeTimer.current) clearTimeout(closeTimer.current);
+  }, []);
+
+  return (
+    <span
+      data-tag-more="1"
+      className="flex flex-shrink-0 items-center"
+      onMouseEnter={openNow}
+      onMouseLeave={scheduleClose}
+    >
+      <button
+        ref={btnRef}
+        type="button"
+        aria-haspopup="true"
+        aria-expanded={open}
+        aria-label={`其余 ${tags.length} 个标签`}
+        title={`其余 ${tags.length} 个标签`}
+        onFocus={openNow}
+        onBlur={scheduleClose}
+        onClick={(event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          if (open) setOpen(false);
+          else openNow();
+        }}
+        className={`inline-flex items-center rounded-md border px-1.5 py-0.5 text-[10px] leading-normal font-medium transition-colors ${
+          open
+            ? "border-accent/60 bg-accent/10 text-accent"
+            : "border-border/60 text-muted hover:border-accent/50 hover:text-accent"
+        }`}
+      >
+        +{tags.length}
+      </button>
+      {open && pos &&
+        createPortal(
+          <div
+            ref={popRef}
+            style={{
+              left: pos.left,
+              top: pos.top,
+              width: pos.width,
+              transform: pos.up ? "translateY(-100%)" : undefined,
+            }}
+            className="fixed z-[80] rounded-lg border border-border bg-popover p-2 shadow-2xl shadow-black/50 ring-1 ring-black/20"
+            onMouseEnter={cancelClose}
+            onMouseLeave={scheduleClose}
+          >
+            <div className="mb-1.5 flex items-center justify-between gap-2 px-0.5">
+              <span className="text-[10px] font-medium text-muted">其余 {tags.length} 个标签</span>
+              {onTagClick ? <span className="text-[10px] text-muted/60">点击筛选</span> : null}
+            </div>
+            <div className="flex max-h-[200px] flex-wrap gap-1 overflow-y-auto">
+              {tags.map((tag) => (
+                <span key={tag} className="flex max-w-full flex-shrink-0 items-center">
+                  <TagChip
+                    tag={tag}
+                    tagObj={tagMap?.get(tag)}
+                    onClick={
+                      onTagClick
+                        ? (name: string) => {
+                            onTagClick(name);
+                            setOpen(false);
+                          }
+                        : undefined
+                    }
+                  />
+                </span>
+              ))}
+            </div>
+          </div>,
+          document.body
+        )}
+    </span>
+  );
+}
+
+/**
  * 标签列表：最多显示 maxLines 行，超出部分折叠成 +N（悬停可看全部）
  * 用真实布局测量，避免不同宽度下折叠数量不一致。
  */
@@ -236,13 +391,7 @@ function TagChips({
         </span>
       ))}
       {hiddenCount > 0 && (
-        <span
-          data-tag-more="1"
-          className="inline-flex flex-shrink-0 items-center rounded-md border border-border/60 px-1.5 py-0.5 text-[10px] leading-normal font-medium text-muted"
-          title={list.slice(shown.length).join(" / ")}
-        >
-          +{hiddenCount}
-        </span>
+        <TagMore tags={list.slice(shown.length)} tagMap={tagMap} onTagClick={onTagClick} />
       )}
     </div>
   );
@@ -556,7 +705,7 @@ const ComicCard = memo(function ComicCard({
   // Grid view
   return (
     <div
-      className={`group relative ${isDragOver ? "drag-over-target" : ""} ${isDragging ? "drag-active" : ""} ${animationIndex !== undefined ? "animate-card-in" : ""} ${isRemoving ? "animate-item-remove" : ""}`}
+      className={`group relative hover:z-30 ${isDragOver ? "drag-over-target" : ""} ${isDragging ? "drag-active" : ""} ${animationIndex !== undefined ? "animate-card-in" : ""} ${isRemoving ? "animate-item-remove" : ""}`}
       style={animationIndex !== undefined ? { animationDelay: `${animationIndex * 40}ms` } : undefined}
       draggable={draggable}
       onContextMenu={handleContextMenu}
@@ -612,7 +761,7 @@ const ComicCard = memo(function ComicCard({
               {isOnlineComicId(comic.id) && comic.description && (
                 <p className="mb-2 line-clamp-2 text-[11px] leading-4 text-muted/70">{comic.description}</p>
               )}
-<TagChips tags={comic.tags} tagMap={tagMap} maxLines={2} className="gap-1.5" />
+<TagChips tags={comic.tags} tagMap={tagMap} maxLines={2} className="gap-1.5" onTagClick={onTagClick} />
             </div>
           </div>
         </div>
@@ -708,7 +857,7 @@ const ComicCard = memo(function ComicCard({
               ) : (
                 <h3 className={`mb-2 text-sm font-medium text-foreground/90 text-balance ${titleMaxLines === 1 ? "truncate" : `line-clamp-${titleMaxLines}`}`}>{comic.title}</h3>
               )}
-              <TagChips tags={comic.tags} tagMap={tagMap} maxLines={2} className="gap-1.5" />
+              <TagChips tags={comic.tags} tagMap={tagMap} maxLines={2} className="gap-1.5" onTagClick={onTagClick} />
             </div>
           </div>
 

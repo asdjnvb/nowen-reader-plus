@@ -214,25 +214,22 @@ export default function TagFilter({
             {mergedTags.map(renderChip)}
           </div>
           {overflowing && (
-            <>
-              <div className="pointer-events-none relative -ml-6 h-8 w-6 shrink-0 bg-gradient-to-l from-background to-transparent" aria-hidden="true" />
-              <button
-                type="button"
-                onClick={cycleMore}
-                aria-expanded={moreState !== "closed"}
-                className={`shrink-0 rounded-lg border border-dashed px-2.5 py-1.5 text-xs font-medium transition-all ${
-                  moreState === "closed"
-                    ? "border-border/60 text-muted hover:text-foreground hover:border-border"
-                    : "border-accent/50 bg-accent/10 text-accent hover:text-foreground"
-                }`}
-              >
-                {moreState === "closed"
-                  ? t.common.more
-                  : moreState === "two"
-                    ? t.tagFilter.showAll
-                    : t.common.collapse}
-              </button>
-            </>
+            <button
+              type="button"
+              onClick={cycleMore}
+              aria-expanded={moreState !== "closed"}
+              className={`shrink-0 rounded-lg border border-dashed px-2.5 py-1.5 text-xs font-medium transition-all ${
+                moreState === "closed"
+                  ? "border-border/60 text-muted hover:text-foreground hover:border-border"
+                  : "border-accent/50 bg-accent/10 text-accent hover:text-foreground"
+              }`}
+            >
+              {moreState === "closed"
+                ? t.common.more
+                : moreState === "two"
+                  ? t.tagFilter.showAll
+                  : t.common.collapse}
+            </button>
           )}
         </div>
       )}
