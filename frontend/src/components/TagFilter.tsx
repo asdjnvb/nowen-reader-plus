@@ -2,10 +2,12 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Tag, Search, X } from "lucide-react";
+import type { FacetItem } from "@/api/facets";
 import { useTranslation } from "@/lib/i18n";
 
 interface TagFilterProps {
-  allTags: string[];
+  /** 当前范围内可选标签及命中作品数，服务端已按数量倒序 */
+  tags: FacetItem[];
   selectedTags: string[];
   onTagToggle: (tag: string) => void;
   onClearAll: () => void;
@@ -43,9 +45,13 @@ const tagActiveColorMap: Record<string, string> = {
 type MoreState = "closed" | "two" | "all";
 
 const TWO_ROW_MAX_HEIGHT = 68; // 两行标签（含行距）的大致高度
+/** 单行最多铺几个标签：大库有几千个标签，全渲染会卡住主线程 */
+const ROW_LIMIT = 24;
+/** 面板 / 搜索结果最多铺几个，其余交给搜索框 */
+const PANEL_LIMIT = 150;
 
 export default function TagFilter({
-  allTags,
+  tags,
   selectedTags,
   onTagToggle,
   onClearAll,
@@ -59,19 +65,22 @@ export default function TagFilter({
   const [moreState, setMoreState] = useState<MoreState>("closed");
   const [overflowing, setOverflowing] = useState(false);
 
-  const tagsKey = allTags.join("\u0001");
+  const tagsKey = tags.map((item) => item.name).join("\u0001");
   const normalizedQuery = searchQuery.trim().toLowerCase();
   const isSearching = normalizedQuery.length > 0;
 
   // 已选标签即使不在当前分类范围内也要保留在列表里（允许筛出空结果），
-  // 并固定排在前面，方便直接点掉。
+  // 并固定排在前面，方便直接点掉；这类标签没有可用数量，按 0 处理。
   const mergedTags = useMemo(() => {
-    const outside = selectedTags.filter((tag) => !allTags.includes(tag));
-    return [...outside, ...allTags];
-  }, [allTags, selectedTags]);
+    const inScope = new Set(tags.map((item) => item.name));
+    const outside: FacetItem[] = selectedTags
+      .filter((tag) => !inScope.has(tag))
+      .map((tag) => ({ name: tag, count: 0 }));
+    return [...outside, ...tags];
+  }, [tags, selectedTags]);
 
   const matchingTags = useMemo(
-    () => mergedTags.filter((tag) => tag.toLowerCase().includes(normalizedQuery)),
+    () => mergedTags.filter((item) => item.name.toLowerCase().includes(normalizedQuery)),
     [mergedTags, normalizedQuery]
   );
 
@@ -80,6 +89,13 @@ export default function TagFilter({
     if (!el) return;
     setOverflowing(el.scrollWidth > el.clientWidth + 1);
   }, []);
+
+  // 被 ROW_LIMIT 截断时即使没有横向溢出，也要给出「更多」入口
+  const rowTags = mergedTags.slice(0, ROW_LIMIT);
+  const truncated = rowTags.length < mergedTags.length;
+  const needsMore = overflowing || truncated;
+  const panelTags = mergedTags.slice(0, PANEL_LIMIT);
+  const searchTags = matchingTags.slice(0, PANEL_LIMIT);
 
   useEffect(() => {
     checkOverflow();
@@ -119,7 +135,8 @@ export default function TagFilter({
     setMoreState((prev) => (prev === "closed" ? "two" : prev === "two" ? "all" : "closed"));
   };
 
-  const renderChip = (tag: string) => {
+  const renderChip = (item: FacetItem) => {
+    const tag = item.name;
     const isActive = selectedTags.includes(tag);
     return (
       <button
@@ -131,6 +148,7 @@ export default function TagFilter({
           onTagToggle(tag);
         }}
         aria-pressed={isActive}
+        title={item.count > 0 ? `${tag}（${item.count}）` : tag}
         className={`shrink-0 rounded-lg border px-3 py-1.5 text-xs font-medium transition-all duration-200 whitespace-nowrap ${
           isActive
             ? tagActiveColorMap[tag] || "bg-accent/15 border-accent/40 text-accent"
@@ -138,6 +156,7 @@ export default function TagFilter({
         }`}
       >
         {tag}
+        {item.count > 0 && <span className="ml-1 text-[10px] opacity-60">{item.count}</span>}
       </button>
     );
   };
@@ -196,9 +215,12 @@ export default function TagFilter({
       {isSearching ? (
         <div className="flex flex-wrap items-center gap-2 max-h-48 overflow-y-auto pr-1" style={{ scrollbarWidth: "thin" }}>
           {allButton}
-          {matchingTags.map(renderChip)}
+          {searchTags.map(renderChip)}
           {matchingTags.length === 0 && (
             <span role="status" className="text-xs text-muted">{t.tagFilter.noMatches}</span>
+          )}
+          {matchingTags.length > searchTags.length && (
+            <span className="px-1 text-[11px] text-muted/70">{t.common.partialResults}</span>
           )}
         </div>
       ) : mergedTags.length === 0 ? (
@@ -211,26 +233,33 @@ export default function TagFilter({
             style={{ scrollbarWidth: "none", msOverflowStyle: "none" }}
           >
             {allButton}
-            {mergedTags.map(renderChip)}
+            {rowTags.map(renderChip)}
           </div>
-          {overflowing && (
-            <button
-              type="button"
-              onClick={cycleMore}
-              aria-expanded={moreState !== "closed"}
-              className={`shrink-0 rounded-lg border border-dashed px-2.5 py-1.5 text-xs font-medium transition-all ${
-                moreState === "closed"
-                  ? "border-border/60 text-muted hover:text-foreground hover:border-border"
-                  : "border-accent/50 bg-accent/10 text-accent hover:text-foreground"
-              }`}
-            >
-              {moreState === "closed"
-                ? t.common.more
-                : moreState === "two"
-                  ? t.tagFilter.showAll
-                  : t.common.collapse}
-            </button>
-          )}
+          {/*
+           * 「更多」按钮始终占位，不需要时只隐藏不可见。
+           * 按需挂载/卸载会让行宽变化，测量结果翻转成「不溢出」，
+           * 按钮消失后又溢出……形成渲染死循环，主线程被占满（鼠标卡顿）。
+           */}
+          <button
+            type="button"
+            onClick={cycleMore}
+            aria-expanded={moreState !== "closed"}
+            aria-hidden={!needsMore}
+            tabIndex={needsMore ? 0 : -1}
+            className={`shrink-0 rounded-lg border border-dashed px-2.5 py-1.5 text-xs font-medium transition-all ${
+              !needsMore ? "invisible" : ""
+            } ${
+              moreState === "closed"
+                ? "border-border/60 text-muted hover:text-foreground hover:border-border"
+                : "border-accent/50 bg-accent/10 text-accent hover:text-foreground"
+            }`}
+          >
+            {moreState === "closed"
+              ? t.common.more
+              : moreState === "two"
+                ? t.tagFilter.showAll
+                : t.common.collapse}
+          </button>
         </div>
       )}
 
@@ -240,7 +269,10 @@ export default function TagFilter({
             className="flex flex-wrap items-center gap-2 overflow-y-auto p-2"
             style={{ maxHeight: moreState === "two" ? TWO_ROW_MAX_HEIGHT : "50vh", scrollbarWidth: "thin" }}
           >
-            {mergedTags.map(renderChip)}
+            {panelTags.map(renderChip)}
+            {panelTags.length < mergedTags.length && (
+              <span className="px-1 text-[11px] text-muted/70">{t.common.partialResults}</span>
+            )}
           </div>
         </div>
       )}

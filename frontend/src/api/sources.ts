@@ -577,3 +577,42 @@ export async function fetchSourceCacheStats(): Promise<SourceCacheStats> {
 export async function clearSourceCache(): Promise<void> {
   await apiClient.delete("/api/sources/cache");
 }
+
+// ── 在线书 → 本地书库导入 ────────────────────────────────────
+
+export interface OnlineImportJob {
+  comicId: string;
+  status: "running" | "done" | "failed" | "cancelled" | string;
+  stage: "fetching" | "merging" | "writing" | "scanning" | "finished" | string;
+  total: number;
+  done: number;
+  failed: number;
+  format: "txt" | "epub" | string;
+  libraryId: string;
+  targetPath: string;
+  newComicId: string;
+  message: string;
+  startedAt: string;
+  updatedAt: string;
+}
+
+export async function startOnlineImport(
+  virtualId: string,
+  options: { libraryId: string; format: "txt" | "epub" },
+): Promise<{ job: OnlineImportJob }> {
+  return apiClient.post<{ job: OnlineImportJob }>(
+    `/api/sources/import/${encodeURIComponent(virtualId)}`,
+    options,
+  );
+}
+
+export async function fetchOnlineImportStatus(virtualId: string): Promise<OnlineImportJob | null> {
+  const response = await apiClient.get<{ job: OnlineImportJob | null }>(
+    `/api/sources/import/${encodeURIComponent(virtualId)}`,
+  );
+  return response.job ?? null;
+}
+
+export async function cancelOnlineImport(virtualId: string): Promise<void> {
+  await apiClient.delete(`/api/sources/import/${encodeURIComponent(virtualId)}`);
+}

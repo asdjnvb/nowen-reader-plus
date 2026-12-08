@@ -772,3 +772,54 @@ func drawSimpleText(img *image.RGBA, text string, cx, cy int, clr color.RGBA) {
 		}
 	}
 }
+
+// GenerateThumbnailFromImage builds a thumbnail from a standalone cover image
+// (Calibre stores it as cover.jpg next to metadata.opf). The cover image takes
+// precedence over the first page of the comic archive.
+func GenerateThumbnailFromImage(imagePath, comicID string) ([]byte, string, float64, error) {
+	coverInfo, coverErr := os.Stat(imagePath)
+
+	// Reuse the cache only when it is at least as new as the cover image. This
+	// lets replacing cover.jpg refresh the thumbnail without a manual cache clear.
+	if resolvedPath, stat, ok := ResolveThumbnailCachePath(comicID); ok && stat != nil {
+		if data, err := os.ReadFile(resolvedPath); err == nil && len(data) > 0 {
+			if coverErr != nil || !stat.ModTime().Before(coverInfo.ModTime()) {
+				return data, ThumbnailMimeType(data), 0, nil
+			}
+		}
+	}
+
+	ch, loaded := thumbnailGen.LoadOrStore(comicID, make(chan struct{}, 1))
+	done := ch.(chan struct{})
+	if loaded {
+		<-done
+		if data, err := os.ReadFile(ThumbnailCachePath(comicID)); err == nil && len(data) > 0 {
+			return data, ThumbnailMimeType(data), 0, nil
+		}
+		return nil, "", 0, fmt.Errorf("thumbnail not found after wait for %s", comicID)
+	}
+	defer func() {
+		close(done)
+		thumbnailGen.Delete(comicID)
+	}()
+
+	pageBuffer, err := os.ReadFile(imagePath)
+	if err != nil {
+		return nil, "", 0, err
+	}
+	if len(pageBuffer) == 0 {
+		return nil, "", 0, fmt.Errorf("empty cover image %s", imagePath)
+	}
+
+	aspectRatio := detectAspectRatio(pageBuffer)
+	thumbnail, thumbMime, err := resizeToWebP(pageBuffer, config.GetThumbnailWidth(), config.GetThumbnailHeight(), 80)
+	if err != nil {
+		return nil, "", 0, err
+	}
+
+	cachePath := ThumbnailCachePath(comicID)
+	if err := EnsureThumbnailParentDir(cachePath); err == nil {
+		_ = os.WriteFile(cachePath, thumbnail, 0644)
+	}
+	return thumbnail, thumbMime, aspectRatio, nil
+}

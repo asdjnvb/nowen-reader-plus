@@ -170,6 +170,9 @@ func writeBackIfNeeded(comicID, filePath string, enabled bool) (bool, string) {
 	if !enabled {
 		return false, ""
 	}
+	if store.IsComicLibraryLocked(comicID) {
+		return false, "书库已锁定，未修改原文件"
+	}
 	updated, err := store.GetComicByID(comicID)
 	if err != nil || updated == nil {
 		return false, "读取入库结果失败"

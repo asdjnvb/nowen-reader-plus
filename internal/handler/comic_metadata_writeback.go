@@ -29,6 +29,10 @@ func (h *ComicHandler) WriteMetadataBack(c *gin.Context) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "No permission to manage this comic"})
 		return
 	}
+	if store.IsLibraryLocked(comic.LibraryID) {
+		c.JSON(http.StatusForbidden, gin.H{"error": "书库已锁定，不会修改原文件"})
+		return
+	}
 
 	resolved, err := service.NewFileResolver().ResolveContentPath(comicID)
 	if err != nil {

@@ -28,6 +28,13 @@ func registerLibraryRoutes(api *gin.RouterGroup) {
 		libraryGroup.POST("/:id/series-layout-snapshots/:snapshotId/restore", library.RestoreSeriesLayoutSnapshot)
 	}
 
+	// 书库显示顺序（独立路径：与 /admin/libraries/:id 并存会在 Gin 路由树里冲突）
+	orderGroup := api.Group("/admin/library-order")
+	orderGroup.Use(middleware.AdminRequired())
+	{
+		orderGroup.PUT("", library.ReorderLibraries)
+	}
+
 	// Accessible libraries for the current user (any logged-in user)
 	accessibleGroup := api.Group("/libraries")
 	accessibleGroup.Use(middleware.AuthRequired())

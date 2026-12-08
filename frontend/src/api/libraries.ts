@@ -11,11 +11,14 @@ const { notifyLibraryAccessChanged } = comicListHook;
 // ============================================================
 
 export type EditionMergeScope = "directory" | "library" | "global";
+export type LibraryLayout = "standard" | "calibre";
 
 export interface Library {
   id: string;
   name: string;
   type: "comic" | "novel" | "mixed";
+  layout?: LibraryLayout;
+  locked?: boolean;
   seriesDepth?: number;
   editionMergeScope?: EditionMergeScope;
   rootPath: string;
@@ -241,6 +244,8 @@ export async function fetchLibraries(): Promise<Library[]> {
 export async function createLibrary(library: {
   name: string;
   type: "comic" | "novel" | "mixed";
+  layout?: LibraryLayout;
+  locked?: boolean;
   seriesDepth?: number;
   editionMergeScope?: EditionMergeScope;
   rootPath?: string;
@@ -266,6 +271,8 @@ export async function updateLibrary(
   updates: Partial<{
     name: string;
     type: "comic" | "novel" | "mixed";
+    layout: LibraryLayout;
+    locked: boolean;
     seriesDepth: number;
     editionMergeScope: EditionMergeScope;
     expectedSourceRevision: string;
@@ -285,6 +292,18 @@ export async function updateLibrary(
   const data = await safeJson<{ library: Library }>(res);
   notifyLibraryAccessChanged();
   return data.library;
+}
+
+// 批量调整书库显示顺序（按传入顺序重排，未列出的追加到末尾，返回重排后的列表）
+export async function reorderLibraries(ids: string[]): Promise<Library[]> {
+  const res = await fetch(apiPath("/api/admin/library-order"), {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ ids }),
+  });
+  const data = await safeJson<{ libraries: Library[] }>(res);
+  notifyLibraryAccessChanged();
+  return data.libraries || [];
 }
 
 export async function previewLibrarySeriesLayout(

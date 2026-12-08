@@ -39,6 +39,11 @@ func deletePhysicalFilesOrAbort(c *gin.Context, comicIDs []string) ([]string, bo
 	var failures []string
 	var hasReadOnlyErr bool
 	for _, cid := range comicIDs {
+		// 锁定书库必须在删除任何文件/记录之前整体拒绝，避免半删除状态。
+		if store.IsComicLibraryLocked(cid) {
+			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "书库已锁定，不会删除原文件"})
+			return nil, false
+		}
 		resolved, resolveErr := service.GlobalFileResolver.ResolveContentPath(cid)
 		if resolveErr != nil || resolved.AbsolutePath == "" {
 			// A missing file is already in the desired state; DB cleanup still proceeds.

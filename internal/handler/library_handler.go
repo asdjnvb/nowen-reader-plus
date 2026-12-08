@@ -104,6 +104,8 @@ func (h *LibraryHandler) CreateLibrary(c *gin.Context) {
 	var req struct {
 		Name              string              `json:"name" binding:"required"`
 		Type              string              `json:"type" binding:"required"`
+		Layout            *string             `json:"layout"`
+		Locked            *bool               `json:"locked"`
 		SeriesDepth       optionalSeriesDepth `json:"seriesDepth"`
 		EditionMergeScope *string             `json:"editionMergeScope"`
 		RootPath          string              `json:"rootPath"`
@@ -136,6 +138,19 @@ func (h *LibraryHandler) CreateLibrary(c *gin.Context) {
 	if req.Type == "novel" && seriesDepth != store.DefaultLibrarySeriesDepth {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Novel libraries only support seriesDepth = 1"})
 		return
+	}
+
+	layout := store.NormalizeLibraryLayout("")
+	if req.Layout != nil {
+		if !store.IsValidLibraryLayout(*req.Layout) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "layout must be standard or calibre"})
+			return
+		}
+		layout = store.NormalizeLibraryLayout(*req.Layout)
+	}
+	// Calibre 书库每本漫画都是独立作品，作品深度不适用。
+	if layout == "calibre" {
+		seriesDepth = store.DefaultLibrarySeriesDepth
 	}
 
 	editionMergeScope := store.EditionMergeScopeDirectory
@@ -213,9 +228,17 @@ func (h *LibraryHandler) CreateLibrary(c *gin.Context) {
 		scanEnabled = *req.ScanEnabled
 	}
 
+	// Calibre 库默认锁定：只读扫描，绝不改动 Calibre 管理的原文件。
+	locked := layout == "calibre"
+	if req.Locked != nil {
+		locked = *req.Locked
+	}
+
 	lib := &model.Library{
 		Name:              req.Name,
 		Type:              req.Type,
+		Layout:            layout,
+		Locked:            locked,
 		SeriesDepth:       seriesDepth,
 		EditionMergeScope: editionMergeScope,
 		RootPath:          rootPath,
@@ -254,6 +277,8 @@ func (h *LibraryHandler) UpdateLibrary(c *gin.Context) {
 	var req struct {
 		Name                   *string             `json:"name"`
 		Type                   *string             `json:"type"`
+		Layout                 *string             `json:"layout"`
+		Locked                 *bool               `json:"locked"`
 		SeriesDepth            optionalSeriesDepth `json:"seriesDepth"`
 		EditionMergeScope      *string             `json:"editionMergeScope"`
 		ExpectedSourceRevision *string             `json:"expectedSourceRevision"`
@@ -278,7 +303,25 @@ func (h *LibraryHandler) UpdateLibrary(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "editionMergeScope must be directory, library, or global"})
 		return
 	}
+	previousLayout := existing.Layout
+	if req.Layout != nil {
+		if !store.IsValidLibraryLayout(*req.Layout) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "layout must be standard or calibre"})
+			return
+		}
+		existing.Layout = store.NormalizeLibraryLayout(*req.Layout)
+		// 切换到 Calibre 时默认锁定；切回标准库时默认解除锁定，除非请求显式指定。
+		if req.Locked == nil && previousLayout != existing.Layout {
+			existing.Locked = existing.Layout == "calibre"
+		}
+	}
+	if req.Locked != nil {
+		existing.Locked = *req.Locked
+	}
 
+	if existing.Layout == "calibre" {
+		existing.SeriesDepth = store.DefaultLibrarySeriesDepth
+	}
 	previousDepth := store.NormalizeSeriesDepth(existing.SeriesDepth)
 	previousType := existing.Type
 
@@ -292,7 +335,7 @@ func (h *LibraryHandler) UpdateLibrary(c *gin.Context) {
 		}
 		existing.Type = *req.Type
 	}
-	if req.SeriesDepth.Set {
+	if req.SeriesDepth.Set && existing.Layout != "calibre" {
 		existing.SeriesDepth = req.SeriesDepth.Value
 	}
 	if req.EditionMergeScope != nil {
@@ -378,6 +421,12 @@ func (h *LibraryHandler) UpdateLibrary(c *gin.Context) {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to apply library series depth update"})
 			return
 		}
+		// 切到 Calibre 后系列投影必须立即清空，哪怕本次同时改了作品深度。
+		if previousLayout != existing.Layout && existing.Layout == "calibre" {
+			if rebuildErr := service.RebuildComicSeriesForLibrary(existing.ID); rebuildErr != nil {
+				log.Printf("[series] clear calibre series after depth update failed: %v", rebuildErr)
+			}
+		}
 		if req.RootPath != nil || req.RootPaths != nil {
 			service.InvalidateAllCaches()
 		}
@@ -391,6 +440,11 @@ func (h *LibraryHandler) UpdateLibrary(c *gin.Context) {
 	if err := store.UpdateLibrary(existing); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to update library"})
 		return
+	}
+	if previousLayout != existing.Layout && existing.Layout == "calibre" {
+		if rebuildErr := service.RebuildComicSeriesForLibrary(existing.ID); rebuildErr != nil {
+			log.Printf("[series] clear calibre series after layout update failed: %v", rebuildErr)
+		}
 	}
 
 	// 路径变更后清理服务端缓存，防止 readerPool/pageListCache 指向旧路径
@@ -554,6 +608,10 @@ func (h *LibraryHandler) ScanLibrary(c *gin.Context) {
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
+	}
+	// 没有增删就没有新的归属冲突，跳过扫描后的所有权校准（它会逐条 stat 文件）。
+	if added == 0 && removed == 0 {
+		c.Set(scanOwnershipSkipKey, true)
 	}
 
 	lib, _ := store.GetLibraryByID(id)
@@ -904,4 +962,30 @@ func validateAndCleanRootPaths(paths []string) []string {
 	}
 
 	return cleaned
+}
+
+// ReorderLibraries 按给定顺序重排书库显示位置。
+// 只传部分 ID 时其余书库追加到末尾，返回重排后的完整列表。
+//
+// PUT /api/admin/library-order
+func (h *LibraryHandler) ReorderLibraries(c *gin.Context) {
+	var body struct {
+		IDs []string `json:"ids"`
+	}
+	if err := c.ShouldBindJSON(&body); err != nil || len(body.IDs) == 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "ids array is required"})
+		return
+	}
+
+	if err := store.ReorderLibraries(body.IDs); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to reorder libraries: " + err.Error()})
+		return
+	}
+
+	libraries, err := store.GetAllLibraries()
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to load libraries"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "libraries": libraries})
 }

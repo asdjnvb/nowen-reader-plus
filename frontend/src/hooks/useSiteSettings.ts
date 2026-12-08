@@ -18,6 +18,8 @@ interface SiteSettings {
   iconVersion: number;
   /** 阅读页压缩的站点级总开关与默认值。 */
   pageCompressEnabled: boolean;
+  /** 是否允许第三方客户端（?client=1）主动请求压缩，独立于网页总开关。 */
+  pageCompressClientEnabled: boolean;
   pageCompressThresholdKB: number;
   pageCompressMaxWidth: number;
   /** 站点默认目标体积（KB），0 表示站点未启用目标体积模式。 */
@@ -38,6 +40,7 @@ const defaultSettings: SiteSettings = {
   metadataProxyEnabled: true,
   iconVersion,
   pageCompressEnabled: true,
+  pageCompressClientEnabled: false,
   pageCompressThresholdKB: 1024,
   pageCompressMaxWidth: 1600,
   pageCompressTargetKB: 0,
@@ -66,6 +69,7 @@ async function fetchSiteSettings(): Promise<SiteSettings> {
       metadataProxyEnabled: data.metadataProxyEnabled ?? true,
       iconVersion: version,
       pageCompressEnabled: data.pageCompressEnabled ?? true,
+      pageCompressClientEnabled: data.pageCompressClientEnabled ?? false,
       pageCompressThresholdKB: data.pageCompressThresholdKB || 1024,
       pageCompressMaxWidth: data.pageCompressMaxWidth || 1600,
       pageCompressTargetKB: data.pageCompressTargetKB || 0,

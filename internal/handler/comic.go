@@ -289,6 +289,10 @@ func (h *ComicHandler) DeleteComic(c *gin.Context) {
 	}
 	if deleteFiles {
 		for _, tid := range targetIDs {
+			if store.IsComicLibraryLocked(tid) {
+				c.JSON(http.StatusForbidden, gin.H{"error": "书库已锁定，不会删除原文件"})
+				return
+			}
 			if resolved, rErr := service.GlobalFileResolver.ResolveContentPath(tid); rErr == nil && resolved.AbsolutePath != "" {
 				pathsToDelete = append(pathsToDelete, struct {
 					comicID  string

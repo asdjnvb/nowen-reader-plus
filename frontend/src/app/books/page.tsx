@@ -103,6 +103,7 @@ function apiToComic(api: ApiComic): Comic {
     categories: api.categories || [],
     filename: api.filename,
     author: api.author || undefined,
+    publisher: api.publisher || undefined,
     type: api.type,
     externalRating: api.externalRating,
     externalRatingMax: api.externalRatingMax,
@@ -348,7 +349,7 @@ export default function BooksPage({ favoritesView = false }: { favoritesView?: b
     return null;
   });
   // 筛选行候选值：标签按分类/原作收窄，原作按分类/标签收窄（服务端计算）。
-  const [facetTags, setFacetTags] = useState<string[]>([]);
+  const [facetTags, setFacetTags] = useState<FacetItem[]>([]);
   const [facetPublishers, setFacetPublishers] = useState<FacetItem[]>([]);
   const [facetsTick, setFacetsTick] = useState(0);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -792,7 +793,7 @@ export default function BooksPage({ favoritesView = false }: { favoritesView?: b
       };
       void fetchLibraryFacets(params, controller.signal)
         .then((facets) => {
-          setFacetTags(facets.tags.map((item) => item.name));
+          setFacetTags(facets.tags);
           setFacetPublishers(facets.publishers);
         })
         .catch(() => {
@@ -906,6 +907,11 @@ export default function BooksPage({ favoritesView = false }: { favoritesView?: b
   // 卡片上的作者：按该作者筛选，同样原地刷新。
   const handleCardAuthorClick = useCallback((author: string) => {
     setAuthorFilter(author.trim());
+  }, []);
+
+  // 卡片上的原作：按该原作筛选，同样原地刷新。
+  const handleCardPublisherClick = useCallback((publisher: string) => {
+    setPublisherFilter(publisher.trim());
   }, []);
 
   // Upload handler
@@ -1472,7 +1478,7 @@ export default function BooksPage({ favoritesView = false }: { favoritesView?: b
             {/* Tag Filter */}
             <div className="mt-1.5">
               <TagFilter
-                allTags={facetTags}
+                tags={facetTags}
                 selectedTags={selectedTags}
                 onTagToggle={handleTagToggle}
                 onClearAll={() => setSelectedTags([])}
@@ -1791,6 +1797,7 @@ export default function BooksPage({ favoritesView = false }: { favoritesView?: b
                       isDragging={dragId === comic.id}
                       tagData={comic.tagData}
                       onAuthorClick={handleCardAuthorClick}
+                      onPublisherClick={handleCardPublisherClick}
                       onTagClick={handleCardTagClick}
                       animationIndex={index < 20 ? index : undefined}
                       isRemoving={removingIds.has(comic.id)}

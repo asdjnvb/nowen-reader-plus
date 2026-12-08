@@ -52,6 +52,7 @@ import {
 } from "lucide-react";
 import { useTranslation, useLocale } from "@/lib/i18n";
 import ForbiddenPage from "@/components/ForbiddenPage";
+import OnlineImportDialog from "@/components/OnlineImportDialog";
 import { useToast } from "@/components/Toast";
 import { MetadataScrapePanel } from "@/components/MetadataScrapePanel";
 import { SimilarComics } from "@/components/Recommendations";
@@ -72,9 +73,13 @@ import { tagFilterHref, authorFilterHref, publisherFilterHref, categoryFilterHre
 import { isOnlineComicId, onlineComicId, onlineInstanceId } from "@/lib/online-id";
 import SourceAlternativesList from "@/components/SourceAlternativesList";
 import {
+  cancelChapterCache,
   fetchAlternativeChapters,
+  fetchChapterCacheStatus,
   fetchOnlineAlternatives,
   fetchOnlineBook,
+  startChapterCache,
+  type ChapterCacheStatus,
   type OnlineBookMeta,
   type SourceHit,
 } from "@/api/sources";
@@ -182,6 +187,15 @@ export default function ComicDetailPage() {
   const [chaptersLoading, setChaptersLoading] = useState(false);
   const alternativesRef = useRef<SourceHit[]>([]);
 
+  // 在线书的离线缓存：书库里的在线书同样可以整本缓存，不必回到在线详情页。
+  const [cacheStatus, setCacheStatus] = useState<ChapterCacheStatus | null>(null);
+  const [cacheBusy, setCacheBusy] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
+  const [cacheTick, setCacheTick] = useState(0);
+
+  // 下载原文件（仅本地书籍）。
+  const [exporting, setExporting] = useState(false);
+
   useEffect(() => {
     alternativesRef.current = alternatives;
   }, [alternatives]);
@@ -199,6 +213,100 @@ export default function ComicDetailPage() {
       cancelled = true;
     };
   }, [isOnline, comicId]);
+
+  // 缓存进度：进入页面先取一次；有任务在跑时每 2 秒刷新，任务结束后停止轮询。
+  useEffect(() => {
+    if (!isOnline || !comicId) return;
+    let cancelled = false;
+    fetchChapterCacheStatus(comicId)
+      .then((status) => {
+        if (!cancelled) setCacheStatus(status);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [isOnline, comicId, cacheTick]);
+
+  useEffect(() => {
+    if (cacheStatus?.job?.status !== "running") return;
+    const timer = window.setInterval(() => setCacheTick((tick) => tick + 1), 2000);
+    return () => window.clearInterval(timer);
+  }, [cacheStatus?.job?.status]);
+
+  const handleCacheAll = useCallback(async () => {
+    if (!comicId || cacheBusy) return;
+    if (!isNovelComic(comic ?? {})) {
+      const confirmed = window.confirm(
+        "漫画全本缓存会下载大量图片，可能占用较多磁盘空间且耗时较长。确定继续吗？",
+      );
+      if (!confirmed) return;
+    }
+    setCacheBusy(true);
+    try {
+      await startChapterCache(comicId, "all");
+      setCacheTick((tick) => tick + 1);
+      toast.success("已开始后台缓存，可继续浏览其它页面");
+    } catch (cacheError) {
+      toast.error(cacheError instanceof Error ? cacheError.message : "启动缓存失败");
+    } finally {
+      setCacheBusy(false);
+    }
+  }, [comicId, cacheBusy, comic, toast]);
+
+  const handleCancelCache = useCallback(async () => {
+    if (!comicId || cacheBusy) return;
+    setCacheBusy(true);
+    try {
+      await cancelChapterCache(comicId);
+      setCacheTick((tick) => tick + 1);
+      toast.success("已取消缓存任务");
+    } catch (cacheError) {
+      toast.error(cacheError instanceof Error ? cacheError.message : "取消失败");
+    } finally {
+      setCacheBusy(false);
+    }
+  }, [comicId, cacheBusy, toast]);
+
+  /**
+   * 下载原文件。先用 1 字节 Range 请求探测权限，
+   * 通过后再交给浏览器直接下载，避免大文件在 JS 里堆成 Blob。
+   */
+  const handleExport = useCallback(
+    async () => {
+      if (!comic?.id || exporting) return;
+      const href = apiPath(`/api/comics/${comic.id}/export?format=original`);
+      setExporting(true);
+      try {
+        const probe = await fetch(href, {
+          credentials: "include",
+          headers: { Range: "bytes=0-0" },
+        });
+        if (!probe.ok && probe.status !== 206) {
+          let message = `下载失败（HTTP ${probe.status}）`;
+          try {
+            const body = await probe.json();
+            if (body?.error) message = body.error;
+          } catch {
+            // 非 JSON 响应，保留默认提示。
+          }
+          toast.error(message);
+          return;
+        }
+        const link = document.createElement("a");
+        link.href = href;
+        link.rel = "noopener";
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+      } catch (exportError) {
+        toast.error(exportError instanceof Error ? exportError.message : "下载失败");
+      } finally {
+        window.setTimeout(() => setExporting(false), 800);
+      }
+    },
+    [comic?.id, exporting, toast],
+  );
 
   /** 只为候选补「最新章节」，列表本身已经先渲染出来了。 */
   const enrichChapters = useCallback(async () => {
@@ -1143,12 +1251,14 @@ export default function ComicDetailPage() {
               )}
             </div>
 
-            {/* Rating — 仅管理员可操作 */}
-            {canManage && (
+            {/* Rating — 星星仅管理员可操作；下载原文件图标在星星右侧 */}
+            {(canManage || !isOnline) && (
             <div>
-              <h3 className="mb-2 text-xs font-medium uppercase tracking-wider text-muted">{t.comicDetail.rating}</h3>
-              <div className="flex gap-1">
-                {[1, 2, 3, 4, 5].map((star) => (
+              {canManage && (
+                <h3 className="mb-2 text-xs font-medium uppercase tracking-wider text-muted">{t.comicDetail.rating}</h3>
+              )}
+              <div className="flex items-center gap-1">
+                {canManage && [1, 2, 3, 4, 5].map((star) => (
                   <button
                     key={star}
                     onClick={() => handleRating(star)}
@@ -1163,6 +1273,18 @@ export default function ComicDetailPage() {
                     />
                   </button>
                 ))}
+                {!isOnline && (
+                  <button
+                    type="button"
+                    onClick={() => void handleExport()}
+                    disabled={exporting}
+                    aria-label="下载原文件"
+                    title="下载原文件"
+                    className="motion-button ml-3 flex h-7 w-7 items-center justify-center rounded-lg border border-border text-muted transition-all hover:border-accent hover:text-accent btn-press disabled:opacity-50"
+                  >
+                    {exporting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
+                  </button>
+                )}
               </div>
             </div>
             )}
@@ -1350,7 +1472,7 @@ export default function ComicDetailPage() {
                         </dd>
                       </div>
                       <div>
-                        <dt className="text-muted/70">章节</dt>
+                        <dt className="text-muted/70">{isNovelComic(comic ?? {}) ? "章节" : "页数"}</dt>
                         <dd className="text-foreground">{comic.pageCount && comic.pageCount > 0 ? comic.pageCount : "--"}</dd>
                       </div>
                       <div>
@@ -1550,7 +1672,7 @@ export default function ComicDetailPage() {
               <div className="surface-card rounded-xl p-3 sm:p-4">
                 <div className="flex items-center gap-1.5 sm:gap-2 text-muted">
                   <BookOpen className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
-                  <span className="text-[11px] sm:text-xs">{t.comicDetail.pages}</span>
+                  <span className="text-[11px] sm:text-xs">{isNovelComic(comic ?? {}) ? t.comicDetail.pages : t.comicDetail.pageCount}</span>
                 </div>
                 <p className="mt-1 text-base sm:text-lg font-semibold text-foreground">{comic.pageCount > 0 ? comic.pageCount : "--"}</p>
               </div>
@@ -1630,6 +1752,78 @@ export default function ComicDetailPage() {
               )}
             </div>
 
+
+            {/* 在线书：离线缓存（整本缓存） */}
+            {isOnline && (
+              <div className="surface-card rounded-xl p-4">
+                <div className="flex flex-wrap items-center gap-2">
+                  <HardDrive className="h-4 w-4 text-accent" />
+                  <h3 className="text-sm font-semibold text-foreground">离线缓存</h3>
+                  <span className="text-xs text-muted">
+                    已缓存 {cacheStatus?.cachedCount ?? 0}
+                    {onlineMeta?.chapterCount ? ` / ${onlineMeta.chapterCount}` : ""} 章
+                  </span>
+                  {(cacheStatus?.job?.status === "running" ||
+                    cacheStatus?.job?.status === "done" ||
+                    cacheStatus?.job?.status === "cancelled" ||
+                    cacheStatus?.job?.status === "failed") && (
+                    <span className="text-xs text-muted">
+                      · {cacheStatus?.job?.kind === "all" ? "全本" : cacheStatus?.job?.kind === "initial" ? "新书预取" : "阅读预取"}{" "}
+                      {cacheStatus?.job?.status === "running"
+                        ? `${cacheStatus.job.done}/${cacheStatus.job.total}`
+                        : cacheStatus?.job?.status === "done"
+                          ? "已完成"
+                          : cacheStatus?.job?.status === "cancelled"
+                            ? "已取消"
+                            : "部分失败"}
+                    </span>
+                  )}
+                </div>
+                {cacheStatus?.job?.status === "running" && cacheStatus.job.total > 0 && (
+                  <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-muted/20">
+                    <div
+                      className="h-full rounded-full bg-accent transition-all"
+                      style={{ width: `${Math.min(100, (cacheStatus.job.done / cacheStatus.job.total) * 100)}%` }}
+                    />
+                  </div>
+                )}
+                <div className="mt-4 flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void handleCacheAll()}
+                    disabled={cacheBusy}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-3 py-1.5 text-xs text-accent-foreground disabled:opacity-40"
+                  >
+                    {cacheBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
+                    缓存全本
+                  </button>
+                  {cacheStatus?.job?.status === "running" && (
+                    <button
+                      type="button"
+                      onClick={() => void handleCancelCache()}
+                      disabled={cacheBusy}
+                      className="rounded-lg border border-border px-3 py-1.5 text-xs text-muted transition hover:border-accent hover:text-accent disabled:opacity-40"
+                    >
+                      取消任务
+                    </button>
+                  )}
+                  {isOnline && isNovelComic(comic ?? {}) && (
+                    <button
+                      type="button"
+                      onClick={() => setImportOpen(true)}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-border px-3 py-1.5 text-xs text-muted transition hover:border-accent hover:text-accent"
+                    >
+                      <HardDrive className="h-3.5 w-3.5" />
+                      导入到本地书库
+                    </button>
+                  )}
+                </div>
+                <p className="mt-2 text-xs leading-5 text-muted/70">
+                  加入书库后自动缓存前 20 章；阅读时会在后台继续缓存当前及后续 20 章。
+                  {!isNovelComic(comic ?? {}) && " 漫画全本缓存会下载大量图片，耗时更久。"}
+                </p>
+              </div>
+            )}
 
             {/* 在线书源：切换书源 */}
             {isOnline && (
@@ -1924,6 +2118,13 @@ export default function ComicDetailPage() {
           </div>
         </>
       )}
+
+      <OnlineImportDialog
+        open={importOpen}
+        virtualId={comicId}
+        bookTitle={comic?.title}
+        onClose={() => setImportOpen(false)}
+      />
     </div>
   );
 }

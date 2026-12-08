@@ -526,9 +526,52 @@ func titleQGrams(s string) []string {
 	return grams
 }
 
+// loadDupSeriesMap 加载 book→series 归属，用于重复检测时把同一系列视为一个整体：
+// 同系列内的多本漫画不互相判重复。系列表不存在或查询失败时返回空表（退化为原有行为）。
+func loadDupSeriesMap() map[string]string {
+	result := make(map[string]string)
+	rows, err := db.Query(`SELECT "comicId", "seriesId" FROM "ComicSeriesItem"`)
+	if err != nil {
+		return result
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var comicID, seriesID string
+		if rows.Scan(&comicID, &seriesID) == nil && seriesID != "" {
+			result[comicID] = seriesID
+		}
+	}
+	return result
+}
+
+// collapseDupSeriesRows 按系列折叠重复候选：同一系列只保留第一本作为代表，
+// 其余归入 absorbed（调用方应标记 used，使其不再单独参与后续检测）。
+// 不属于任何系列的书保持原样，行为不变。
+func collapseDupSeriesRows(arr []dupComicRow, seriesByComic map[string]string) (kept, absorbed []dupComicRow) {
+	if len(seriesByComic) == 0 {
+		return arr, nil
+	}
+	seenSeries := make(map[string]bool, len(arr))
+	for _, c := range arr {
+		sid := seriesByComic[c.ID]
+		if sid == "" {
+			kept = append(kept, c)
+			continue
+		}
+		if seenSeries[sid] {
+			absorbed = append(absorbed, c)
+			continue
+		}
+		seenSeries[sid] = true
+		kept = append(kept, c)
+	}
+	return kept, absorbed
+}
+
 // DetectDuplicates 通过多种策略查找重复漫画。
 // 4 pass 检测：MD5 哈希（SQL GROUP BY）→ 大小+页数（SQL GROUP BY）→ 标准化标题（流式分批哈希）→ 模糊标题匹配（q-gram 倒排索引）。
 // 避免在百万级书库中一次性加载全表或执行 O(N^2) 两两编辑距离对比。
+// 每个 pass 在成组前按系列折叠：同一系列视为整体，系列内不互判重复。
 func DetectDuplicates(comicsDir string, libraryIDs []string, filterLibraryIDs bool) ([]DuplicateGroup, error) {
 	if filterLibraryIDs && len(libraryIDs) == 0 {
 		return []DuplicateGroup{}, nil
@@ -546,6 +589,7 @@ func DetectDuplicates(comicsDir string, libraryIDs []string, filterLibraryIDs bo
 
 	var groups []DuplicateGroup
 	usedIDs := make(map[string]bool)
+	seriesByComic := loadDupSeriesMap()
 
 	// ─── Pass 1: MD5 哈希匹配（SQLite 侧利用 Comic_md5Hash_idx 预筛候选组）───
 	// 排除空值及图片文件夹哨兵值 'folder'（md5Sync 会把图片文件夹标记为 'folder'）。
@@ -591,19 +635,27 @@ func DetectDuplicates(comicsDir string, libraryIDs []string, filterLibraryIDs bo
 
 		for _, h := range hashOrder {
 			arr := hashGroups[h]
-			if len(arr) > 1 {
-				infos := make([]DuplicateComicInfo, 0, len(arr))
-				for _, c := range arr {
-					usedIDs[c.ID] = true
-					infos = append(infos, dupRowToInfo(c))
-				}
-				groups = append(groups, DuplicateGroup{
-					Reason:     "sameFile",
-					Confidence: 100,
-					Details:    fmt.Sprintf("MD5 hash identical (%s)", arr[0].MD5Hash),
-					Comics:     infos,
-				})
+			if len(arr) <= 1 {
+				continue
 			}
+			kept, absorbed := collapseDupSeriesRows(arr, seriesByComic)
+			for _, c := range absorbed {
+				usedIDs[c.ID] = true // 同系列成员随代表一并吸收，不再单独出现在任何组
+			}
+			if len(kept) <= 1 {
+				continue
+			}
+			infos := make([]DuplicateComicInfo, 0, len(kept))
+			for _, c := range kept {
+				usedIDs[c.ID] = true
+				infos = append(infos, dupRowToInfo(c))
+			}
+			groups = append(groups, DuplicateGroup{
+				Reason:     "sameFile",
+				Confidence: 100,
+				Details:    fmt.Sprintf("MD5 hash identical (%s)", kept[0].MD5Hash),
+				Comics:     infos,
+			})
 		}
 	}
 
@@ -661,19 +713,27 @@ func DetectDuplicates(comicsDir string, libraryIDs []string, filterLibraryIDs bo
 
 		for _, k := range spOrder {
 			arr := sizePageGroups[k]
-			if len(arr) > 1 {
-				infos := make([]DuplicateComicInfo, 0, len(arr))
-				for _, c := range arr {
-					usedIDs[c.ID] = true
-					infos = append(infos, dupRowToInfo(c))
-				}
-				groups = append(groups, DuplicateGroup{
-					Reason:     "sameSize",
-					Confidence: 80,
-					Details:    fmt.Sprintf("File size: %d bytes, Pages: %d", arr[0].FileSize, arr[0].PageCount),
-					Comics:     infos,
-				})
+			if len(arr) <= 1 {
+				continue
 			}
+			kept, absorbed := collapseDupSeriesRows(arr, seriesByComic)
+			for _, c := range absorbed {
+				usedIDs[c.ID] = true
+			}
+			if len(kept) <= 1 {
+				continue
+			}
+			infos := make([]DuplicateComicInfo, 0, len(kept))
+			for _, c := range kept {
+				usedIDs[c.ID] = true
+				infos = append(infos, dupRowToInfo(c))
+			}
+			groups = append(groups, DuplicateGroup{
+				Reason:     "sameSize",
+				Confidence: 80,
+				Details:    fmt.Sprintf("File size: %d bytes, Pages: %d", kept[0].FileSize, kept[0].PageCount),
+				Comics:     infos,
+			})
 		}
 	}
 
@@ -769,28 +829,36 @@ func DetectDuplicates(comicsDir string, libraryIDs []string, filterLibraryIDs bo
 			}
 		}
 		for norm, arr := range titleMap {
-			if len(arr) > 1 {
-				sort.Slice(arr, func(i, j int) bool {
-					return arr[i].Title < arr[j].Title || (arr[i].Title == arr[j].Title && arr[i].ID < arr[j].ID)
-				})
-				infos := make([]DuplicateComicInfo, 0, len(arr))
-				authors := make([]string, 0, len(arr))
-				for _, c := range arr {
-					usedIDs[c.ID] = true
-					infos = append(infos, dupRowToInfo(c))
-					authors = append(authors, c.Author)
-				}
-				confidence := 70
-				if hasDuplicateAuthor(authors) {
-					confidence = 85
-				}
-				groups = append(groups, DuplicateGroup{
-					Reason:     "sameName",
-					Confidence: confidence,
-					Details:    fmt.Sprintf("Normalized title: %s", norm),
-					Comics:     infos,
-				})
+			if len(arr) <= 1 {
+				continue
 			}
+			sort.Slice(arr, func(i, j int) bool {
+				return arr[i].Title < arr[j].Title || (arr[i].Title == arr[j].Title && arr[i].ID < arr[j].ID)
+			})
+			kept, absorbed := collapseDupSeriesRows(arr, seriesByComic)
+			for _, c := range absorbed {
+				usedIDs[c.ID] = true
+			}
+			if len(kept) <= 1 {
+				continue
+			}
+			infos := make([]DuplicateComicInfo, 0, len(kept))
+			authors := make([]string, 0, len(kept))
+			for _, c := range kept {
+				usedIDs[c.ID] = true
+				infos = append(infos, dupRowToInfo(c))
+				authors = append(authors, c.Author)
+			}
+			confidence := 70
+			if hasDuplicateAuthor(authors) {
+				confidence = 85
+			}
+			groups = append(groups, DuplicateGroup{
+				Reason:     "sameName",
+				Confidence: confidence,
+				Details:    fmt.Sprintf("Normalized title: %s", norm),
+				Comics:     infos,
+			})
 		}
 	}
 
@@ -810,6 +878,10 @@ func DetectDuplicates(comicsDir string, libraryIDs []string, filterLibraryIDs bo
 
 	linkPair := func(i, j int) {
 		if fuzzyUsed[i] && fuzzyUsed[j] {
+			return
+		}
+		// 同一系列视为整体：系列内两本不相连，避免同系列不同卷被判模糊重复
+		if sid := seriesByComic[fuzzyRefs[i].id]; sid != "" && sid == seriesByComic[fuzzyRefs[j].id] {
 			return
 		}
 		lenA, lenB := fuzzyRefs[i].runeLen, fuzzyRefs[j].runeLen
@@ -899,23 +971,37 @@ func DetectDuplicates(comicsDir string, libraryIDs []string, filterLibraryIDs bo
 			if len(idxs) <= 1 {
 				continue
 			}
-			infos := make([]DuplicateComicInfo, 0, len(idxs))
-			titles := make([]string, 0, len(idxs))
-			authors := make([]string, 0, len(idxs))
+			rows := make([]dupComicRow, 0, len(idxs))
 			for _, idx := range idxs {
 				if c, ok := rowMap[fuzzyRefs[idx].id]; ok {
-					infos = append(infos, dupRowToInfo(c))
-					titles = append(titles, c.Title)
-					authors = append(authors, c.Author)
+					rows = append(rows, c)
 				}
 			}
-			if len(infos) <= 1 {
+			kept, absorbed := collapseDupSeriesRows(rows, seriesByComic)
+			for _, c := range absorbed {
+				usedIDs[c.ID] = true
+			}
+			if len(kept) <= 1 {
 				continue
 			}
+			// 以 kept 的 comicID 回查 normalized 与原始行，重算组内最小相似度
+			normByID := make(map[string]string, len(idxs))
+			for _, idx := range idxs {
+				normByID[fuzzyRefs[idx].id] = fuzzyRefs[idx].normalized
+			}
+			infos := make([]DuplicateComicInfo, 0, len(kept))
+			titles := make([]string, 0, len(kept))
+			authors := make([]string, 0, len(kept))
+			for _, c := range kept {
+				usedIDs[c.ID] = true
+				infos = append(infos, dupRowToInfo(c))
+				titles = append(titles, c.Title)
+				authors = append(authors, c.Author)
+			}
 			minSim := 1.0
-			for a := 0; a < len(idxs); a++ {
-				for b := a + 1; b < len(idxs); b++ {
-					s := titleSimilarity(fuzzyRefs[idxs[a]].normalized, fuzzyRefs[idxs[b]].normalized)
+			for a := 0; a < len(kept); a++ {
+				for b := a + 1; b < len(kept); b++ {
+					s := titleSimilarity(normByID[kept[a].ID], normByID[kept[b].ID])
 					if s < minSim {
 						minSim = s
 					}

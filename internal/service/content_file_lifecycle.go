@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nowen-reader/nowen-reader/internal/archive"
+	"github.com/nowen-reader/nowen-reader/internal/store"
 )
 
 // InvalidateContentFileCaches closes cached archive readers that keep source
@@ -44,6 +45,9 @@ func InvalidateContentFileCaches(comicID, absolutePath string) {
 // sharing violations before returning an error. A missing file is considered
 // successfully removed.
 func RemoveContentFile(comicID, absolutePath string) error {
+	if store.IsComicLibraryLocked(comicID) {
+		return fmt.Errorf("书库已锁定，不会删除原文件")
+	}
 	absolutePath = strings.TrimSpace(absolutePath)
 	if absolutePath == "" {
 		return nil

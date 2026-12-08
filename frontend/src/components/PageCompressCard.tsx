@@ -8,6 +8,8 @@ import { invalidateSiteSettings } from "@/hooks/useSiteSettings";
 /** 站点级的阅读页画质压缩配置（个人覆盖项在阅读器的选项面板里）。 */
 interface PageCompressConfig {
   pageCompressEnabled: boolean;
+  /** 允许第三方客户端用 ?client=1 / X-Nowen-Client: 1 主动请求压缩。 */
+  pageCompressClientEnabled: boolean;
   pageCompressThresholdKB: number;
   pageCompressMaxWidth: number;
   pageCompressQuality: number;
@@ -17,6 +19,7 @@ interface PageCompressConfig {
 
 const DEFAULT_CONFIG: PageCompressConfig = {
   pageCompressEnabled: true,
+  pageCompressClientEnabled: false,
   pageCompressThresholdKB: 1024,
   pageCompressMaxWidth: 1600,
   pageCompressQuality: 75,
@@ -80,6 +83,7 @@ export function PageCompressCard() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           pageCompressEnabled: config.pageCompressEnabled,
+          pageCompressClientEnabled: config.pageCompressClientEnabled,
           pageCompressThresholdKB: config.pageCompressThresholdKB,
           pageCompressMaxWidth: config.pageCompressMaxWidth,
           pageCompressQuality: config.pageCompressQuality,
@@ -142,7 +146,17 @@ export function PageCompressCard() {
           <button type="button" role="switch" aria-label="允许压缩超大页面" aria-checked={config.pageCompressEnabled} onClick={() => update("pageCompressEnabled", !config.pageCompressEnabled)} className={`relative h-6 w-11 shrink-0 rounded-full transition-colors ${config.pageCompressEnabled ? "bg-accent" : "bg-muted/40"}`}><span className={`absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-white transition-transform ${config.pageCompressEnabled ? "translate-x-5" : "translate-x-0"}`} /></button>
         </div>
 
-        {config.pageCompressEnabled && (
+        <div className="mt-5 flex items-center justify-between gap-4 border-t border-border/50 pt-4">
+          <div>
+            <div className="text-sm font-medium text-foreground">允许客户端按需请求压缩</div>
+            <p className="mt-1 text-xs leading-5 text-muted">
+              独立于上面的网页开关。第三方客户端在页面接口带 <code className="rounded bg-muted/10 px-1">?client=1</code>（或请求头 <code className="rounded bg-muted/10 px-1">X-Nowen-Client: 1</code>）并指定 <code className="rounded bg-muted/10 px-1">cz=1</code> 等参数时才生效；关闭后客户端请求一律返回原图。
+            </p>
+          </div>
+          <button type="button" role="switch" aria-label="允许客户端按需请求压缩" aria-checked={config.pageCompressClientEnabled} onClick={() => update("pageCompressClientEnabled", !config.pageCompressClientEnabled)} className={`relative h-6 w-11 shrink-0 rounded-full transition-colors ${config.pageCompressClientEnabled ? "bg-accent" : "bg-muted/40"}`}><span className={`absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-white transition-transform ${config.pageCompressClientEnabled ? "translate-x-5" : "translate-x-0"}`} /></button>
+        </div>
+
+        {(config.pageCompressEnabled || config.pageCompressClientEnabled) && (
           <div className="mt-4 grid gap-4 border-t border-border/50 pt-4 sm:grid-cols-2 xl:grid-cols-4">
             <label className="block text-xs text-muted" htmlFor="page-compress-threshold">
               默认触发阈值（KB）

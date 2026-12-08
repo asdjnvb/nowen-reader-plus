@@ -255,13 +255,18 @@ func enrichNewImportsWithEmbeddedMetadata(items []newComicRow, libraryOf map[str
 		if abs == "" {
 			continue
 		}
-		meta := ReadEmbeddedMetadata(abs)
+		// 本地元数据优先级：Calibre 的 metadata.opf > 包内 ComicInfo.xml / epub OPF。
+		// 没有 opf 时整份改用内部元数据；opf 缺字段时用内部元数据补空字段。
+		// 同一作品目录有多个漫画文件时，扫描器已把卷名拼进标题，这里不覆盖。
+		meta, isCalibre := ResolveImportMetadata(abs)
 		if meta == nil {
 			continue
 		}
 		result[items[i].ID] = meta
 		if title := strings.TrimSpace(meta.Title); title != "" {
-			items[i].Title = title
+			if !isCalibre || !strings.Contains(items[i].Title, title) {
+				items[i].Title = title
+			}
 		}
 	}
 	return result
@@ -632,7 +637,13 @@ func quickSyncDetailed() (added, removed int, addedIDs []string) {
 				complete = false
 				continue
 			}
-			files, walkComplete := walkDirRecursiveWithIndex(lib.ID, rootPath, useFolderComics, ownership, matcher, pathIdx, nil)
+			var files []diskFile
+			var walkComplete bool
+			if ShouldUseCalibreLayout(lib, rootPath) {
+				files, walkComplete = walkCalibreLibrary(lib.ID, rootPath, ownership, matcher, pathIdx)
+			} else {
+				files, walkComplete = walkDirRecursiveWithIndex(lib.ID, rootPath, useFolderComics, ownership, matcher, pathIdx, nil)
+			}
 			if !walkComplete {
 				complete = false
 			}
@@ -1786,7 +1797,14 @@ func SyncLibraryByID(libraryID string) (added, removed int, err error) {
 			scanComplete = false
 			continue
 		}
-		files, walkComplete, skipped := walkDirIncremental(libraryID, rootPath, useFolderComics, ownership, matcher, pathIdx, prevSnapshots, dirSnapshots)
+		var files []diskFile
+		var walkComplete bool
+		var skipped map[string]struct{}
+		if ShouldUseCalibreLayout(*lib, rootPath) {
+			files, walkComplete = walkCalibreLibrary(libraryID, rootPath, ownership, matcher, pathIdx)
+		} else {
+			files, walkComplete, skipped = walkDirIncremental(libraryID, rootPath, useFolderComics, ownership, matcher, pathIdx, prevSnapshots, dirSnapshots)
+		}
 		if !walkComplete {
 			scanComplete = false
 		}

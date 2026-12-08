@@ -20,6 +20,7 @@ const en: Translations = {
     forbiddenDesc: "You do not have permission to access this library content",
     backToShelf: "Back to Shelf",
     noPermissionAction: "No permission to perform this action",
+    partialResults: "Too many options — showing partial results, use search to narrow down",
   },
 
   // Navbar
@@ -100,6 +101,40 @@ const en: Translations = {
     uncategorized: "Uncategorized",
   },
 
+  // Publisher Filter (shown as "原作" in the Chinese UI)
+  publisherFilter: {
+    label: "Publisher",
+    searchPlaceholder: "Search publishers…",
+    outOfScope: "This publisher is outside the current category/tag scope. Click to clear.",
+  },
+
+  // Online book -> local library
+  onlineImport: {
+    button: "Import to library",
+    title: "Import to local library",
+    description: "Merge every chapter into a single file inside the target library, then scan it into the shelf. The online copy is kept.",
+    libraryLabel: "Target library",
+    formatLabel: "File format",
+    formatTxt: "TXT · plain text, widest compatibility",
+    formatEpub: "EPUB · with chapter navigation",
+    start: "Start import",
+    cancelRun: "Cancel import",
+    close: "Close",
+    running: "Importing…",
+    stageFetching: "Fetching chapters",
+    stageMerging: "Merging file",
+    stageWriting: "Writing to library",
+    stageScanning: "Scanning library",
+    done: "Import finished",
+    failed: "Import failed",
+    cancelled: "Cancelled",
+    openResult: "Open book",
+    progressLabel: "Processed",
+    noLibrary: "No writable library: requires manage permission, and must not be a comic library, Calibre layout, or locked.",
+    lockedHint: "Locked",
+    calibreHint: "Calibre layout",
+  },
+
   // Batch Toolbar
   batch: {
     selected: "Selected",
@@ -164,6 +199,7 @@ const en: Translations = {
     statusFinished: "Finished",
     statusClear: "Clear",
     pages: "Chapters",
+    pageCount: "Pages",
     fileSize: "File Size",
     addedAt: "Added",
     readTime: "Read Time",
@@ -724,6 +760,9 @@ const en: Translations = {
     addedAt: "Added",
     keepThis: "Keep",
     deleteThis: "Delete",
+    ignoreGroup: "Ignore group",
+    ignoreThis: "Ignore",
+    restoreIgnored: "Restore ignored",
     close: "Close",
     confirmDelete: "Confirm Delete",
     confirmDeleteMsg: "Are you sure you want to delete \"{title}\"? This will also delete the file on disk and cannot be undone.",
@@ -1239,9 +1278,11 @@ const en: Translations = {
     title: "Tag & Category Manager",
     tagsTab: "Tags",
     categoriesTab: "Categories",
-    searchPlaceholder: "Search tags or categories...",
+    publishersTab: "Publishers",
+    searchPlaceholder: "Search tags, categories or publishers...",
     noTags: "No tags yet",
     noCategories: "No categories yet",
+    noPublishers: "No publishers yet",
     rename: "Rename",
     edit: "Edit",
     merge: "Merge",
@@ -1252,6 +1293,7 @@ const en: Translations = {
     tags: "tags",
     confirmDeleteTag: "Confirm delete tag",
     confirmDeleteCategory: "Confirm delete category",
+    confirmDeletePublisher: "Confirm delete publisher",
     // Pagination
     total: "Total",
     items: "items",
@@ -1271,6 +1313,8 @@ const en: Translations = {
     newTagPlaceholder: "Enter new tag name...",
     create: "Create",
     createSuccess: "Tag created",
+    createPublisher: "New Publisher",
+    newPublisherPlaceholder: "Enter new publisher name...",
     // Search
     noSearchResults: "No matching results",
     // Refresh
@@ -1290,6 +1334,9 @@ const en: Translations = {
     categoriesUnit: "categories",
     confirmBatchDeleteCats: "Confirm delete selected",
     batchDeleteCatsWarning: "This will remove these categories from all comics.",
+    publishersUnit: "publishers",
+    confirmBatchDeletePublishers: "Confirm delete selected",
+    batchDeletePublishersWarning: "This will clear the publisher on all comics, cannot be undone.",
   },
 };
 

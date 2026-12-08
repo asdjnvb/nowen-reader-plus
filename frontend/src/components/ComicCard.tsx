@@ -108,6 +108,8 @@ interface ComicCardProps {
   favoritePending?: boolean;
   /** 书架卡片：点击作者名按该作者筛选（原地筛选，不刷新页面） */
   onAuthorClick?: (author: string) => void;
+  /** 书架卡片：点击原作名按该原作筛选（原地筛选，不刷新页面） */
+  onPublisherClick?: (publisher: string) => void;
   /** 书架卡片：点击标签只看该标签 */
   onTagClick?: (tag: string) => void;
 }
@@ -146,6 +148,42 @@ function TagChip({
   return (
     <span className={chipClass} style={style}>
       {name}
+    </span>
+  );
+}
+
+/**
+ * 原作 chip：样式与普通标签一致，作为标签行的第一个 chip，
+ * 与标签共享「最多两行」的折叠预算（不再单独占一行）。
+ */
+function PublisherChip({
+  publisher,
+  onClick,
+}: {
+  publisher: string;
+  onClick?: (publisher: string) => void;
+}) {
+  const chipClass = "library-book-publisher inline-flex items-center rounded-md px-2 py-0.5 text-[10px] leading-normal font-medium tag-default";
+  if (onClick) {
+    return (
+      <button
+        type="button"
+        className={`tag-chip-link ${chipClass}`}
+        title={publisher}
+        aria-label={`只看原作：${publisher}`}
+        onClick={(event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          onClick(publisher);
+        }}
+      >
+        {publisher}
+      </button>
+    );
+  }
+  return (
+    <span className={chipClass} title={publisher}>
+      {publisher}
     </span>
   );
 }
@@ -305,8 +343,11 @@ function TagMore({
 }
 
 /**
- * 标签列表：最多显示 maxLines 行，超出部分折叠成 +N（悬停可看全部）
- * 用真实布局测量，避免不同宽度下折叠数量不一致。
+ * 标签列表：最多显示 maxLines 行，超出部分折叠成 +N（悬停可看全部）。
+ *
+ * 折叠数量按「真实宽度精确装箱」算：隐藏探针先量出每个 chip 和 +N 的宽度，
+ * 再按 gap 顺序装行，二分出「连 +N 一起还能放下」的最大标签数。
+ * 这样每行都填到极限，不会出现「明明还有空白却已经折叠」。
  */
 function TagChips({
   tags,
@@ -314,79 +355,127 @@ function TagChips({
   maxLines = 2,
   className = "",
   onTagClick,
+  leading,
 }: {
   tags?: string[] | null;
   tagMap?: Map<string, ApiComicTag>;
   maxLines?: number;
   className?: string;
   onTagClick?: (tag: string) => void;
+  /** 固定显示在最前面的 chip（原作），同样计入行数测量，但不会被折叠进 +N */
+  leading?: React.ReactNode;
 }) {
   const list = tags || [];
   const ref = useRef<HTMLDivElement | null>(null);
+  const probeRef = useRef<HTMLDivElement | null>(null);
   const [visible, setVisible] = useState(list.length);
-  const passRef = useRef(0);
-  const widthRef = useRef(-1);
   const tagsKey = list.join("\u0001");
 
-  // 标签集合变化：回到全显，重新测量
+  // 标签集合变化：先全显，等宽度测量给出精确结果再折叠
   useEffect(() => {
-    passRef.current = 0;
     setVisible(list.length);
   }, [tagsKey, list.length]);
 
   useLayoutEffect(() => {
     const el = ref.current;
-    if (!el) return;
+    const probe = probeRef.current;
+    if (!el || !probe) return;
     const total = list.length;
     if (total === 0) return;
-
     const width = Math.round(el.clientWidth);
-    if (widthRef.current !== width) {
-      widthRef.current = width;
-      passRef.current = 0;
-      if (visible !== total) {
-        setVisible(total);
-        return;
-      }
-    }
-    if (passRef.current > 6) return;
+    if (width <= 0) return;
 
-    const chips = Array.from(el.querySelectorAll<HTMLElement>("[data-tag-chip]"));
-    if (chips.length === 0) return;
-    const rowTops: number[] = [];
-    for (const chip of chips) {
-      const top = Math.round(chip.offsetTop);
-      if (!rowTops.includes(top)) rowTops.push(top);
-    }
-    rowTops.sort((a, b) => a - b);
-    const limitTop = rowTops[Math.min(maxLines, rowTops.length) - 1] ?? 0;
-    const fitting = chips.filter((chip) => Math.round(chip.offsetTop) <= limitTop).length;
-    const more = el.querySelector<HTMLElement>("[data-tag-more]");
+    // 探针与容器同宽：chip 上的 max-width:100% 才能解析出和真实布局一致的结果
+    probe.style.width = `${width}px`;
+    const nodes = Array.from(probe.children) as HTMLElement[];
+    if (nodes.length < total + 1) return;
 
-    if (visible < total) {
-      // 已折叠：只有 +N 被挤到下一行时才继续收
-      if (more && Math.round(more.offsetTop) > limitTop) {
-        passRef.current += 1;
-        setVisible(Math.max(1, visible - 1));
+    const gap = parseFloat(getComputedStyle(el).columnGap) || 0;
+    let idx = 0;
+    let leadWidth = 0;
+    if (leading) {
+      leadWidth = nodes[idx].getBoundingClientRect().width;
+      idx += 1;
+    }
+    const chipWidths: number[] = [];
+    for (let i = 0; i < total; i += 1) {
+      chipWidths.push(nodes[idx + i].getBoundingClientRect().width);
+    }
+    const moreWidth = nodes[idx + total].getBoundingClientRect().width;
+
+    // 原作 + 前 k 个标签 + +N 能否塞进 maxLines 行（k === total 时没有 +N）
+    const fits = (k: number): boolean => {
+      const items: number[] = [];
+      if (leading) items.push(leadWidth);
+      for (let i = 0; i < k; i += 1) items.push(chipWidths[i]);
+      if (k < total) items.push(moreWidth);
+      let rows = 1;
+      let used = 0;
+      for (const w of items) {
+        const next = used > 0 ? used + gap + w : w;
+        if (used > 0 && next > width + 0.5) {
+          rows += 1;
+          if (rows > maxLines) return false;
+          used = w;
+        } else {
+          used = next;
+        }
       }
-      return;
+      return true;
+    };
+
+    // fits 对 k 单调递减，二分出「还能放下 +N」的最大标签数：每行填到极限，不留空白
+    let lo = 0;
+    let hi = total;
+    while (lo < hi) {
+      const mid = Math.ceil((lo + hi) / 2);
+      if (fits(mid)) lo = mid;
+      else hi = mid - 1;
     }
-    if (rowTops.length > maxLines) {
-      passRef.current += 1;
-      // 预留一个位置给 +N
-      setVisible(Math.max(1, fitting - 1));
-    }
+    if (visible !== lo) setVisible(lo);
   });
 
-  if (list.length === 0) return null;
+  if (list.length === 0 && !leading) return null;
 
   const shown = list.slice(0, Math.min(visible, list.length));
   const hiddenCount = list.length - shown.length;
 
   return (
     <div ref={ref} className={`flex flex-wrap items-center ${className}`}>
+      {/* 隐藏探针：只用来量每个 chip 与 +N 的真实宽度，绝对定位不参与布局 */}
+      <div
+        ref={probeRef}
+        aria-hidden="true"
+        style={{
+          position: "absolute",
+          top: 0,
+          left: 0,
+          display: "flex",
+          flexWrap: "nowrap",
+          gap: 0,
+          height: "auto",
+          overflow: "hidden",
+          visibility: "hidden",
+          pointerEvents: "none",
+        }}
+      >
+        {leading ? <span className="flex max-w-full flex-shrink-0 items-center">{leading}</span> : null}
+        {list.map((tag) => (
+          <span key={tag} className="flex max-w-full flex-shrink-0 items-center">
+            <TagChip tag={tag} tagObj={tagMap?.get(tag)} />
+          </span>
+        ))}
+        <span className="flex flex-shrink-0 items-center">
+          <span className="inline-flex items-center rounded-md border px-1.5 py-0.5 text-[10px] leading-normal font-medium">+{Math.max(list.length, 1)}</span>
+        </span>
+      </div>
+      {leading ? (
+        <span className="flex max-w-full flex-shrink-0 items-center">
+          {leading}
+        </span>
+      ) : null}
       {shown.map((tag) => (
-        <span key={tag} data-tag-chip="1" className="flex max-w-full flex-shrink-0 items-center">
+        <span key={tag} className="flex max-w-full flex-shrink-0 items-center">
           <TagChip tag={tag} tagObj={tagMap?.get(tag)} onClick={onTagClick} />
         </span>
       ))}
@@ -425,6 +514,7 @@ const ComicCard = memo(function ComicCard({
   onToggleFavorite,
   favoritePending = false,
   onAuthorClick,
+  onPublisherClick,
   onTagClick,
 }: ComicCardProps) {
 
@@ -639,6 +729,7 @@ const ComicCard = memo(function ComicCard({
     const unit = state.unit === "item" ? t.comicCard.itemUnit : state.unit === "chapter" ? (t.continueReading.chapterUnit || t.continueReading.chapter) : t.continueReading.pageUnit;
     const progressLabel = state.finished ? t.home.statusFinished : !state.started ? t.dashboard.unread : `${state.progress}%`;
     const sizeLabel = state.total > 0 ? `${state.total} ${unit}` : "";
+    const publisher = (comic.publisher || "").trim();
     const metadata = [comic.author, sizeLabel].filter(Boolean).join(" · ");
     const favoriteLabel = comic.isFavorite ? (t.contextMenu?.unfavorite || t.batch.unfavorite) : (t.contextMenu?.favorite || t.batch.favorite);
     const cover = <>
@@ -688,10 +779,17 @@ const ComicCard = memo(function ComicCard({
         {comic.author && sizeLabel ? <span aria-hidden="true"> · </span> : null}
         {sizeLabel}
       </p>
-      {!hideMeta && !compact && ((comic.tags?.length ?? 0) > 0 || (comic.rating ?? 0) > 0 || comic.externalRating != null) && <div className="library-book-extra">
+      {!hideMeta && !compact && (publisher !== "" || (comic.tags?.length ?? 0) > 0 || (comic.rating ?? 0) > 0 || comic.externalRating != null) && <div className="library-book-extra">
         {(comic.rating ?? 0) > 0 && <span className="library-book-rating text-amber-400" title={`${t.comicDetail.rating}: ${comic.rating}`}><Star size={11} fill="currentColor" />{comic.rating}</span>}
         {comic.externalRating != null && <span className="library-book-rating text-blue-400" title={`${t.comicDetail.externalRating}: ${comic.externalRating}${comic.externalRatingMax ? `/${comic.externalRatingMax}` : ""} · ${comic.externalRatingSource || ""}`}><Globe size={11} />{comic.externalRating}</span>}
-        <TagChips tags={comic.tags} tagMap={tagMap} maxLines={2} className="library-book-tags" onTagClick={onTagClick} />
+        <TagChips
+          tags={comic.tags}
+          tagMap={tagMap}
+          maxLines={2}
+          className="library-book-tags"
+          onTagClick={onTagClick}
+          leading={publisher !== "" ? <PublisherChip publisher={publisher} onClick={onPublisherClick} /> : undefined}
+        />
       </div>}
       {batchMode ? <button type="button" className="library-select-target" aria-label={`${t.comicCard.select} ${comic.title}`} aria-pressed={Boolean(isSelected)} onClick={handleClick}>
         <span className="library-select-check" aria-hidden="true">{isSelected && <Check size={16} />}</span>

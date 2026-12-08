@@ -153,6 +153,9 @@ func runDirectoryOrganizeAction(batchID string, ids []string, rule *config.Direc
 }
 
 func applyDirectoryMovePlan(batchID, comicID, oldRel, targetRel, sourceAbs, scanRoot string, dryRun bool, plan directoryOrganizePlan) (bool, error) {
+	if store.IsComicLibraryLocked(comicID) {
+		return false, fmt.Errorf("书库已锁定，不会移动原文件")
+	}
 	if sameSlashPath(oldRel, targetRel) {
 		return false, nil
 	}
@@ -224,6 +227,9 @@ func applyDirectoryMovePlan(batchID, comicID, oldRel, targetRel, sourceAbs, scan
 }
 
 func applyDirectoryHardlinkPlan(batchID, comicID, oldRel, targetRel, sourceAbs, targetRoot string, dryRun bool, plan directoryOrganizePlan) (bool, error) {
+	if store.IsComicLibraryLocked(comicID) {
+		return false, fmt.Errorf("书库已锁定，不会移动原文件")
+	}
 	if strings.TrimSpace(targetRoot) == "" {
 		return false, fmt.Errorf("hardlink target directory is empty")
 	}

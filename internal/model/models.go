@@ -54,6 +54,8 @@ type Library struct {
 	ID                string     `json:"id"`
 	Name              string     `json:"name"`
 	Type              string     `json:"type"` // "comic" | "novel" | "mixed"
+	Layout            string     `json:"layout"` // "standard" | "calibre"
+	Locked            bool       `json:"locked"` // 只读锁：禁止写回/移动/删除原文件
 	SeriesDepth       int        `json:"seriesDepth"`
 	EditionMergeScope string     `json:"editionMergeScope"` // "directory" | "library" | "global"
 	RootPath          string     `json:"rootPath"`

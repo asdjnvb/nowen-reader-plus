@@ -14,6 +14,7 @@ import {
   ChevronUp,
   Calendar,
   Database,
+  Download,
   Eye,
   FileText,
   Globe,
@@ -121,6 +122,63 @@ export default function SeriesDetailPage() {
   const [deleteConfirmMode, setDeleteConfirmMode] = useState<"series" | "chapters" | null>(null);
   const [deleteFilesOption, setDeleteFilesOption] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  // 下载整部：选择需要下载的阅读单元
+  const [showDownload, setShowDownload] = useState(false);
+  const [downloadIds, setDownloadIds] = useState<Set<string>>(new Set());
+  const [downloadingIds, setDownloadingIds] = useState<Set<string>>(new Set());
+
+  const triggerDownload = useCallback((comicId: string) => {
+    const href = apiPath(`/api/comics/${comicId}/export?format=original`);
+    const link = document.createElement("a");
+    link.href = href;
+    link.rel = "noopener";
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+  }, []);
+
+  const openDownload = useCallback(() => {
+    if (!detail) return;
+    const items = [...detail.unsectioned, ...detail.sections.flatMap((section) => section.items)];
+    setDownloadIds(new Set(items.map((item) => item.comic.id)));
+    setShowDownload(true);
+  }, [detail]);
+
+  const runDownload = useCallback(async () => {
+    const ids = Array.from(downloadIds);
+    if (ids.length === 0 || downloadingIds.size > 0) return;
+    // 先探测第一个：无下载权限时给出明确提示
+    const href = apiPath(`/api/comics/${ids[0]}/export?format=original`);
+    try {
+      const probe = await fetch(href, {
+        credentials: "include",
+        headers: { Range: "bytes=0-0" },
+      });
+      if (!probe.ok && probe.status !== 206) {
+        let message = `下载失败（HTTP ${probe.status}）`;
+        try {
+          const body = await probe.json();
+          if (body?.error) message = body.error;
+        } catch {
+          // 非 JSON 响应，保留默认提示
+        }
+        toast.error(message);
+        return;
+      }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "下载失败");
+      return;
+    }
+    setDownloadingIds(new Set(ids));
+    // 逐个触发浏览器下载，间隔 250ms，避免被浏览器合并/拦截
+    ids.forEach((comicId, index) => {
+      window.setTimeout(() => triggerDownload(comicId), index * 250);
+    });
+    window.setTimeout(() => {
+      setDownloadingIds(new Set());
+      setShowDownload(false);
+    }, ids.length * 250 + 500);
+  }, [downloadIds, downloadingIds, toast, triggerDownload]);
 
   const load = useCallback(async () => {
     if (!id) return;
@@ -666,6 +724,7 @@ export default function SeriesDetailPage() {
                 {isAdmin && <button onClick={() => setShowScraper(true)} className="flex h-10 items-center gap-2 rounded-xl border border-border px-4 text-sm text-foreground hover:bg-background"><Sparkles className="h-4 w-4 text-purple-400" />刮削元数据</button>}
                 {series.canManage && <button onClick={toggleLock} disabled={busy} className="flex h-10 items-center gap-2 rounded-xl border border-border px-4 text-sm text-muted hover:text-foreground">{series.manualLocked ? <Unlock className="h-4 w-4" /> : <Lock className="h-4 w-4" />}{series.manualLocked ? "恢复自动" : "锁定结构"}</button>}
                 {series.canManage && <button onClick={handleRedetect} disabled={busy || series.manualLocked} className="flex h-10 items-center gap-2 rounded-xl border border-border px-4 text-sm text-muted hover:text-foreground disabled:opacity-40"><RefreshCw className={`h-4 w-4 ${busy ? "animate-spin" : ""}`} />重新识别</button>}
+                <button onClick={openDownload} disabled={allItems.length === 0} className="flex h-10 items-center gap-2 rounded-xl border border-border px-4 text-sm text-foreground hover:bg-background disabled:opacity-40"><Download className="h-4 w-4" />下载整部</button>
               </div>
 
               <div className="mt-5 max-w-3xl border-t border-border/50 pt-4">
@@ -1161,6 +1220,147 @@ export default function SeriesDetailPage() {
           </div>
         </>
       )}
+
+      {showDownload && (
+        <>
+          <div
+            className="fixed inset-0 z-[70] bg-black/60 backdrop-blur-sm animate-backdrop-in"
+            onClick={() => {
+              if (downloadingIds.size === 0) setShowDownload(false);
+            }}
+          />
+          <div className="fixed left-1/2 top-1/2 z-[70] flex w-[calc(100%-2rem)] max-w-2xl -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-2xl border border-border bg-card shadow-2xl animate-modal-in" style={{ maxHeight: "85vh" }}>
+            <div className="flex items-center justify-between border-b border-border px-5 py-3.5">
+              <div className="flex items-center gap-2">
+                <Download className="h-4 w-4 text-accent" />
+                <h3 className="text-base font-semibold text-foreground">下载整部 · {series.title}</h3>
+              </div>
+              <button
+                onClick={() => { if (downloadingIds.size === 0) setShowDownload(false); }}
+                className="flex h-8 w-8 items-center justify-center rounded-lg text-muted hover:bg-card-hover"
+                title="关闭"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="flex items-center justify-between border-b border-border/50 px-5 py-2.5">
+              <span className="text-xs text-muted">共 {allItems.length} 个阅读单元 · 已选 {downloadIds.size} 个</span>
+              <div className="flex gap-2">
+                <button
+                  onClick={() => setDownloadIds(new Set(allItems.map((item) => item.comic.id)))}
+                  className="rounded-md px-2 py-1 text-xs text-accent hover:bg-accent/10"
+                >全选</button>
+                <button
+                  onClick={() => setDownloadIds(new Set())}
+                  className="rounded-md px-2 py-1 text-xs text-muted hover:text-foreground"
+                >全不选</button>
+              </div>
+            </div>
+
+            <div className="flex-1 overflow-y-auto px-5 py-3">
+              {detail && (
+                <>
+                  {detail.sections.map((section) => (
+                    <div key={section.id} className="mb-4">
+                      <p className="mb-1.5 text-xs font-medium uppercase tracking-wider text-muted">{section.title}</p>
+                      <div className="space-y-1">
+                        {section.items.map((item) => {
+                          const selected = downloadIds.has(item.comic.id);
+                          const downloading = downloadingIds.has(item.comic.id);
+                          return (
+                            <label
+                              key={item.comic.id}
+                              className={`flex cursor-pointer items-center gap-3 rounded-lg border px-3 py-2 transition-colors ${selected ? "border-accent/40 bg-accent/5" : "border-border/50 hover:bg-card/80"}`}
+                              onClick={() => {
+                                if (downloadingIds.size > 0) return;
+                                setDownloadIds((prev) => {
+                                  const next = new Set(prev);
+                                  if (next.has(item.comic.id)) next.delete(item.comic.id);
+                                  else next.add(item.comic.id);
+                                  return next;
+                                });
+                              }}
+                            >
+                              <CheckSquare className={`h-4 w-4 shrink-0 ${selected ? "text-accent" : "text-muted/40"}`} />
+                              {item.comic.coverUrl ? (
+                                <img src={item.comic.coverUrl} alt="" className="h-10 w-8 shrink-0 rounded object-cover" />
+                              ) : (
+                                <div className="flex h-10 w-8 shrink-0 items-center justify-center rounded bg-background"><BookOpen className="h-4 w-4 text-muted/30" /></div>
+                              )}
+                              <span className="min-w-0 flex-1 truncate text-sm text-foreground">{item.displayLabel || item.comic.title}</span>
+                              <span className="shrink-0 text-xs text-muted">{formatFileSize(item.comic.fileSize || 0)}</span>
+                              {downloading && <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-accent" />}
+                            </label>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ))}
+                  {detail.unsectioned.length > 0 && (
+                    <div className="mb-2">
+                      {detail.sections.length > 0 && <p className="mb-1.5 text-xs font-medium uppercase tracking-wider text-muted">未分季</p>}
+                      <div className="space-y-1">
+                        {detail.unsectioned.map((item) => {
+                          const selected = downloadIds.has(item.comic.id);
+                          const downloading = downloadingIds.has(item.comic.id);
+                          return (
+                            <label
+                              key={item.comic.id}
+                              className={`flex cursor-pointer items-center gap-3 rounded-lg border px-3 py-2 transition-colors ${selected ? "border-accent/40 bg-accent/5" : "border-border/50 hover:bg-card/80"}`}
+                              onClick={() => {
+                                if (downloadingIds.size > 0) return;
+                                setDownloadIds((prev) => {
+                                  const next = new Set(prev);
+                                  if (next.has(item.comic.id)) next.delete(item.comic.id);
+                                  else next.add(item.comic.id);
+                                  return next;
+                                });
+                              }}
+                            >
+                              <CheckSquare className={`h-4 w-4 shrink-0 ${selected ? "text-accent" : "text-muted/40"}`} />
+                              {item.comic.coverUrl ? (
+                                <img src={item.comic.coverUrl} alt="" className="h-10 w-8 shrink-0 rounded object-cover" />
+                              ) : (
+                                <div className="flex h-10 w-8 shrink-0 items-center justify-center rounded bg-background"><BookOpen className="h-4 w-4 text-muted/30" /></div>
+                              )}
+                              <span className="min-w-0 flex-1 truncate text-sm text-foreground">{item.displayLabel || item.comic.title}</span>
+                              <span className="shrink-0 text-xs text-muted">{formatFileSize(item.comic.fileSize || 0)}</span>
+                              {downloading && <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-accent" />}
+                            </label>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+
+            <div className="flex items-center justify-between border-t border-border px-5 py-3.5">
+              <span className="text-xs text-muted">下载为原文件，多个文件将依次保存到浏览器下载目录</span>
+              <div className="flex gap-3">
+                <button
+                  type="button"
+                  disabled={downloadingIds.size > 0}
+                  onClick={() => setShowDownload(false)}
+                  className="rounded-lg bg-card px-4 py-2 text-sm text-foreground disabled:opacity-50"
+                >取消</button>
+                <button
+                  type="button"
+                  disabled={downloadIds.size === 0 || downloadingIds.size > 0}
+                  onClick={() => void runDownload()}
+                  className="flex items-center gap-1.5 rounded-lg bg-accent px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
+                >
+                  {downloadingIds.size > 0 ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
+                  {downloadingIds.size > 0 ? "下载中..." : `下载选中 (${downloadIds.size})`}
+                </button>
+              </div>
+            </div>
+          </div>
+        </>
+      )}
+
     </main>
   );
 }

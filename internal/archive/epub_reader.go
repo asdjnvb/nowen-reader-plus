@@ -1614,6 +1614,12 @@ func ExtractEpubOPFMetadata(filePath string) (*EpubOPFMetadata, error) {
 	}
 
 	// 解析 OPF
+	return ParseOPFMetadata(opfData)
+}
+
+// ParseOPFMetadata parses a standalone OPF document (for example Calibre's
+// metadata.opf next to a book) or the OPF payload extracted from an EPUB.
+func ParseOPFMetadata(opfData []byte) (*EpubOPFMetadata, error) {
 	var pkg opfPackage
 	if err := xml.Unmarshal(opfData, &pkg); err != nil {
 		return nil, fmt.Errorf("parse OPF: %w", err)

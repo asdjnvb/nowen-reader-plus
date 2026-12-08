@@ -104,6 +104,12 @@ func rebuildComicSeriesForLibraryLocked(libraryID string) error {
 	if err != nil {
 		return err
 	}
+	// Calibre libraries keep every comic as an independent work: no folders
+	// are folded into series or sections. Clear stale relationships as well.
+	if lib != nil && store.NormalizeLibraryLayout(lib.Layout) == "calibre" {
+		return store.ClearComicSeriesForLibrary(libraryID)
+	}
+
 	seriesDepth := store.DefaultLibrarySeriesDepth
 	if lib != nil {
 		seriesDepth = store.NormalizeSeriesDepth(lib.SeriesDepth)

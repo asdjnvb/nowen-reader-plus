@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
   AlertTriangle,
@@ -231,6 +231,137 @@ function VerifyReport({ result }: { result: VerifyResult }) {
   );
 }
 
+interface SourceEditorSectionProps {
+  /** 空串表示新增，非空是正在编辑的书源 id。 */
+  editingId: string;
+  initial: FormState;
+  saving: boolean;
+  onSubmit: (form: FormState) => void;
+  onCancel: () => void;
+}
+
+/**
+ * 书源编辑表单。
+ *
+ * form 状态刻意留在组件内部：书源 JSON 动辄几百 KB，受控 textarea 每敲一个字都会
+ * 重渲染。以前这份状态挂在面板上，连带 100 多个书源的分组列表一起重算，输入明显卡；
+ * 状态下沉之后按键只重渲染这一个表单。
+ */
+function SourceEditorSection({ editingId, initial, saving, onSubmit, onCancel }: SourceEditorSectionProps) {
+  const [form, setForm] = useState<FormState>(initial);
+  const rootRef = useRef<HTMLElement>(null);
+
+  // 列表很长，点「编辑」后表单可能落在视口外；挂载时滚到最近的位置。
+  useEffect(() => {
+    rootRef.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }, []);
+
+  const updateForm = <K extends keyof FormState>(key: K, value: FormState[K]) => {
+    setForm((current) => ({ ...current, [key]: value }));
+  };
+
+  return (
+    <section ref={rootRef} className="rounded-lg border border-accent/50 bg-card p-5">
+      <div className="flex items-center justify-between gap-3">
+        <h3 className="text-sm font-semibold text-foreground">{editingId ? "编辑书源" : "新增书源"}</h3>
+        <button
+          type="button"
+          onClick={onCancel}
+          aria-label="关闭编辑"
+          className="flex h-8 w-8 items-center justify-center rounded-lg text-muted transition-colors hover:bg-card-hover hover:text-foreground"
+        >
+          <X className="h-4 w-4" />
+        </button>
+      </div>
+
+      <div className="mt-4 grid gap-4 sm:grid-cols-2">
+        <label className="text-sm text-foreground">
+          名称
+          <input
+            value={form.name}
+            onChange={(event) => updateForm("name", event.target.value)}
+            placeholder="例如：我的书源"
+            className="mt-2 h-10 w-full rounded-lg border border-border bg-background px-3 text-sm outline-none focus:border-accent"
+          />
+        </label>
+        <label className="text-sm text-foreground">
+          书源地址（bookSourceUrl）
+          <input
+            value={form.baseUrl}
+            onChange={(event) => updateForm("baseUrl", event.target.value)}
+            placeholder="https://example.com"
+            className="mt-2 h-10 w-full rounded-lg border border-border bg-background px-3 text-sm outline-none focus:border-accent"
+          />
+        </label>
+      </div>
+
+      <div className="mt-5 grid gap-5 sm:grid-cols-2">
+        <Toggle
+          checked={form.enabled}
+          onChange={(value) => updateForm("enabled", value)}
+          label="启用"
+          description="停用后普通用户无法搜索或阅读该书源。"
+        />
+        <Toggle
+          checked={form.adult}
+          onChange={(value) => updateForm("adult", value)}
+          label="成人向书源"
+          description="需要同时在「元数据与翻译」里开启成人向来源开关。"
+        />
+      </div>
+
+      <label className="mt-5 block text-sm text-foreground">
+        分组
+        <input
+          value={form.group}
+          onChange={(event) => updateForm("group", event.target.value)}
+          placeholder="例如：玄幻、都市；留空表示未分组"
+          list="source-group-options"
+          className="mt-2 h-10 w-full rounded-lg border border-border bg-background px-3 text-sm outline-none focus:border-accent"
+        />
+        <span className="mt-1 block text-xs text-muted">
+          搜索和发现页可按分组筛选书源；校验失败的书源会自动归入「校验失败」分组。
+        </span>
+      </label>
+
+      <div className="mt-5 border-t border-border/50 pt-4">
+        <h4 className="text-sm font-medium text-foreground">书源 JSON</h4>
+        <p className="mt-1 text-xs leading-5 text-muted">
+          粘贴开源阅读 3.0 书源 JSON（含 searchUrl、ruleSearch、ruleToc、ruleContent 等字段）。
+        </p>
+        <textarea
+          value={form.sourceJson}
+          onChange={(event) => updateForm("sourceJson", event.target.value)}
+          placeholder={'{"bookSourceName":"...","bookSourceUrl":"...","bookSourceType":0,"enabled":true,"searchUrl":"...","ruleSearch":{...},"ruleToc":{...},"ruleContent":{...}}'}
+          rows={8}
+          spellCheck={false}
+          autoComplete="off"
+          className="mt-3 w-full rounded-lg border border-border bg-background px-3 py-2 font-mono text-xs text-foreground outline-none focus:border-accent"
+        />
+      </div>
+
+      <div className="mt-5 flex justify-end gap-2">
+        <button
+          type="button"
+          onClick={onCancel}
+          className="inline-flex min-h-10 items-center rounded-lg px-4 text-sm text-muted transition-colors hover:bg-card-hover hover:text-foreground"
+        >
+          取消
+        </button>
+        <button
+          type="button"
+          disabled={saving}
+          onClick={() => onSubmit(form)}
+          className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-accent px-4 text-sm font-medium text-white transition-colors hover:bg-accent/90 disabled:opacity-40"
+        >
+          {saving ? <RefreshCw className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />}
+          保存书源
+        </button>
+      </div>
+    </section>
+  );
+}
+
 export function SourceManagementPanel() {
   const toast = useToast();
   const siteSettings = useSiteSettings();
@@ -240,8 +371,9 @@ export function SourceManagementPanel() {
   const [providers, setProviders] = useState<SourceDescriptor[]>([]);
   const [cacheStats, setCacheStats] = useState<SourceCacheStats | null>(null);
   const [cacheBusy, setCacheBusy] = useState(false);
-  const [editingId, setEditingId] = useState<string | null>(null);
-  const [form, setForm] = useState<FormState>(EMPTY_FORM);
+  /** 正在编辑的书源：id 为空串表示新增。表单状态放在 SourceEditorSection 里，
+   *  这里只保留「打开哪一份」，避免按键时整页重渲染。 */
+  const [editor, setEditor] = useState<{ id: string; initial: FormState } | null>(null);
   const [saving, setSaving] = useState(false);
   const [deleteId, setDeleteId] = useState<string | null>(null);
   const [testId, setTestId] = useState<string | null>(null);
@@ -315,6 +447,22 @@ export function SourceManagementPanel() {
     }
   }, [toast]);
 
+  /**
+   * 局部改一条书源。
+   *
+   * 分组、启停这类操作以前是「改完再 load()」：一次要重新拉上百个源的完整
+   * legado JSON（近 1MB）、再整页重渲染，鼠标都能卡住。其实服务器已经改好了，
+   * 只把内存里那一条改掉就够。
+   */
+  const patchInstance = useCallback((id: string, mutate: (item: SourceInstance) => SourceInstance) => {
+    setInstances((current) => current.map((item) => (item.id === id ? mutate(item) : item)));
+  }, []);
+
+  /** 整组改（整组启停 / 整组移出）：按分组名批量改本地状态。 */
+  const patchInstancesByGroup = useCallback((group: string, mutate: (item: SourceInstance) => SourceInstance) => {
+    setInstances((current) => current.map((item) => ((item.group || "") === group ? mutate(item) : item)));
+  }, []);
+
   useEffect(() => {
     void load();
   }, [load]);
@@ -345,8 +493,8 @@ export function SourceManagementPanel() {
     setGroupBusy(name);
     try {
       const result = await setGroupEnabled(name, nextEnabled);
+      patchInstancesByGroup(name, (item) => ({ ...item, enabled: nextEnabled }));
       toast.success(`分组「${name}」已${nextEnabled ? "启用" : "停用"} ${result.updated} 个书源`);
-      await load();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "操作失败");
     } finally {
@@ -393,8 +541,8 @@ export function SourceManagementPanel() {
     try {
       await setGroupEnabled(name, true);
       const result = await clearSourceGroup(name);
+      patchInstancesByGroup(name, (item) => ({ ...item, enabled: true, group: "" }));
       toast.success(`已恢复 ${result.updated} 个书源`);
-      await load();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "恢复失败");
     } finally {
@@ -407,7 +555,7 @@ export function SourceManagementPanel() {
     try {
       await resetSourceHealth(row.instanceId);
       toast.success(`已重置「${row.name}」的健康记录，下次搜索会重新尝试`);
-      await load();
+      setHealth(await fetchSourceHealth().catch(() => health));
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "重置失败");
     } finally {
@@ -420,8 +568,8 @@ export function SourceManagementPanel() {
     setToggleBusyId(instance.id);
     try {
       await setSourceEnabled(instance.id, !instance.enabled);
+      patchInstance(instance.id, (item) => ({ ...item, enabled: !instance.enabled }));
       toast.success(`「${instance.name}」已${instance.enabled ? "停用" : "启用"}`);
-      await load();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "操作失败");
     } finally {
@@ -474,8 +622,8 @@ export function SourceManagementPanel() {
     }
     try {
       await setSourceGroup(instance.id, target);
+      patchInstance(instance.id, (item) => ({ ...item, group: target }));
       toast.success(target ? `「${instance.name}」已归入分组「${target}」` : `「${instance.name}」已取消分组`);
-      await load();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "设置分组失败");
     }
@@ -502,37 +650,33 @@ export function SourceManagementPanel() {
 
   const openNew = () => {
     setTab("list");
-    setEditingId("");
-    setForm({ ...EMPTY_FORM });
+    setEditor({ id: "", initial: { ...EMPTY_FORM } });
     setDeleteId(null);
     setTestId(null);
   };
 
   const openEdit = (instance: SourceInstance) => {
     setTab("list");
-    setEditingId(instance.id);
-    setForm({
-      name: instance.name,
-      baseUrl: instance.baseUrl,
-      enabled: instance.enabled,
-      adult: Boolean(instance.adult),
-      group: instance.group || "",
-      sourceJson: instance.options?.legadoJson || "",
+    setEditor({
+      id: instance.id,
+      initial: {
+        name: instance.name,
+        baseUrl: instance.baseUrl,
+        enabled: instance.enabled,
+        adult: Boolean(instance.adult),
+        group: instance.group || "",
+        sourceJson: instance.options?.legadoJson || "",
+      },
     });
     setDeleteId(null);
     setTestId(null);
   };
 
   const closeEditor = () => {
-    setEditingId(null);
-    setForm(EMPTY_FORM);
+    setEditor(null);
   };
 
-  const updateForm = <K extends keyof FormState>(key: K, value: FormState[K]) => {
-    setForm((current) => ({ ...current, [key]: value }));
-  };
-
-  const handleSave = async () => {
+  const handleSave = async (form: FormState) => {
     if (!form.name.trim() || !form.baseUrl.trim()) {
       toast.error("请填写书源名称和地址");
       return;
@@ -562,8 +706,8 @@ export function SourceManagementPanel() {
     };
     setSaving(true);
     try {
-      if (editingId) {
-        await updateSourceInstance(editingId, payload);
+      if (editor && editor.id) {
+        await updateSourceInstance(editor.id, payload);
         toast.success("书源已更新");
       } else {
         await createSourceInstance(payload);
@@ -585,7 +729,7 @@ export function SourceManagementPanel() {
       toast.success("书源已删除");
       setDeleteId(null);
       if (testId === id) setTestId(null);
-      if (editingId === id) closeEditor();
+      if (editor?.id === id) closeEditor();
       if (verifyOpenId === id) setVerifyOpenId(null);
       if (verifyResults[id]) {
         const next = { ...verifyResults };
@@ -663,7 +807,7 @@ export function SourceManagementPanel() {
     setTestResults([]);
     setTestError("");
     setTested(false);
-    setEditingId(null);
+    setEditor(null);
   };
 
   const handleVerify = async (instance: SourceInstance) => {
@@ -962,6 +1106,18 @@ export function SourceManagementPanel() {
 
       {tab === "list" && (
         <>
+          {editor !== null && (
+            <SourceEditorSection
+              key={editor.id || "new"}
+              editingId={editor.id}
+              initial={editor.initial}
+              saving={saving}
+              onSubmit={handleSave}
+              onCancel={closeEditor}
+            />
+          )}
+
+          {editor === null && (
           <section className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <h3 className="text-sm font-semibold text-foreground">已配置书源（{instances.length}）</h3>
@@ -1271,106 +1427,6 @@ export function SourceManagementPanel() {
               </div>
             )}
           </section>
-
-          {editingId !== null && (
-            <section className="rounded-lg border border-accent/50 bg-card p-5">
-              <div className="flex items-center justify-between gap-3">
-                <h3 className="text-sm font-semibold text-foreground">
-                  {editingId ? "编辑书源" : "新增书源"}
-                </h3>
-                <button
-                  type="button"
-                  onClick={closeEditor}
-                  aria-label="关闭编辑"
-                  className="flex h-8 w-8 items-center justify-center rounded-lg text-muted transition-colors hover:bg-card-hover hover:text-foreground"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              </div>
-
-              <div className="mt-4 grid gap-4 sm:grid-cols-2">
-                <label className="text-sm text-foreground">
-                  名称
-                  <input
-                    value={form.name}
-                    onChange={(event) => updateForm("name", event.target.value)}
-                    placeholder="例如：我的书源"
-                    className="mt-2 h-10 w-full rounded-lg border border-border bg-background px-3 text-sm outline-none focus:border-accent"
-                  />
-                </label>
-                <label className="text-sm text-foreground">
-                  书源地址（bookSourceUrl）
-                  <input
-                    value={form.baseUrl}
-                    onChange={(event) => updateForm("baseUrl", event.target.value)}
-                    placeholder="https://example.com"
-                    className="mt-2 h-10 w-full rounded-lg border border-border bg-background px-3 text-sm outline-none focus:border-accent"
-                  />
-                </label>
-              </div>
-
-              <div className="mt-5 grid gap-5 sm:grid-cols-2">
-                <Toggle
-                  checked={form.enabled}
-                  onChange={(value) => updateForm("enabled", value)}
-                  label="启用"
-                  description="停用后普通用户无法搜索或阅读该书源。"
-                />
-                <Toggle
-                  checked={form.adult}
-                  onChange={(value) => updateForm("adult", value)}
-                  label="成人向书源"
-                  description="需要同时在「元数据与翻译」里开启成人向来源开关。"
-                />
-              </div>
-
-              <label className="mt-5 block text-sm text-foreground">
-                分组
-                <input
-                  value={form.group}
-                  onChange={(event) => updateForm("group", event.target.value)}
-                  placeholder="例如：玄幻、都市；留空表示未分组"
-                  list="source-group-options"
-                  className="mt-2 h-10 w-full rounded-lg border border-border bg-background px-3 text-sm outline-none focus:border-accent"
-                />
-                <span className="mt-1 block text-xs text-muted">
-                  搜索和发现页可按分组筛选书源；校验失败的书源会自动归入「校验失败」分组。
-                </span>
-              </label>
-
-              <div className="mt-5 border-t border-border/50 pt-4">
-                <h4 className="text-sm font-medium text-foreground">书源 JSON</h4>
-                <p className="mt-1 text-xs leading-5 text-muted">
-                  粘贴开源阅读 3.0 书源 JSON（含 searchUrl、ruleSearch、ruleToc、ruleContent 等字段）。
-                </p>
-                <textarea
-                  value={form.sourceJson}
-                  onChange={(event) => updateForm("sourceJson", event.target.value)}
-                  placeholder={'{"bookSourceName":"...","bookSourceUrl":"...","bookSourceType":0,"enabled":true,"searchUrl":"...","ruleSearch":{...},"ruleToc":{...},"ruleContent":{...}}'}
-                  rows={8}
-                  className="mt-3 w-full rounded-lg border border-border bg-background px-3 py-2 font-mono text-xs text-foreground outline-none focus:border-accent"
-                />
-              </div>
-
-              <div className="mt-5 flex justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={closeEditor}
-                  className="inline-flex min-h-10 items-center rounded-lg px-4 text-sm text-muted transition-colors hover:bg-card-hover hover:text-foreground"
-                >
-                  取消
-                </button>
-                <button
-                  type="button"
-                  disabled={saving}
-                  onClick={handleSave}
-                  className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-accent px-4 text-sm font-medium text-white transition-colors hover:bg-accent/90 disabled:opacity-40"
-                >
-                  {saving ? <RefreshCw className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />}
-                  保存书源
-                </button>
-              </div>
-            </section>
           )}
 
           {testId && (

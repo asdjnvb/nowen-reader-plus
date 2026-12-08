@@ -110,6 +110,8 @@ func registerComicRoutes(api *gin.RouterGroup) {
 	comicByIDAuth := api.Group("/comics/:id")
 	comicByIDAuth.Use(middleware.AuthRequired())
 	{
+		// 单本源文件导出（CBZ / EPUB / TXT / 原文件），按书库 canDownload 权限校验。
+		comicByIDAuth.GET("/export", comic.ExportComic)
 		comicByIDAuth.PUT("/progress", comic.UpdateProgress)
 		comicByIDAuth.PUT("/reading-status", comic.SetReadingStatus)
 		comicByIDAuth.PUT("/favorite", comic.ToggleFavorite)

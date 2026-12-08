@@ -29,15 +29,28 @@ func reconcileOwnershipBeforeList() gin.HandlerFunc {
 
 // reconcileOwnershipAfterScan merges parent/child-library duplicates after a
 // successful manual or upload-triggered scan, before the client refetches.
+//
+// 一次「什么都没变」的扫描不会产生新的归属冲突，所以扫描结果 added/removed 都为 0 时
+// 直接跳过：PreviewLibraryOwnership 会对每条记录做一次 os.Stat，几千本的书库在
+// 网络盘上要好几秒，而这一步没有任何收益。
 func reconcileOwnershipAfterScan() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		c.Next()
 		status := c.Writer.Status()
-		if status >= http.StatusOK && status < http.StatusMultipleChoices {
-			reconcileOwnershipIfDue("scan", 0, false)
+		if status < http.StatusOK || status >= http.StatusMultipleChoices {
+			return
 		}
+		if skip, ok := c.Get(scanOwnershipSkipKey); ok {
+			if flag, _ := skip.(bool); flag {
+				return
+			}
+		}
+		reconcileOwnershipIfDue("scan", 0, false)
 	}
 }
+
+// scanOwnershipSkipKey 由扫描接口在「本次扫描没有任何增删」时置位。
+const scanOwnershipSkipKey = "skipOwnershipReconcileAfterScan"
 
 func reconcileOwnershipIfDue(reason string, minInterval time.Duration, initialOnly bool) {
 	if initialOnly {

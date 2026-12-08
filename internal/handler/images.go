@@ -281,6 +281,15 @@ func (h *ImageHandler) GetPageImage(c *gin.Context) {
 	http.ServeContent(c.Writer, c.Request, filepath.Base(result.Path), result.ModTime, file)
 }
 
+// isClientCompressRequest 判断调用方是否显式声明自己是客户端。
+// 用一个独立标识而不是 cookie/UA：网页端不会带，客户端一行请求头即可。
+func isClientCompressRequest(c *gin.Context) bool {
+	if v := strings.TrimSpace(c.GetHeader("X-Nowen-Client")); v == "1" || strings.EqualFold(v, "true") {
+		return true
+	}
+	return c.Query("client") == "1"
+}
+
 // parsePageCompressOptions 解析页面压缩参数。
 //
 //	cz=1            开启压缩（缺省不压缩）
@@ -289,8 +298,16 @@ func (h *ImageHandler) GetPageImage(c *gin.Context) {
 //	cq=<1-100>      质量档，缺省用站点设置
 //	ct=<KB>         目标体积；ct=0 显式关闭目标体积模式，缺省用站点设置
 //	orig=1          强制返回原图（「查看原图」入口）
+//
+// 客户端（第三方 App / API 调用方）可以用 ?client=1 或 X-Nowen-Client: 1
+// 声明身份：此时是否允许压缩由独立的 pageCompressClientEnabled 决定，
+// 不再受网页端总开关约束，便于站点关掉网页压缩时仍让客户端按需取压缩图。
 func parsePageCompressOptions(c *gin.Context) service.PageCompressOptions {
-	if !config.GetPageCompressEnabled() {
+	if isClientCompressRequest(c) {
+		if !config.GetPageCompressClientEnabled() {
+			return service.PageCompressOptions{}
+		}
+	} else if !config.GetPageCompressEnabled() {
 		return service.PageCompressOptions{}
 	}
 	if c.Query("orig") == "1" {

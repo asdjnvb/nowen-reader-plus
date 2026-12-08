@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { PageContent, PageHeader } from "@/components/PageHeader";
 import SourceAlternativesList from "@/components/SourceAlternativesList";
+import OnlineImportDialog from "@/components/OnlineImportDialog";
 import { useToast } from "@/components/Toast";
 import { apiPath } from "@/lib/base-path";
 import { onlineComicId } from "@/lib/online-id";
@@ -61,6 +62,7 @@ export default function OnlineBookDetailPage() {
   const alternativesRef = useRef<SourceHit[]>([]);
   const [cacheStatus, setCacheStatus] = useState<ChapterCacheStatus | null>(null);
   const [cacheBusy, setCacheBusy] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
 
   useEffect(() => {
     alternativesRef.current = alternatives;
@@ -482,6 +484,16 @@ export default function OnlineBookDetailPage() {
                     取消任务
                   </button>
                 )}
+                {type === "novel" && (
+                  <button
+                    type="button"
+                    onClick={() => setImportOpen(true)}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-border px-3 py-1.5 text-xs text-muted transition hover:border-accent hover:text-accent"
+                  >
+                    <HardDrive className="h-3.5 w-3.5" />
+                    导入到本地书库
+                  </button>
+                )}
               </div>
               {type === "comic" && (
                 <p className="mt-3 text-xs leading-5 text-muted">
@@ -547,6 +559,12 @@ export default function OnlineBookDetailPage() {
           </div>
         ) : null}
       </PageContent>
+      <OnlineImportDialog
+        open={importOpen}
+        virtualId={bookId}
+        bookTitle={book?.title}
+        onClose={() => setImportOpen(false)}
+      />
     </>
   );
 }

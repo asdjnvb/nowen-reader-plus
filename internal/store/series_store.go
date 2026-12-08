@@ -421,6 +421,43 @@ func ReplaceDetectedSeries(libraryID string, detected []DetectedSeries) error {
 	})
 }
 
+// ClearComicSeriesForLibrary removes every series relationship in a library,
+// including manually locked ones. Calibre libraries keep each comic as a
+// standalone work, so even a stale manual series would violate that contract.
+// Cascading FKs clean up sections, items, tags, categories and group links.
+func ClearComicSeriesForLibrary(libraryID string) error {
+	return runSerializedDBWrite("clear-comic-series", func() error {
+		tx, err := beginImmediateTx()
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
+
+		if _, err := tx.Exec(`DELETE FROM "ComicSeries" WHERE "libraryId" = ?`, libraryID); err != nil {
+			return err
+		}
+		// Drop directory-derived auto groups that only referenced this library.
+		if _, err := tx.Exec(`
+			DELETE FROM "ComicGroup"
+			WHERE COALESCE("autoCreated", 0) = 1
+			  AND COALESCE("classifyMode", '') = 'directory'
+			  AND EXISTS (
+				SELECT 1 FROM "ComicGroupItem" gi
+				JOIN "Comic" c ON c."id" = gi."comicId"
+				WHERE gi."groupId" = "ComicGroup"."id" AND c."libraryId" = ?
+			  )
+			  AND NOT EXISTS (
+				SELECT 1 FROM "ComicGroupItem" gi
+				JOIN "Comic" c ON c."id" = gi."comicId"
+				WHERE gi."groupId" = "ComicGroup"."id" AND c."libraryId" <> ?
+			  )
+		`, libraryID, libraryID); err != nil {
+			return err
+		}
+		return tx.Commit()
+	})
+}
+
 func seriesSummaryByID(id, userID string) (*SeriesSummary, error) {
 	summaries, err := seriesSummariesByIDs([]string{id}, userID)
 	if err != nil {

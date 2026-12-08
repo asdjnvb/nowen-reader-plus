@@ -38,11 +38,13 @@ import {
   scanLibrary,
   LibraryApiError,
   type Library as LibraryType,
+  type LibraryLayout,
   type LibraryOwnershipPreview,
   type SeriesLayoutPreview,
   type SeriesLayoutLockConflict,
 } from "@/api/libraries";
 import { FolderBrowser } from "@/components/FolderBrowser";
+import { LibraryOrderCard } from "@/components/LibraryOrderCard";
 
 type NormalizedStatus = "scan-on" | "scan-off" | "access-public" | "access-private" | "last-scanned" | "last-unscanned" | "enabled" | "disabled";
 
@@ -183,6 +185,68 @@ function getSeriesDepthExample(depth: number): { path: string; hint: string } {
   };
 }
 
+const LIBRARY_LAYOUT_OPTIONS: { value: LibraryLayout; label: string; hint: string }[] = [
+  {
+    value: "standard",
+    label: "标准目录（默认）",
+    hint: "递归扫描根目录下所有漫画文件，标题优先取包内元数据。",
+  },
+  {
+    value: "calibre",
+    label: "Calibre 漫画库",
+    hint: "按「作者 / 作品名 / 漫画文件」扫描，读取同目录 metadata.opf 与 cover.jpg。",
+  },
+];
+
+function LayoutSelector({
+  value,
+  onChange,
+}: {
+  value: LibraryLayout;
+  onChange: (value: LibraryLayout) => void;
+}) {
+  const option = LIBRARY_LAYOUT_OPTIONS.find((item) => item.value === value) ?? LIBRARY_LAYOUT_OPTIONS[0];
+  return (
+    <div className="space-y-2">
+      <label className="block text-sm font-medium text-muted">目录布局</label>
+      <select
+        value={value}
+        onChange={(e) => onChange(e.target.value as LibraryLayout)}
+        className="w-full rounded-xl border border-border bg-card px-3 py-2.5 text-sm text-foreground shadow-sm focus:border-accent/50 focus:outline-none focus:ring-2 focus:ring-accent/20"
+      >
+        {LIBRARY_LAYOUT_OPTIONS.map((item) => (
+          <option key={item.value} value={item.value}>
+            {item.label}
+          </option>
+        ))}
+      </select>
+      <p className="text-xs leading-relaxed text-muted">{option.hint}</p>
+    </div>
+  );
+}
+
+function ToggleOption({
+  checked,
+  onChange,
+  label,
+}: {
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+  label: string;
+}) {
+  return (
+    <label className="flex cursor-pointer select-none items-center gap-2 text-sm text-foreground">
+      <input
+        type="checkbox"
+        className="h-4 w-4 rounded border-border text-accent focus:ring-accent"
+        checked={checked}
+        onChange={(e) => onChange(e.target.checked)}
+      />
+      {label}
+    </label>
+  );
+}
+
 function SeriesDepthSelector({
   libraryType,
   value,
@@ -193,19 +257,12 @@ function SeriesDepthSelector({
   onChange: (depth: number) => void;
 }) {
   if (libraryType !== "comic") {
-    return (
-      <div className="md:col-span-2 rounded-xl border border-border/60 bg-card/50 px-3.5 py-3 text-xs text-muted">
-        <span className="font-medium text-foreground">作品目录深度：</span>
-        小说与非漫画书库保持默认深度 1，作品目录深度与目录分类仅对漫画书库生效。
-      </div>
-    );
+    return null;
   }
   const example = getSeriesDepthExample(value);
   return (
-    <div className="md:col-span-2 space-y-2">
-      <label className="block text-sm font-medium text-muted">
-        作品目录深度（seriesDepth）
-      </label>
+    <div className="space-y-2">
+      <label className="block text-sm font-medium text-muted">作品目录深度</label>
       <select
         value={value}
         onChange={(e) => onChange(Number(e.target.value))}
@@ -217,10 +274,9 @@ function SeriesDepthSelector({
           </option>
         ))}
       </select>
-      <div className="rounded-xl border border-border/60 bg-background/60 px-3.5 py-2.5 text-xs">
-        <div className="font-mono text-foreground">{example.path}</div>
-        <p className="mt-1 text-muted">{example.hint}</p>
-      </div>
+      <p className="text-xs leading-relaxed text-muted">
+        示例 <span className="font-mono text-foreground/80">{example.path}</span>
+      </p>
     </div>
   );
 }
@@ -401,6 +457,8 @@ export function LibraryManagementPanel() {
   const [showCreateForm, setShowCreateForm] = useState(false);
   const [newName, setNewName] = useState("");
   const [newType, setNewType] = useState<"comic" | "novel" | "mixed">("comic");
+  const [newLayout, setNewLayout] = useState<LibraryLayout>("standard");
+  const [newLocked, setNewLocked] = useState(false);
   const [newSeriesDepth, setNewSeriesDepth] = useState<number>(1);
   const [newRootPaths, setNewRootPaths] = useState<string[]>([]);
   const [creating, setCreating] = useState(false);
@@ -408,6 +466,8 @@ export function LibraryManagementPanel() {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editName, setEditName] = useState("");
   const [editType, setEditType] = useState<"comic" | "novel" | "mixed">("comic");
+  const [editLayout, setEditLayout] = useState<LibraryLayout>("standard");
+  const [editLocked, setEditLocked] = useState(false);
   const [editSeriesDepth, setEditSeriesDepth] = useState<number>(1);
   const [editRootPaths, setEditRootPaths] = useState<string[]>([]);
   const [editScanEnabled, setEditScanEnabled] = useState(true);
@@ -577,7 +637,9 @@ export function LibraryManagementPanel() {
       const lib = await createLibrary({
         name: newName.trim(),
         type: newType,
-        seriesDepth: newType === "comic" ? newSeriesDepth : 1,
+        layout: newType === "comic" ? newLayout : "standard",
+        locked: newLocked,
+        seriesDepth: newType === "comic" && newLayout !== "calibre" ? newSeriesDepth : 1,
         rootPaths: validPaths,
         defaultAccess: newDefaultAccess,
         scanEnabled: newScanEnabled,
@@ -585,6 +647,8 @@ export function LibraryManagementPanel() {
       showMessage("书库创建成功");
       setShowCreateForm(false);
       setNewName("");
+      setNewLayout("standard");
+      setNewLocked(false);
       setNewSeriesDepth(1);
       setNewRootPaths([]);
       fetchLibraryList();
@@ -615,6 +679,8 @@ export function LibraryManagementPanel() {
     setEditingId(lib.id);
     setEditName(lib.name);
     setEditType(lib.type);
+    setEditLayout(lib.layout === "calibre" ? "calibre" : "standard");
+    setEditLocked(lib.locked ?? false);
     setEditSeriesDepth(lib.type === "comic" ? (lib.seriesDepth ?? 1) : 1);
     // 优先使用 rootPaths，如果没有则使用 [rootPath]
     setEditRootPaths(lib.rootPaths && lib.rootPaths.length > 0 ? lib.rootPaths : [lib.rootPath]);
@@ -641,7 +707,7 @@ export function LibraryManagementPanel() {
     }
 
     const currentLib = libraries.find((item) => item.id === id);
-    const targetDepth = editType === "comic" ? editSeriesDepth : 1;
+    const targetDepth = editType === "comic" && editLayout !== "calibre" ? editSeriesDepth : 1;
     const currentDepth = currentLib?.seriesDepth ?? 1;
     const isComicDepthChange =
       currentLib?.type === "comic" && editType === "comic" && targetDepth !== currentDepth;
@@ -656,6 +722,8 @@ export function LibraryManagementPanel() {
       await updateLibrary(id, {
         name: editName.trim(),
         type: editType,
+        layout: editType === "comic" ? editLayout : "standard",
+        locked: editLocked,
         seriesDepth: targetDepth,
         expectedSourceRevision: isComicDepthChange ? layoutPreview?.sourceRevision : undefined,
         rootPaths: validPaths,
@@ -919,84 +987,78 @@ export function LibraryManagementPanel() {
         </div>
       )}
 
+      <LibraryOrderCard
+        libraries={libraries}
+        onReordered={setLibraries}
+        onError={(msg) => showMessage(msg, true)}
+      />
+
       {showCreateForm && (
         <VaultCardShell active>
           <div className="p-5 sm:p-6">
-            <div className="flex items-center justify-between">
+            <div className="flex items-start justify-between gap-3">
               <div>
-                <h3 className="text-lg font-semibold text-slate-900">创建新书库</h3>
-                <p className="mt-1 text-sm text-slate-500">新建一个独立藏书空间，设置目录与默认访问范围。</p>
+                <h3 className="text-lg font-semibold text-foreground">创建新书库</h3>
+                <p className="mt-1 text-sm text-muted">设置目录、扫描方式与访问范围。</p>
               </div>
-              <button onClick={() => setShowCreateForm(false)} className="rounded-lg p-1.5 text-slate-400 hover:text-slate-600">
+              <button
+                type="button"
+                aria-label="关闭"
+                title="关闭"
+                onClick={() => setShowCreateForm(false)}
+                className="shrink-0 rounded-lg p-1.5 text-muted transition-colors hover:bg-card-hover hover:text-foreground"
+              >
                 <X className="h-4 w-4" />
               </button>
             </div>
 
-            <div className="mt-5 grid grid-cols-1 gap-4 md:grid-cols-2">
-              <div>
-                <label className="block text-sm font-medium text-muted">
-                  书库名称 <span className="text-rose-500">*</span>
-                </label>
-                <input
-                  type="text"
-                  value={newName}
-                  onChange={(e) => setNewName(e.target.value)}
-                  placeholder="例如：家庭漫画"
-                  className="mt-2 w-full rounded-xl border border-border bg-card px-3 py-2.5 text-sm text-foreground shadow-sm focus:border-accent/50 focus:outline-none focus:ring-2 focus:ring-accent/20"
-                />
-              </div>
-              <div>
-                <label className="block text-sm font-medium text-muted">书库类型</label>
-                <select
-                  value={newType}
-                  onChange={(e) => {
-                    const nextType = e.target.value as "comic" | "novel" | "mixed";
-                    setNewType(nextType);
-                    if (nextType !== "comic") setNewSeriesDepth(1);
-                  }}
-                  className="mt-2 w-full rounded-xl border border-border bg-card px-3 py-2.5 text-sm text-foreground shadow-sm focus:border-accent/50 focus:outline-none focus:ring-2 focus:ring-accent/20"
-                >
-                  <option value="comic">漫画</option>
-                  <option value="novel">小说</option>
-                  <option value="mixed">混合</option>
-                </select>
-              </div>
-              <SeriesDepthSelector
-                libraryType={newType}
-                value={newSeriesDepth}
-                onChange={setNewSeriesDepth}
-              />
-              <div>
-                <label className="block text-sm font-medium text-muted">默认可见性</label>
-                <select
-                  value={newDefaultAccess}
-                  onChange={(e) => setNewDefaultAccess(e.target.value as "public" | "private")}
-                  className="mt-2 w-full rounded-xl border border-border bg-card px-3 py-2.5 text-sm text-foreground shadow-sm focus:border-accent/50 focus:outline-none focus:ring-2 focus:ring-accent/20"
-                >
-                  <option value="private">私密 — 仅授权用户可查看</option>
-                  <option value="public">公开 — 所有登录用户可查看</option>
-                </select>
-                <p className="text-xs text-muted mt-1">
-                  {newDefaultAccess === "public"
-                    ? "公开书库不需要在用户权限中单独勾选"
-                    : "私密书库需要为用户单独授权或通过权限组授权"}
-                </p>
-              </div>
-              <div className="flex items-end gap-3">
-                <label className="flex items-center gap-2 text-sm text-muted">
+            <div className="mt-5 space-y-5">
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                <div>
+                  <label className="block text-sm font-medium text-muted">
+                    书库名称 <span className="text-rose-500">*</span>
+                  </label>
                   <input
-                    type="checkbox"
-                    className="h-4 w-4 rounded border-border text-accent focus:ring-accent"
-                    checked={newScanEnabled}
-                    onChange={(e) => setNewScanEnabled(e.target.checked)}
+                    type="text"
+                    value={newName}
+                    onChange={(e) => setNewName(e.target.value)}
+                    placeholder="例如：家庭漫画"
+                    className="mt-2 w-full rounded-xl border border-border bg-card px-3 py-2.5 text-sm text-foreground shadow-sm focus:border-accent/50 focus:outline-none focus:ring-2 focus:ring-accent/20"
                   />
-                  创建后自动扫描
-                </label>
+                </div>
+                <div>
+                  <label className="block text-sm font-medium text-muted">书库类型</label>
+                  <select
+                    value={newType}
+                    onChange={(e) => {
+                      const nextType = e.target.value as "comic" | "novel" | "mixed";
+                      setNewType(nextType);
+                      if (nextType !== "comic") {
+                        setNewSeriesDepth(1);
+                        setNewLayout("standard");
+                      }
+                    }}
+                    className="mt-2 w-full rounded-xl border border-border bg-card px-3 py-2.5 text-sm text-foreground shadow-sm focus:border-accent/50 focus:outline-none focus:ring-2 focus:ring-accent/20"
+                  >
+                    <option value="comic">漫画</option>
+                    <option value="novel">小说</option>
+                    <option value="mixed">混合</option>
+                  </select>
+                </div>
               </div>
-              <div className="md:col-span-2">
-                <label className="block text-sm font-medium text-muted">
-                  根目录路径 <span className="text-rose-500">*</span>
-                </label>
+
+              <div>
+                <div className="flex flex-wrap items-center gap-3">
+                  <label className="block text-sm font-medium text-muted">
+                    根目录路径 <span className="text-rose-500">*</span>
+                  </label>
+                  <InlineButton variant="ghost" type="button" onClick={() => { setBrowseTarget("create"); setBrowseOpen(true); }}>
+                    <FolderOpen className="h-4 w-4" /> 浏览添加
+                  </InlineButton>
+                  <InlineButton variant="ghost" type="button" onClick={() => setNewRootPaths(prev => [...prev, ""])}>
+                    <Plus className="h-4 w-4" /> 手动添加
+                  </InlineButton>
+                </div>
                 <div className="mt-2 space-y-2">
                   {newRootPaths.map((path, index) => (
                     <div key={index} className="flex gap-2">
@@ -1018,14 +1080,55 @@ export function LibraryManagementPanel() {
                       </InlineButton>
                     </div>
                   ))}
-                  <div className="flex gap-2">
-                    <InlineButton variant="ghost" type="button" onClick={() => { setBrowseTarget("create"); setBrowseOpen(true); }}>
-                      <FolderOpen className="h-4 w-4" /> 浏览添加
-                    </InlineButton>
-                    <InlineButton variant="ghost" type="button" onClick={() => setNewRootPaths(prev => [...prev, ""])}>
-                      <Plus className="h-4 w-4" /> 手动添加
-                    </InlineButton>
+                </div>
+              </div>
+
+              <div className="space-y-4 border-t border-border/60 pt-5">
+                {newType === "comic" && (
+                  <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                    <LayoutSelector
+                      value={newLayout}
+                      onChange={(value) => {
+                        setNewLayout(value);
+                        setNewLocked(value === "calibre");
+                      }}
+                    />
+                    {newLayout !== "calibre" && (
+                      <SeriesDepthSelector
+                        libraryType={newType}
+                        value={newSeriesDepth}
+                        onChange={setNewSeriesDepth}
+                      />
+                    )}
                   </div>
+                )}
+                <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
+                  <ToggleOption checked={newLocked} onChange={setNewLocked} label="锁定书库（只读）" />
+                  <ToggleOption checked={newScanEnabled} onChange={setNewScanEnabled} label="创建后自动扫描" />
+                </div>
+                <p className="text-xs text-muted">
+                  {newType === "comic"
+                    ? "锁定后系统不会写回、移动或删除原文件；Calibre 书库默认锁定。"
+                    : "锁定后系统不会写回、移动或删除原文件。"}
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 gap-4 border-t border-border/60 pt-5 md:grid-cols-2">
+                <div>
+                  <label className="block text-sm font-medium text-muted">默认可见性</label>
+                  <select
+                    value={newDefaultAccess}
+                    onChange={(e) => setNewDefaultAccess(e.target.value as "public" | "private")}
+                    className="mt-2 w-full rounded-xl border border-border bg-card px-3 py-2.5 text-sm text-foreground shadow-sm focus:border-accent/50 focus:outline-none focus:ring-2 focus:ring-accent/20"
+                  >
+                    <option value="private">私密 — 仅授权用户可查看</option>
+                    <option value="public">公开 — 所有登录用户可查看</option>
+                  </select>
+                  <p className="mt-1 text-xs text-muted">
+                    {newDefaultAccess === "public"
+                      ? "公开书库不需要在用户权限中单独勾选"
+                      : "私密书库需要为用户单独授权或通过权限组授权"}
+                  </p>
                 </div>
               </div>
             </div>
@@ -1160,70 +1263,52 @@ export function LibraryManagementPanel() {
                       </button>
                     </div>
 
-                    <div className="mt-5 grid grid-cols-1 gap-4 md:grid-cols-2">
-                      <div>
-                        <label className="block text-sm font-medium text-muted">
-                          书库名称 <span className="text-rose-500">*</span>
-                        </label>
-                        <input
-                          type="text"
-                          value={editName}
-                          onChange={(e) => setEditName(e.target.value)}
-                          className="mt-2 w-full rounded-xl border border-border bg-card px-3 py-2.5 text-sm text-foreground shadow-sm focus:border-accent/50 focus:outline-none focus:ring-2 focus:ring-accent/20"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-sm font-medium text-muted">书库类型</label>
-                        <select
-                          value={editType}
-                          onChange={(e) => {
-                            const nextType = e.target.value as "comic" | "novel" | "mixed";
-                            setEditType(nextType);
-                            if (nextType !== "comic") setEditSeriesDepth(1);
-                          }}
-                          className="mt-2 w-full rounded-xl border border-border bg-card px-3 py-2.5 text-sm text-foreground shadow-sm focus:border-accent/50 focus:outline-none focus:ring-2 focus:ring-accent/20"
-                        >
-                          <option value="comic">漫画</option>
-                          <option value="novel">小说</option>
-                          <option value="mixed">混合</option>
-                        </select>
-                      </div>
-                      <SeriesDepthSelector
-                        libraryType={editType}
-                        value={editSeriesDepth}
-                        onChange={setEditSeriesDepth}
-                      />
-                      <div>
-                        <label className="block text-sm font-medium text-muted">默认可见性</label>
-                        <select
-                          value={editDefaultAccess}
-                          onChange={(e) => setEditDefaultAccess(e.target.value as "public" | "private")}
-                          className="mt-2 w-full rounded-xl border border-border bg-card px-3 py-2.5 text-sm text-foreground shadow-sm focus:border-accent/50 focus:outline-none focus:ring-2 focus:ring-accent/20"
-                        >
-                          <option value="private">私密 — 仅授权用户可查看</option>
-                          <option value="public">公开 — 所有登录用户可查看</option>
-                        </select>
-                        <p className="text-xs text-muted mt-1">
-                          {editDefaultAccess === "public"
-                            ? "公开书库不需要在用户权限中单独勾选"
-                            : "私密书库需要为用户单独授权或通过权限组授权"}
-                        </p>
-                      </div>
-                      <div className="flex items-end gap-3">
-                        <label className="flex items-center gap-2 text-sm text-muted">
+                    <div className="mt-5 space-y-5">
+                      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                        <div>
+                          <label className="block text-sm font-medium text-muted">
+                            书库名称 <span className="text-rose-500">*</span>
+                          </label>
                           <input
-                            type="checkbox"
-                            className="h-4 w-4 rounded border-border text-accent focus:ring-accent"
-                            checked={editScanEnabled}
-                            onChange={(e) => setEditScanEnabled(e.target.checked)}
+                            type="text"
+                            value={editName}
+                            onChange={(e) => setEditName(e.target.value)}
+                            className="mt-2 w-full rounded-xl border border-border bg-card px-3 py-2.5 text-sm text-foreground shadow-sm focus:border-accent/50 focus:outline-none focus:ring-2 focus:ring-accent/20"
                           />
-                          自动扫描
-                        </label>
+                        </div>
+                        <div>
+                          <label className="block text-sm font-medium text-muted">书库类型</label>
+                          <select
+                            value={editType}
+                            onChange={(e) => {
+                              const nextType = e.target.value as "comic" | "novel" | "mixed";
+                              setEditType(nextType);
+                              if (nextType !== "comic") {
+                                setEditSeriesDepth(1);
+                                setEditLayout("standard");
+                              }
+                            }}
+                            className="mt-2 w-full rounded-xl border border-border bg-card px-3 py-2.5 text-sm text-foreground shadow-sm focus:border-accent/50 focus:outline-none focus:ring-2 focus:ring-accent/20"
+                          >
+                            <option value="comic">漫画</option>
+                            <option value="novel">小说</option>
+                            <option value="mixed">混合</option>
+                          </select>
+                        </div>
                       </div>
-                      <div className="md:col-span-2">
-                        <label className="block text-sm font-medium text-muted">
-                          根目录路径 <span className="text-rose-500">*</span>
-                        </label>
+
+                      <div>
+                        <div className="flex flex-wrap items-center gap-3">
+                          <label className="block text-sm font-medium text-muted">
+                            根目录路径 <span className="text-rose-500">*</span>
+                          </label>
+                          <InlineButton variant="ghost" type="button" onClick={() => { setBrowseTarget("edit"); setBrowseOpen(true); }}>
+                            <FolderOpen className="h-4 w-4" /> 浏览添加
+                          </InlineButton>
+                          <InlineButton variant="ghost" type="button" onClick={() => setEditRootPaths(prev => [...prev, ""])}>
+                            <Plus className="h-4 w-4" /> 手动添加
+                          </InlineButton>
+                        </div>
                         <div className="mt-2 space-y-2">
                           {editRootPaths.map((path, index) => (
                             <div key={index} className="flex gap-2">
@@ -1244,14 +1329,55 @@ export function LibraryManagementPanel() {
                               </InlineButton>
                             </div>
                           ))}
-                          <div className="flex gap-2">
-                            <InlineButton variant="ghost" type="button" onClick={() => { setBrowseTarget("edit"); setBrowseOpen(true); }}>
-                              <FolderOpen className="h-4 w-4" /> 浏览添加
-                            </InlineButton>
-                            <InlineButton variant="ghost" type="button" onClick={() => setEditRootPaths(prev => [...prev, ""])}>
-                              <Plus className="h-4 w-4" /> 手动添加
-                            </InlineButton>
+                        </div>
+                      </div>
+
+                      <div className="space-y-4 border-t border-border/60 pt-5">
+                        {editType === "comic" && (
+                          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                            <LayoutSelector
+                              value={editLayout}
+                              onChange={(value) => {
+                                setEditLayout(value);
+                                setEditLocked(value === "calibre");
+                              }}
+                            />
+                            {editLayout !== "calibre" && (
+                              <SeriesDepthSelector
+                                libraryType={editType}
+                                value={editSeriesDepth}
+                                onChange={setEditSeriesDepth}
+                              />
+                            )}
                           </div>
+                        )}
+                        <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
+                          <ToggleOption checked={editLocked} onChange={setEditLocked} label="锁定书库（只读）" />
+                          <ToggleOption checked={editScanEnabled} onChange={setEditScanEnabled} label="自动扫描" />
+                        </div>
+                        <p className="text-xs text-muted">
+                          {editType === "comic"
+                            ? "锁定后系统不会写回、移动或删除原文件；Calibre 书库默认锁定。"
+                            : "锁定后系统不会写回、移动或删除原文件。"}
+                        </p>
+                      </div>
+
+                      <div className="grid grid-cols-1 gap-4 border-t border-border/60 pt-5 md:grid-cols-2">
+                        <div>
+                          <label className="block text-sm font-medium text-muted">默认可见性</label>
+                          <select
+                            value={editDefaultAccess}
+                            onChange={(e) => setEditDefaultAccess(e.target.value as "public" | "private")}
+                            className="mt-2 w-full rounded-xl border border-border bg-card px-3 py-2.5 text-sm text-foreground shadow-sm focus:border-accent/50 focus:outline-none focus:ring-2 focus:ring-accent/20"
+                          >
+                            <option value="private">私密 — 仅授权用户可查看</option>
+                            <option value="public">公开 — 所有登录用户可查看</option>
+                          </select>
+                          <p className="mt-1 text-xs text-muted">
+                            {editDefaultAccess === "public"
+                              ? "公开书库不需要在用户权限中单独勾选"
+                              : "私密书库需要为用户单独授权或通过权限组授权"}
+                          </p>
                         </div>
                       </div>
                     </div>
@@ -1302,6 +1428,18 @@ export function LibraryManagementPanel() {
                             <span className="inline-flex items-center gap-1 rounded-full border border-border/60 bg-background/70 px-2.5 py-0.5 text-xs font-medium text-muted">
                               <Layers className="h-3 w-3 text-accent" />
                               作品深度 {lib.seriesDepth ?? 1}
+                            </span>
+                          )}
+                          {lib.layout === "calibre" && (
+                            <span className="inline-flex items-center gap-1 rounded-full border border-indigo-500/30 bg-indigo-500/10 px-2.5 py-0.5 text-xs font-medium text-indigo-600 dark:text-indigo-400">
+                              <Book className="h-3 w-3" />
+                              Calibre 库
+                            </span>
+                          )}
+                          {lib.locked && (
+                            <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/10 px-2.5 py-0.5 text-xs font-medium text-amber-600 dark:text-amber-400">
+                              <Lock className="h-3 w-3" />
+                              已锁定（只读）
                             </span>
                           )}
                         </div>

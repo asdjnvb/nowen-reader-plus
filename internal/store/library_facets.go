@@ -1,5 +1,6 @@
 package store
 
+
 // FacetItem 是筛选维度里的一个可选项。
 type FacetItem struct {
 	Name  string `json:"name"`
@@ -49,7 +50,7 @@ func facetTags(opts ComicListOptions) ([]FacetItem, error) {
 			JOIN "Tag" t ON t."id" = st."tagId"
 		) x
 		GROUP BY x."name"
-		ORDER BY x."name" COLLATE NOCASE
+		ORDER BY "count" DESC, x."name" COLLATE NOCASE
 	`, args...)
 	if err != nil {
 		return nil, err

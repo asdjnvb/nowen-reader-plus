@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useCallback, useMemo } from "react";
-import { X, Copy, Trash2, AlertTriangle, FileCheck, FileText, Filter, Eye, ChevronDown, ChevronUp } from "lucide-react";
+import { X, Copy, Trash2, AlertTriangle, FileCheck, FileText, Filter, Eye, EyeOff, ChevronDown, ChevronUp } from "lucide-react";
 import { useTranslation, useLocale } from "@/lib/i18n";
 import { apiPath } from "@/lib/base-path";
 
@@ -59,6 +59,9 @@ export default function DuplicateDetector({ open, onClose, onDeleted }: Duplicat
   const [compareGroupIdx, setCompareGroupIdx] = useState<number | null>(null);
   // Expand details
   const [expandedGroups, setExpandedGroups] = useState<Set<number>>(new Set());
+  // Ignore state (local to this detection session)
+  const [ignoredGroups, setIgnoredGroups] = useState<Set<number>>(new Set());
+  const [ignoredComics, setIgnoredComics] = useState<Set<string>>(new Set());
 
   const detect = useCallback(async () => {
     setLoading(true);
@@ -67,6 +70,8 @@ export default function DuplicateDetector({ open, onClose, onDeleted }: Duplicat
     setFilterReason("all");
     setCompareGroupIdx(null);
     setExpandedGroups(new Set());
+    setIgnoredGroups(new Set());
+    setIgnoredComics(new Set());
     try {
       // Fetch traditional duplicates
       const res = await fetch(apiPath("/api/comics/duplicates"));
@@ -91,9 +96,10 @@ export default function DuplicateDetector({ open, onClose, onDeleted }: Duplicat
   // Filtered groups
   const filteredGroups = useMemo(() => {
     if (!groups) return null;
-    if (filterReason === "all") return groups;
-    return groups.filter((g) => g.reason === filterReason);
-  }, [groups, filterReason]);
+    const base = groups.filter((_, idx) => !ignoredGroups.has(idx));
+    if (filterReason === "all") return base;
+    return base.filter((g) => g.reason === filterReason);
+  }, [groups, filterReason, ignoredGroups]);
 
   // Available reason types
   const availableReasons = useMemo(() => {
@@ -109,11 +115,11 @@ export default function DuplicateDetector({ open, onClose, onDeleted }: Duplicat
     groups.forEach((g, gi) => {
       const keepId = keepSelection[gi] || g.comics[0]?.id;
       g.comics.forEach((c) => {
-        if (c.id !== keepId) ids.push(c.id);
+        if (c.id !== keepId && !ignoredComics.has(c.id)) ids.push(c.id);
       });
     });
     return ids;
-  }, [groups, keepSelection]);
+  }, [groups, keepSelection, ignoredComics]);
 
   const handleDelete = useCallback(async (comic: DuplicateComic) => {
     setDeleting(true);
@@ -326,6 +332,17 @@ export default function DuplicateDetector({ open, onClose, onDeleted }: Duplicat
                       <span className="text-xs text-muted">
                         {group.comics.length} {t.batch.items}
                       </span>
+                      {/* Ignore whole group */}
+                      <button
+                        onClick={() => {
+                          setIgnoredGroups((prev) => new Set(prev).add(gi));
+                        }}
+                        className="ml-auto flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] text-muted transition-colors hover:text-foreground"
+                        title={t.duplicates.ignoreGroup}
+                      >
+                        <EyeOff className="h-3.5 w-3.5" />
+                        {t.duplicates.ignoreThis}
+                      </button>
                       {/* Expand/collapse details button */}
                       <button
                         onClick={() => {
@@ -335,7 +352,7 @@ export default function DuplicateDetector({ open, onClose, onDeleted }: Duplicat
                             return next;
                           });
                         }}
-                        className="ml-auto flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[10px] text-muted hover:text-foreground transition-colors"
+                        className="flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[10px] text-muted hover:text-foreground transition-colors"
                         title={locale === "en" ? "Details" : "详情"}
                       >
                         {isExpanded ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
@@ -386,7 +403,7 @@ export default function DuplicateDetector({ open, onClose, onDeleted }: Duplicat
 
                     {/* Comics in group */}
                     <div className="divide-y divide-border/20">
-                      {group.comics.map((comic) => {
+                      {group.comics.filter((comic) => !ignoredComics.has(comic.id)).map((comic) => {
                         const isKept = comic.id === keepId;
                         return (
                           <div
@@ -439,6 +456,17 @@ export default function DuplicateDetector({ open, onClose, onDeleted }: Duplicat
 
                             {/* Status */}
                             <div className="flex shrink-0 items-center gap-2">
+                              <button
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setIgnoredComics((prev) => new Set(prev).add(comic.id));
+                                }}
+                                className="flex h-8 w-8 items-center justify-center rounded-lg text-muted transition-colors hover:bg-card hover:text-foreground"
+                                title={t.duplicates.ignoreThis}
+                                aria-label={t.duplicates.ignoreThis}
+                              >
+                                <EyeOff className="h-3.5 w-3.5" />
+                              </button>
                               {isKept ? (
                                 <span className="rounded-md bg-emerald-500/15 px-2.5 py-1 text-xs font-medium text-emerald-400">
                                   {t.duplicates.keepThis}
@@ -477,6 +505,19 @@ export default function DuplicateDetector({ open, onClose, onDeleted }: Duplicat
                   className="rounded-lg bg-card px-4 py-2 text-sm text-muted transition-colors hover:text-foreground"
                 >
                   {t.duplicates.detect}
+                </button>
+              )}
+              {(ignoredGroups.size > 0 || ignoredComics.size > 0) && (
+                <button
+                  onClick={() => {
+                    setIgnoredGroups(new Set());
+                    setIgnoredComics(new Set());
+                  }}
+                  className="flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm text-muted transition-colors hover:text-foreground"
+                  title={t.duplicates.restoreIgnored}
+                >
+                  <EyeOff className="h-3.5 w-3.5" />
+                  {t.duplicates.restoreIgnored} ({ignoredGroups.size + ignoredComics.size})
                 </button>
               )}
             </div>

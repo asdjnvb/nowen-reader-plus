@@ -26,6 +26,10 @@ func registerSourceRoutes(api *gin.RouterGroup) {
 		read.POST("/chapters/cache/:id", handler.StartChapterCache)
 		read.DELETE("/chapters/cache/:id", handler.CancelChapterCache)
 		read.DELETE("/chapters/cache/:id/all", handler.ClearChapterCache)
+		// 在线书 → 本地书库（合并 TXT / EPUB 后写入书库目录再扫描入库）
+		read.POST("/import/:id", handler.StartOnlineImport)
+		read.GET("/import/:id", handler.OnlineImportStatus)
+		read.DELETE("/import/:id", handler.CancelOnlineImport)
 		read.GET("/instances/:id/search", handler.Search)
 		read.GET("/instances/:id/explore", handler.ExploreCategories)
 		read.GET("/instances/:id/explore/:index", handler.Explore)

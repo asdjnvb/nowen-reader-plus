@@ -809,6 +809,100 @@ func TestDetectDuplicatesSQLAndQGram(t *testing.T) {
 	}
 }
 
+func TestDetectDuplicatesTreatsSeriesAsWhole(t *testing.T) {
+	setupScaleTestDB(t)
+
+	lib := &model.Library{
+		ID: "lib-series", Name: "Series Lib", Type: "comic",
+		RootPath: t.TempDir(), Enabled: true, DefaultAccess: "public",
+	}
+	if err := CreateLibrary(lib); err != nil {
+		t.Fatal(err)
+	}
+
+	books := []struct {
+		id, title, md5, author string
+		size                   int64
+		pages                  int
+	}{
+		{"ser-md5-1", "Alpha One", "series-md5", "AuthorA", 1000, 10},
+		{"ser-md5-2", "Beta Two", "series-md5", "AuthorA", 1000, 10},
+		{"ser-md5-out", "Gamma Out", "series-md5", "AuthorB", 1000, 10},
+		{"ser-fz-1", "Long Fuzzy Series Title A", "fz1", "AuthorC", 2001, 21},
+		{"ser-fz-2", "Long Fuzzy Series Title B", "fz2", "AuthorC", 2002, 22},
+		{"ser-fz-out", "Long Fuzzy Series Title C", "fz3", "AuthorD", 2003, 23},
+	}
+	tx, err := beginImmediateTx()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stmt, err := tx.Prepare(`INSERT INTO "Comic" ("id", "filename", "title", "titleSortKey", "pageCount", "fileSize", "md5Hash", "author", "libraryId", "relativePath") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, b := range books {
+		if _, err := stmt.Exec(b.id, b.id+".cbz", b.title, BuildTitleSortKey(b.title), b.pages, b.size, b.md5, b.author, lib.ID, b.id+".cbz"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stmt.Close()
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := db.Exec(`INSERT INTO "ComicSeries" ("id", "libraryId", "rootRelativePath", "title") VALUES
+		('series-A', 'lib-series', 'alpha', 'Series A'), ('series-B', 'lib-series', 'beta', 'Series B')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO "ComicSeriesItem" ("seriesId", "comicId", "sortIndex") VALUES
+		('series-A', 'ser-md5-1', 0), ('series-A', 'ser-md5-2', 1),
+		('series-B', 'ser-fz-1', 0), ('series-B', 'ser-fz-2', 1)`); err != nil {
+		t.Fatal(err)
+	}
+
+	groups, err := DetectDuplicates("", []string{lib.ID}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	inSameGroup := func(a, b string) bool {
+		for _, g := range groups {
+			hasA, hasB := false, false
+			for _, c := range g.Comics {
+				if c.ID == a {
+					hasA = true
+				}
+				if c.ID == b {
+					hasB = true
+				}
+			}
+			if hasA && hasB {
+				return true
+			}
+		}
+		return false
+	}
+	if inSameGroup("ser-md5-1", "ser-md5-2") {
+		t.Fatalf("same-series MD5 pair must not be grouped: %+v", groups)
+	}
+	if inSameGroup("ser-fz-1", "ser-fz-2") {
+		t.Fatalf("same-series fuzzy pair must not be grouped: %+v", groups)
+	}
+	hasSameFile := false
+	for _, g := range groups {
+		if g.Reason == "sameFile" {
+			for _, c := range g.Comics {
+				if c.ID == "ser-md5-out" {
+					hasSameFile = true
+				}
+			}
+		}
+	}
+	if !hasSameFile {
+		t.Fatalf("cross-series MD5 duplicate should still be detected: %+v", groups)
+	}
+}
+
 func TestStreamComicsForExportParity(t *testing.T) {
 	setupScaleTestDB(t)
 

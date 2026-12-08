@@ -63,11 +63,12 @@ type SiteConfigResponse struct {
 	JmAPI   string `json:"jmApi"`
 	JmImage string `json:"jmImage"`
 	// 阅读页画质压缩（站点级默认值与总开关）。
-	PageCompressEnabled     bool `json:"pageCompressEnabled"`
-	PageCompressThresholdKB int  `json:"pageCompressThresholdKB"`
-	PageCompressMaxWidth    int  `json:"pageCompressMaxWidth"`
-	PageCompressQuality     int  `json:"pageCompressQuality"`
-	PageCompressTargetKB    int  `json:"pageCompressTargetKB"`
+	PageCompressEnabled       bool `json:"pageCompressEnabled"`
+	PageCompressClientEnabled bool `json:"pageCompressClientEnabled"`
+	PageCompressThresholdKB   int  `json:"pageCompressThresholdKB"`
+	PageCompressMaxWidth      int  `json:"pageCompressMaxWidth"`
+	PageCompressQuality       int  `json:"pageCompressQuality"`
+	PageCompressTargetKB      int  `json:"pageCompressTargetKB"`
 }
 
 // GET /api/site-settings — Get site settings
@@ -137,11 +138,12 @@ func (h *SettingsHandler) GetSettings(c *gin.Context) {
 		JmAPI:               cfg.JmAPI,
 		JmImage:             cfg.JmImage,
 
-		PageCompressEnabled:     config.GetPageCompressEnabled(),
-		PageCompressThresholdKB: config.GetPageCompressThresholdKB(),
-		PageCompressMaxWidth:    config.GetPageCompressMaxWidth(),
-		PageCompressQuality:     config.GetPageCompressQuality(),
-		PageCompressTargetKB:    config.GetPageCompressTargetKB(),
+		PageCompressEnabled:       config.GetPageCompressEnabled(),
+		PageCompressClientEnabled: config.GetPageCompressClientEnabled(),
+		PageCompressThresholdKB:   config.GetPageCompressThresholdKB(),
+		PageCompressMaxWidth:      config.GetPageCompressMaxWidth(),
+		PageCompressQuality:       config.GetPageCompressQuality(),
+		PageCompressTargetKB:      config.GetPageCompressTargetKB(),
 	}
 
 	// 代理信息：地址按原文回显（密码掩码），另给出「实际生效」与「格式是否合法」，
@@ -194,23 +196,24 @@ func (h *SettingsHandler) UpdateSettings(c *gin.Context) {
 		// nil 表示不修改；传入数组则整表替换被禁用的数据源。
 		MetadataDisabledSources *[]string `json:"metadataDisabledSources"`
 		// 出站代理：传空串表示清空（恢复直连）；密码可用 *** 占位表示沿用已保存的值。
-		MetadataProxy        *string `json:"metadataProxy"`
-		MetadataProxyEnabled *bool   `json:"metadataProxyEnabled"`
-		SourceProxyEnabled   *bool   `json:"sourceProxyEnabled"`
-		MetadataProxyBypass  *string `json:"metadataProxyBypass"`
-		EbookTypeAutoDetect     *string `json:"ebookTypeAutoDetect"`
-		PdfRendererPath         *string `json:"pdfRendererPath"`
-		TagScript               *string `json:"tagScript"`
-		BikaEmail               *string `json:"bikaEmail"`
-		BikaPassword            *string `json:"bikaPassword"` // 留空表示不修改
-		BikaAPI                 *string `json:"bikaApi"`
-		JmAPI                   *string `json:"jmApi"`
-		JmImage                 *string `json:"jmImage"`
-		PageCompressEnabled     *bool   `json:"pageCompressEnabled"`
-		PageCompressThresholdKB *int    `json:"pageCompressThresholdKB"`
-		PageCompressMaxWidth    *int    `json:"pageCompressMaxWidth"`
-		PageCompressQuality     *int    `json:"pageCompressQuality"`
-		PageCompressTargetKB    *int    `json:"pageCompressTargetKB"`
+		MetadataProxy             *string `json:"metadataProxy"`
+		MetadataProxyEnabled      *bool   `json:"metadataProxyEnabled"`
+		SourceProxyEnabled        *bool   `json:"sourceProxyEnabled"`
+		MetadataProxyBypass       *string `json:"metadataProxyBypass"`
+		EbookTypeAutoDetect       *string `json:"ebookTypeAutoDetect"`
+		PdfRendererPath           *string `json:"pdfRendererPath"`
+		TagScript                 *string `json:"tagScript"`
+		BikaEmail                 *string `json:"bikaEmail"`
+		BikaPassword              *string `json:"bikaPassword"` // 留空表示不修改
+		BikaAPI                   *string `json:"bikaApi"`
+		JmAPI                     *string `json:"jmApi"`
+		JmImage                   *string `json:"jmImage"`
+		PageCompressEnabled       *bool   `json:"pageCompressEnabled"`
+		PageCompressClientEnabled *bool   `json:"pageCompressClientEnabled"`
+		PageCompressThresholdKB   *int    `json:"pageCompressThresholdKB"`
+		PageCompressMaxWidth      *int    `json:"pageCompressMaxWidth"`
+		PageCompressQuality       *int    `json:"pageCompressQuality"`
+		PageCompressTargetKB      *int    `json:"pageCompressTargetKB"`
 		// ConvertExistingTags 为 true 时，保存后立刻把库里已有标签也转成目标字形。
 		ConvertExistingTags bool `json:"convertExistingTags"`
 	}
@@ -364,6 +367,10 @@ func (h *SettingsHandler) UpdateSettings(c *gin.Context) {
 	if body.PageCompressEnabled != nil {
 		enabled := *body.PageCompressEnabled
 		current.PageCompressEnabled = &enabled
+	}
+	if body.PageCompressClientEnabled != nil {
+		enabled := *body.PageCompressClientEnabled
+		current.PageCompressClientEnabled = &enabled
 	}
 	if body.PageCompressThresholdKB != nil {
 		current.PageCompressThresholdKB = config.ClampPageCompressThresholdKB(*body.PageCompressThresholdKB)

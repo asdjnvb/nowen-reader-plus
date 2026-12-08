@@ -262,6 +262,10 @@ GET /api/comics?readingStatus=finished
   - `fileLocation`：对有权限查看（`canView`）的用户始终返回 `libraryId`、`libraryName`、`relativePath`、`relativeDir`、`baseName`、`format`、`canDownload`；仅当用户具备目标书库 `canManage`（或为管理员）时返回 `rootPath`、`realDirPath`、`absolutePath`、`existsOnDisk`。
   - `editions`：严格按当前用户可访问书库实时过滤，包含各版本独立的 `fileSize`、`pageCount`、`lastReadPage`、`lastReadAt`、`isPreferred`（最近阅读或首选主格式）、`readerUrl` 与 `downloadUrl`。
 - `GET /api/comics/:id/download`（需要 `canDownload` 权限）：支持 Range 断点续传下载原始电子书/漫画归档文件；图片文件夹返回 `400`。
+- `GET /api/comics/:id/export?format=auto|cbz|epub|txt|original`（需要 `canDownload` 权限）：单本导出，支持 Range。
+  - `auto`：漫画输出 CBZ（图片目录现场打包，zip/cbz 直传）；书籍输出 EPUB（epub 直传，txt 按章节现场生成）。
+  - `cbz`：仅图片目录 / zip / cbz；`epub`：epub 直传或 txt 转换；`txt`：仅 txt 源文件；`original`：原文件直传（目录型仍打包为 CBZ）。
+  - 下载文件名按书籍标题生成，中文使用 RFC 5987 的 `filename*` 编码；不支持的目标格式返回 `400` 与可读原因。
 - `POST /api/comics/:id/editions/bind`（需要所有涉及书籍所在书库的 `canManage` 权限）：请求体 `{"comicIds": ["..."]}`，手动将指定书籍绑定为同一版本组（锁定 `manualLocked = 1`）。
 - `POST /api/comics/:id/editions/split`（需要 `canManage` 权限）：将当前书籍或 `comicIds` 从多格式版本组中拆出，并标记 `editionSplitLocked = 1`，防止自动扫描重建再次合并。
 
@@ -681,6 +685,23 @@ Content-Type: application/json
 | POST | `/api/comics/:id/warmup` | 页面预热 |
 | POST | `/api/comics/:id/warmup-done` | 预热完成 |
 | POST | `/api/thumbnails/manage` | 缩略图管理 🔒管理员 |
+
+### 页面压缩（按需请求）
+
+`GET /api/comics/:id/page/:pageIndex` 支持在请求时附带压缩参数，服务端只负责把数值钳制到合法范围：
+
+| 参数 | 说明 |
+|:---|:---|
+| `cz=1` | 开启压缩；缺省不压缩 |
+| `cth` | 触发阈值（KB）；单页原图小于它时直接返回原图 |
+| `cw` | 压缩后最大宽度（px），等比缩小不裁切 |
+| `cq` | 质量档 1~100 |
+| `ct` | 目标体积（KB）；`0` 表示不使用目标体积模式 |
+| `orig=1` | 强制返回原图，优先级最高 |
+
+响应头 `X-Page-Compressed: 1|0` 与 `X-Page-Original-Size` 可用于判断本次是否压缩以及原图大小。
+
+网页阅读器受「站点设置 → 阅读器 → 阅读页画质压缩」总开关控制。第三方客户端可走独立开关：请求带 `?client=1` 或请求头 `X-Nowen-Client: 1`，此时是否允许压缩由「允许客户端按需请求压缩」决定，不受网页总开关影响；关闭时客户端请求一律返回原图。
 
 ### 页面预热与阅读会话
 
@@ -1109,6 +1130,7 @@ Content-Type: application/json
 | GET | `/api/admin/libraries/:id/series-layout-snapshots` | 获取漫画书库作品目录层级快照摘要列表 |
 | GET | `/api/admin/libraries/:id/series-layout-snapshots/:snapshotId/export` | 导出指定快照的完整版本化 JSON 备份 |
 | POST | `/api/admin/libraries/:id/series-layout-snapshots/:snapshotId/restore` | 原子恢复指定快照的书库深度与目录作品结构 |
+| PUT | `/api/admin/library-order` | 批量调整书库显示顺序（body `{"ids":[...]}`，按序写入 `sortOrder`；未列出的书库按原顺序追加到末尾，返回重排后的列表） |
 | GET | `/api/libraries/accessible` | 获取当前用户可访问书库 🔒 |
 | GET | `/api/libraries/:id/directories` | 获取可访问漫画书库的目录分类导航节点、作品计数与面包屑 🔒 |
 | POST | `/api/libraries/:id/scan` | 扫描当前用户可管理的书库 🔒（需要 canManage） |
@@ -1465,3 +1487,48 @@ PUT /api/admin/user-groups/:id/library-access
 | 方法 | 路径 | 说明 |
 |:---|:---|:---|
 | GET | `/api/system/pdf-renderer` | PDF 渲染器状态 |
+
+## 🔗 在线书源 → 本地书库导入
+
+把在线书的全部文字章节合并成一个本地文件写入指定书库目录，随后自动增量扫描入库。图片章节（漫画源）暂不支持。
+
+| 方法 | 路径 | 说明 |
+|:---|:---|:---|
+| POST | `/api/sources/import/:id` | 启动导入任务，`:id` 为在线书 virtualId；需登录且对目标书库有 manage 权限 |
+| GET | `/api/sources/import/:id` | 查询任务进度 |
+| DELETE | `/api/sources/import/:id` | 取消正在运行的任务（已写盘的章节缓存保留） |
+
+`POST` 请求体：
+
+```json
+{
+  "libraryId": "lib_xxx",
+  "format": "txt"
+}
+```
+
+`format` 取 `txt`（默认）或 `epub`。
+
+任务对象：
+
+```json
+{
+  "job": {
+    "comicId": "online:<instanceId>:<ref>",
+    "status": "running | done | failed | cancelled",
+    "stage": "fetching | merging | writing | scanning | finished",
+    "total": 320,
+    "done": 128,
+    "failed": 0,
+    "format": "txt",
+    "libraryId": "lib_xxx",
+    "targetPath": "/library/书名.txt",
+    "newComicId": "a1b2c3d4e5f6",
+    "message": "已导入 320 章",
+    "startedAt": "2026-12-08T00:58:04+08:00",
+    "updatedAt": "2026-12-08T01:03:11+08:00"
+  }
+}
+```
+
+拒绝条件（返回 400 与中文原因）：Calibre 布局书库、书库已锁定、书库目录不可访问、非法 virtualId、不支持的格式。`Library` 校验失败返回 404/403。

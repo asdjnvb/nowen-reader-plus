@@ -651,19 +651,29 @@ func GetPageImageData(comicID string, pageIndex int) ([]byte, error) {
 // GetComicThumbnail returns the thumbnail and cover aspect ratio for a comic.
 func GetComicThumbnail(comicID string) ([]byte, string, float64, error) {
 	comic, dbErr := store.GetComicByID(comicID)
-	if dbErr == nil && comic != nil && strings.TrimSpace(comic.CoverImageURL) != "" {
-		if resolvedPath, _, ok := archive.ResolveThumbnailCachePath(comicID); ok {
-			if data, err := os.ReadFile(resolvedPath); err == nil && len(data) > 0 {
-				return data, archive.ThumbnailMimeType(data), 0, nil
+	if dbErr == nil && comic != nil {
+		// Calibre 库把封面放在作品目录的 cover.jpg，优先于包内首页。
+		if fp, _, fpErr := FindComicFilePath(comicID); fpErr == nil {
+			if coverPath := FindCalibreCover(fp); coverPath != "" {
+				if data, mime, ratio, coverErr := archive.GenerateThumbnailFromImage(coverPath, comicID); coverErr == nil && len(data) > 0 {
+					return data, mime, ratio, nil
+				}
 			}
 		}
-		if err := cacheCoverAsThumbnail(comicID, comic.CoverImageURL); err == nil {
-			cachePath := archive.ThumbnailCachePath(comicID)
-			if data, readErr := os.ReadFile(cachePath); readErr == nil && len(data) > 0 {
-				return data, archive.ThumbnailMimeType(data), 0, nil
+		if strings.TrimSpace(comic.CoverImageURL) != "" {
+			if resolvedPath, _, ok := archive.ResolveThumbnailCachePath(comicID); ok {
+				if data, err := os.ReadFile(resolvedPath); err == nil && len(data) > 0 {
+					return data, archive.ThumbnailMimeType(data), 0, nil
+				}
 			}
-		} else {
-			log.Printf("[thumbnail] external cover failed for %s, falling back to archive cover: %v", comicID, err)
+			if err := cacheCoverAsThumbnail(comicID, comic.CoverImageURL); err == nil {
+				cachePath := archive.ThumbnailCachePath(comicID)
+				if data, readErr := os.ReadFile(cachePath); readErr == nil && len(data) > 0 {
+					return data, archive.ThumbnailMimeType(data), 0, nil
+				}
+			} else {
+				log.Printf("[thumbnail] external cover failed for %s, falling back to archive cover: %v", comicID, err)
+			}
 		}
 	}
 

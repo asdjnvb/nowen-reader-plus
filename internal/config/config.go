@@ -81,6 +81,10 @@ type SiteConfig struct {
 	// 查看时等比缩小并重编码为 WebP，以节省带宽。
 	// PageCompressEnabled 是总开关（nil 视为 true）；关闭时前端传来的参数一律忽略。
 	PageCompressEnabled *bool `json:"pageCompressEnabled,omitempty"`
+	// PageCompressClientEnabled 允许第三方客户端主动请求压缩。
+	// 与 PageCompressEnabled 相互独立：网页端受总开关约束，客户端带显式标识
+	// （?client=1 或 X-Nowen-Client: 1）时改由本开关决定。缺省关闭。
+	PageCompressClientEnabled *bool `json:"pageCompressClientEnabled,omitempty"`
 	// PageCompressThresholdKB 触发压缩的单页体积阈值（KB），默认 1024。
 	PageCompressThresholdKB int `json:"pageCompressThresholdKB,omitempty"`
 	// PageCompressMaxWidth 压缩后的最大宽度（像素），默认 1600。
@@ -506,6 +510,13 @@ const (
 func GetPageCompressEnabled() bool {
 	cfg := loadSiteConfig()
 	return cfg.PageCompressEnabled == nil || *cfg.PageCompressEnabled
+}
+
+// GetPageCompressClientEnabled 返回「允许客户端主动请求压缩」开关，缺省关闭。
+// 该开关只影响带显式客户端标识的请求，网页阅读器仍由 GetPageCompressEnabled 控制。
+func GetPageCompressClientEnabled() bool {
+	cfg := loadSiteConfig()
+	return cfg.PageCompressClientEnabled != nil && *cfg.PageCompressClientEnabled
 }
 
 // GetPageCompressThresholdKB 返回站点级默认阈值（KB）。

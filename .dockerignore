@@ -1,7 +1,9 @@
-# Binaries
+# Binaries（本地编译产物不进镜像，省下几十 MB 构建上下文）
 nowen-reader
 nowen-reader.exe
+nowen-server.exe
 nowen-reader-linux-*
+*.exe
 
 # Data & Cache
 data/
@@ -32,10 +34,19 @@ coverage.out
 build-output.txt
 err*.txt
 git-tmp*.txt
+.testrun/
+backup/
+.testdata2.log
+*.log
+all.json
 
 # Documentation (not needed in image)
 README.md
+README.en.md
 LICENSE
+DOCKERHUB.md
+docs/
+*.md
 
 # Node modules (frontend handled in Dockerfile)
 frontend/node_modules/

@@ -1,10 +1,13 @@
-.PHONY: build run dev clean test docker docker-push frontend all migrate
+.PHONY: build run dev clean test docker docker-push docker-multiarch docker-pro docker-pro-push docker-pro-multiarch docker-up docker-down docker-logs docker-up-pro docker-down-pro docker-logs-pro frontend all migrate
 
 BINARY=nowen-reader
 MIGRATE_BINARY=nowen-migrate
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo "dev")
 BUILD_TIME ?= $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
 GIT_COMMIT ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo "unknown")
+
+# pro 版本镜像名（与官方 cropflre/nowen-reader 并存，不互相覆盖）
+IMAGE_PRO ?= cropflre/nowen-reader-pro
 
 LDFLAGS=-ldflags "-s -w \
 	-X main.Version=$(VERSION) \
@@ -93,6 +96,42 @@ docker-multiarch:
 		-t cropflre/nowen-reader:latest \
 		--push \
 		.
+
+# ---- pro 版本（镜像名带 -pro 后缀）----
+
+docker-pro:
+	docker build \
+		--build-arg VERSION=$(VERSION) \
+		--build-arg BUILD_TIME=$(BUILD_TIME) \
+		--build-arg GIT_COMMIT=$(GIT_COMMIT) \
+		-t $(IMAGE_PRO):$(VERSION) \
+		-t $(IMAGE_PRO):latest \
+		.
+
+docker-pro-push:
+	docker push $(IMAGE_PRO):latest
+	docker push $(IMAGE_PRO):$(VERSION)
+
+# 多平台 pro 镜像（amd64 + arm64，直接推送到仓库）
+docker-pro-multiarch:
+	docker buildx build \
+		--platform linux/amd64,linux/arm64 \
+		--build-arg VERSION=$(VERSION) \
+		--build-arg BUILD_TIME=$(BUILD_TIME) \
+		--build-arg GIT_COMMIT=$(GIT_COMMIT) \
+		-t $(IMAGE_PRO):$(VERSION) \
+		-t $(IMAGE_PRO):latest \
+		--push \
+		.
+
+docker-up-pro:
+	docker compose -f docker-compose.pro.yml up -d --build
+
+docker-down-pro:
+	docker compose -f docker-compose.pro.yml down
+
+docker-logs-pro:
+	docker compose -f docker-compose.pro.yml logs -f
 
 docker-up:
 	docker compose up -d

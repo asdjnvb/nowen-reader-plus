@@ -5,6 +5,7 @@ import { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import {
   Tag,
   Layers,
+  BookOpen,
   Pencil,
   Trash2,
   Merge,
@@ -45,7 +46,75 @@ interface CategoryItem {
   count: number;
 }
 
+interface PublisherItem {
+  id: number;
+  name: string;
+  count: number;
+}
+
 // ── API helpers (with error handling) ──
+
+async function fetchPublishers(): Promise<PublisherItem[]> {
+  try {
+    const res = await fetch(apiPath("/api/publishers"));
+    if (!res.ok) return [];
+    const data = await res.json();
+    return data.publishers || [];
+  } catch {
+    return [];
+  }
+}
+
+async function apiRenamePublisher(oldName: string, newName: string): Promise<{ ok: boolean; error?: string }> {
+  try {
+    const res = await fetch(apiPath("/api/publishers/rename"), {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ oldName, newName }),
+    });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      return { ok: false, error: data.error || `HTTP ${res.status}` };
+    }
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: String(e) };
+  }
+}
+
+async function apiDeletePublisher(name: string): Promise<{ ok: boolean; error?: string }> {
+  try {
+    const res = await fetch(apiPath("/api/publishers"), {
+      method: "DELETE",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name }),
+    });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      return { ok: false, error: data.error || `HTTP ${res.status}` };
+    }
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: String(e) };
+  }
+}
+
+async function apiMergePublishers(sourceNames: string[], targetName: string): Promise<{ ok: boolean; error?: string }> {
+  try {
+    const res = await fetch(apiPath("/api/publishers/merge"), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sourceNames, targetName }),
+    });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      return { ok: false, error: data.error || `HTTP ${res.status}` };
+    }
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: String(e) };
+  }
+}
 
 async function fetchTags(): Promise<TagItem[]> {
   try {
@@ -260,15 +329,17 @@ export default function TagManagerPage() {
   const { user, loading: authLoading } = useAuth();
   const isAdmin = user?.role === "admin";
 
-  const [activeTab, setActiveTab] = useState<"tags" | "categories">("tags");
+  const [activeTab, setActiveTab] = useState<"tags" | "categories" | "publishers">("tags");
   const [tags, setTags] = useState<TagItem[]>([]);
   const [categories, setCategories] = useState<CategoryItem[]>([]);
+  const [publishers, setPublishers] = useState<PublisherItem[]>([]);
   const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(true);
 
   // Pagination
   const [tagPage, setTagPage] = useState(1);
   const [catPage, setCatPage] = useState(1);
+  const [pubPage, setPubPage] = useState(1);
   const [pageSize, setPageSize] = useState(50);
 
   // Sorting
@@ -309,6 +380,15 @@ export default function TagManagerPage() {
   const [editCatIcon, setEditCatIcon] = useState("");
   const [selectedCategories, setSelectedCategories] = useState<Set<string>>(new Set());
 
+  // 原作编辑与选择状态
+  const [editingPublisher, setEditingPublisher] = useState<string | null>(null);
+  const [editPubValue, setEditPubValue] = useState("");
+  const [selectedPublishers, setSelectedPublishers] = useState<Set<string>>(new Set());
+  const [showPubMerge, setShowPubMerge] = useState(false);
+  const [pubMergeTarget, setPubMergeTarget] = useState("");
+  const [showNewPubInput, setShowNewPubInput] = useState(false);
+  const [newPubName, setNewPubName] = useState("");
+
   // Batch operation loading
   const [batchLoading, setBatchLoading] = useState(false);
 
@@ -326,9 +406,10 @@ export default function TagManagerPage() {
 
   const loadData = useCallback(async () => {
     setLoading(true);
-    const [tagsData, catsData] = await Promise.all([fetchTags(), fetchCategories()]);
+    const [tagsData, catsData, pubsData] = await Promise.all([fetchTags(), fetchCategories(), fetchPublishers()]);
     setTags(tagsData);
     setCategories(catsData);
+    setPublishers(pubsData);
     setLoading(false);
   }, []);
 
@@ -342,6 +423,7 @@ export default function TagManagerPage() {
   useEffect(() => {
     setTagPage(1);
     setCatPage(1);
+    setPubPage(1);
   }, [search]);
 
   // ── Sorting & filtering logic ──
@@ -372,10 +454,17 @@ export default function TagManagerPage() {
     return sortItems(filtered);
   }, [categories, search, sortItems]);
 
+  const filteredPublishers = useMemo(() => {
+    const q = search.toLowerCase();
+    const filtered = publishers.filter((item) => item.name.toLowerCase().includes(q));
+    return sortItems(filtered);
+  }, [publishers, search, sortItems]);
+
   // ── Pagination logic ──
 
   const tagTotalPages = Math.max(1, Math.ceil(filteredTags.length / pageSize));
   const catTotalPages = Math.max(1, Math.ceil(filteredCategories.length / pageSize));
+  const pubTotalPages = Math.max(1, Math.ceil(filteredPublishers.length / pageSize));
 
   const pagedTags = useMemo(() => {
     const start = (tagPage - 1) * pageSize;
@@ -387,6 +476,11 @@ export default function TagManagerPage() {
     return filteredCategories.slice(start, start + pageSize);
   }, [filteredCategories, catPage, pageSize]);
 
+  const pagedPublishers = useMemo(() => {
+    const start = (pubPage - 1) * pageSize;
+    return filteredPublishers.slice(start, start + pageSize);
+  }, [filteredPublishers, pubPage, pageSize]);
+
   // Clamp pages when data changes
   useEffect(() => {
     if (tagPage > tagTotalPages) setTagPage(Math.max(1, tagTotalPages));
@@ -395,6 +489,10 @@ export default function TagManagerPage() {
   useEffect(() => {
     if (catPage > catTotalPages) setCatPage(Math.max(1, catTotalPages));
   }, [catPage, catTotalPages]);
+
+  useEffect(() => {
+    if (pubPage > pubTotalPages) setPubPage(Math.max(1, pubTotalPages));
+  }, [pubPage, pubTotalPages]);
 
   // ── Toggle sort ──
   const toggleSort = (field: SortField) => {
@@ -723,6 +821,121 @@ export default function TagManagerPage() {
     });
   };
 
+  // ── Publisher actions ──
+
+  const handleRenamePublisher = async (oldName: string) => {
+    if (renamingRef.current) return;
+    if (!editPubValue.trim() || editPubValue.trim() === oldName) {
+      setEditingPublisher(null);
+      return;
+    }
+    renamingRef.current = true;
+    const newName = editPubValue.trim();
+    const result = await apiRenamePublisher(oldName, newName);
+    renamingRef.current = false;
+    setEditingPublisher(null);
+    if (result.ok) {
+      showToast(t.tagManager?.edit || "更新成功", "success");
+      await loadData();
+    } else {
+      showToast(result.error || "操作失败", "error");
+    }
+  };
+
+  const handleDeletePublisher = (name: string) => {
+    setConfirmAction({
+      title: t.common?.delete || "删除",
+      message: `${t.tagManager?.confirmDeletePublisher || "确认删除原作"} "${name}"？`,
+      onConfirm: async () => {
+        setConfirmAction(null);
+        const result = await apiDeletePublisher(name);
+        if (result.ok) {
+          setSelectedPublishers((prev) => { const next = new Set(prev); next.delete(name); return next; });
+          showToast(`${t.common?.delete || "删除"}成功`, "success");
+          await loadData();
+        } else {
+          showToast(result.error || "操作失败", "error");
+        }
+      },
+    });
+  };
+
+  const handleBatchDeletePublishers = async () => {
+    if (selectedPublishers.size === 0) return;
+    setConfirmAction({
+      title: t.tagManager?.batchDelete || "批量删除",
+      message: `${t.tagManager?.confirmBatchDeletePublishers || "确认删除选中的"} ${selectedPublishers.size} ${t.tagManager?.publishersUnit || "个原作"}？${t.tagManager?.batchDeletePublishersWarning || "此操作将清空选中原作在书籍上的记录，不可撤销。"}`,
+      onConfirm: async () => {
+        setConfirmAction(null);
+        setBatchLoading(true);
+        let successCount = 0;
+        let failCount = 0;
+        for (const name of selectedPublishers) {
+          const result = await apiDeletePublisher(name);
+          if (result.ok) successCount++;
+          else failCount++;
+        }
+        setBatchLoading(false);
+        setSelectedPublishers(new Set());
+        if (failCount > 0) {
+          showToast(`${t.tagManager?.batchDeletePartial || "删除完成"}：${successCount} ${t.tagManager?.success || "成功"}, ${failCount} ${t.tagManager?.failed || "失败"}`, "error");
+        } else {
+          showToast(`${t.tagManager?.batchDeleteDone || "已删除"} ${successCount} ${t.tagManager?.publishersUnit || "个原作"}`, "success");
+        }
+        await loadData();
+      },
+    });
+  };
+
+  const handleMergePublishers = async () => {
+    if (!pubMergeTarget.trim() || selectedPublishers.size < 2) return;
+    const sourceNames = Array.from(selectedPublishers);
+    const targetName = pubMergeTarget.trim();
+    const result = await apiMergePublishers(sourceNames, targetName);
+    if (result.ok) {
+      setSelectedPublishers(new Set());
+      setShowPubMerge(false);
+      setPubMergeTarget("");
+      showToast(t.tagManager?.merge || "合并成功", "success");
+      await loadData();
+    } else {
+      showToast(result.error || "操作失败", "error");
+    }
+  };
+
+  const handleCreatePublisher = async () => {
+    if (!newPubName.trim()) return;
+    const name = newPubName.trim();
+    // 后端没有单独创建原作的接口：用一个占位作品写入再清空不现实。
+    // 原作来自 ComicInfo.xml 的 Publisher，只有在书籍上出现才会成为候选项，
+    // 因此这里给出明确提示，而不是假装创建成功。
+    setShowNewPubInput(false);
+    setNewPubName("");
+    showToast("原作来自书籍的 ComicInfo.xml 出版社字段，会在书籍元数据包含该值时自动出现", "error");
+  };
+
+  const togglePublisherSelect = (name: string) => {
+    setSelectedPublishers((prev) => {
+      const next = new Set(prev);
+      if (next.has(name)) next.delete(name);
+      else next.add(name);
+      return next;
+    });
+  };
+
+  const selectAllPagePublishers = () => {
+    const allOnPage = new Set(pagedPublishers.map((p) => p.name));
+    const allSelected = pagedPublishers.every((p) => selectedPublishers.has(p.name));
+    setSelectedPublishers((prev) => {
+      const next = new Set(prev);
+      for (const name of allOnPage) {
+        if (allSelected) next.delete(name);
+        else next.add(name);
+      }
+      return next;
+    });
+  };
+
   const toggleCategorySelect = (slug: string) => {
     setSelectedCategories((prev) => {
       const next = new Set(prev);
@@ -753,6 +966,7 @@ export default function TagManagerPage() {
   // Check if all items on current page are selected
   const allPageTagsSelected = pagedTags.length > 0 && pagedTags.every((t) => selectedTags.has(t.name));
   const allPageCatsSelected = pagedCategories.length > 0 && pagedCategories.every((c) => selectedCategories.has(c.slug));
+  const allPagePubsSelected = pagedPublishers.length > 0 && pagedPublishers.every((p) => selectedPublishers.has(p.name));
 
   return (
     <>
@@ -776,7 +990,7 @@ export default function TagManagerPage() {
         {/* Tab Switcher */}
         <div className="flex gap-1 rounded-xl bg-card p-1 mb-4">
           <button
-            onClick={() => { setActiveTab("tags"); setSelectedCategories(new Set()); }}
+            onClick={() => { setActiveTab("tags"); setSelectedCategories(new Set()); setSelectedPublishers(new Set()); }}
             className={`flex-1 flex items-center justify-center gap-2 rounded-lg py-2.5 text-sm font-medium transition-colors ${
               activeTab === "tags" ? "bg-accent text-white shadow-sm" : "text-muted hover:text-foreground"
             }`}
@@ -785,13 +999,22 @@ export default function TagManagerPage() {
             {t.tagManager?.tagsTab || "标签"} ({tags.length})
           </button>
           <button
-            onClick={() => { setActiveTab("categories"); setSelectedTags(new Set()); }}
+            onClick={() => { setActiveTab("categories"); setSelectedTags(new Set()); setSelectedPublishers(new Set()); }}
             className={`flex-1 flex items-center justify-center gap-2 rounded-lg py-2.5 text-sm font-medium transition-colors ${
               activeTab === "categories" ? "bg-accent text-white shadow-sm" : "text-muted hover:text-foreground"
             }`}
           >
             <Layers className="h-4 w-4" />
             {t.tagManager?.categoriesTab || "分类"} ({categories.length})
+          </button>
+          <button
+            onClick={() => { setActiveTab("publishers"); setSelectedTags(new Set()); setSelectedCategories(new Set()); }}
+            className={`flex-1 flex items-center justify-center gap-2 rounded-lg py-2.5 text-sm font-medium transition-colors ${
+              activeTab === "publishers" ? "bg-accent text-white shadow-sm" : "text-muted hover:text-foreground"
+            }`}
+          >
+            <BookOpen className="h-4 w-4" />
+            {t.tagManager?.publishersTab || "原作"} ({publishers.length})
           </button>
         </div>
 
@@ -870,6 +1093,17 @@ export default function TagManagerPage() {
                 <span className="hidden sm:inline">恢复默认</span>
               </button>
             )}
+            {/* 新建原作（来自书籍 ComicInfo.xml 的出版社，手动新建仅作说明） */}
+            {activeTab === "publishers" && isAdmin && (
+              <button
+                onClick={() => setShowNewPubInput(!showNewPubInput)}
+                className="flex h-9 items-center gap-1.5 rounded-lg border border-border/50 bg-card px-3 text-xs font-medium text-accent transition-colors hover:bg-accent/5 hover:border-accent/40"
+                title={t.tagManager?.createPublisher || "新建原作"}
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">{t.tagManager?.createPublisher || "新建"}</span>
+              </button>
+            )}
           </div>
         </div>
 
@@ -931,6 +1165,35 @@ export default function TagManagerPage() {
             </button>
             <button
               onClick={() => { setShowNewCatInput(false); setNewCatName(""); setNewCatIcon("📚"); }}
+              className="rounded-lg p-1.5 text-muted hover:text-foreground"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
+
+        {/* New publisher input */}
+        {showNewPubInput && activeTab === "publishers" && isAdmin && (
+          <div className="mb-4 flex items-center gap-2 rounded-xl bg-card border border-border/50 p-3">
+            <BookOpen className="h-4 w-4 text-accent shrink-0" />
+            <input
+              type="text"
+              value={newPubName}
+              onChange={(e) => setNewPubName(e.target.value)}
+              onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing && e.keyCode !== 229) handleCreatePublisher(); if (e.key === "Escape") { setShowNewPubInput(false); setNewPubName(""); } }}
+              placeholder={t.tagManager?.newPublisherPlaceholder || "输入新原作名称..."}
+              className="flex-1 bg-transparent text-sm text-foreground placeholder-muted/50 outline-none"
+              autoFocus
+            />
+            <button
+              onClick={handleCreatePublisher}
+              disabled={!newPubName.trim()}
+              className="rounded-lg bg-accent px-3 py-1.5 text-xs font-medium text-white disabled:opacity-50"
+            >
+              {t.tagManager?.create || "创建"}
+            </button>
+            <button
+              onClick={() => { setShowNewPubInput(false); setNewPubName(""); }}
               className="rounded-lg p-1.5 text-muted hover:text-foreground"
             >
               <X className="h-3.5 w-3.5" />
@@ -1018,6 +1281,42 @@ export default function TagManagerPage() {
               <button
                 onClick={() => setSelectedCategories(new Set())}
                 className="rounded-lg p-1.5 text-muted hover:text-foreground"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Batch actions bar for publishers */}
+        {activeTab === "publishers" && selectedPublishers.size > 0 && isAdmin && (
+          <div className="mb-4 flex flex-wrap items-center gap-2 rounded-xl bg-accent/10 border border-accent/20 p-3 animate-in fade-in duration-200">
+            <span className="text-sm text-accent font-medium">
+              {t.tagManager?.selected || "已选择"} {selectedPublishers.size} {t.tagManager?.publishersUnit || "个原作"}
+            </span>
+            <div className="flex flex-wrap items-center gap-1.5 ml-auto">
+              {selectedPublishers.size >= 2 && (
+                <button
+                  onClick={() => { setShowPubMerge(true); setPubMergeTarget(Array.from(selectedPublishers)[0]); }}
+                  disabled={batchLoading}
+                  className="flex items-center gap-1.5 rounded-lg bg-accent px-3 py-1.5 text-xs font-medium text-white disabled:opacity-50"
+                >
+                  <Merge className="h-3.5 w-3.5" />
+                  {t.tagManager?.merge || "合并"}
+                </button>
+              )}
+              <button
+                onClick={handleBatchDeletePublishers}
+                disabled={batchLoading}
+                className="flex items-center gap-1.5 rounded-lg bg-red-500/10 border border-red-500/20 px-3 py-1.5 text-xs font-medium text-red-400 hover:bg-red-500/20 disabled:opacity-50"
+              >
+                {batchLoading ? <RefreshCw className="h-3.5 w-3.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5" />}
+                {t.tagManager?.batchDelete || "批量删除"}
+              </button>
+              <button
+                onClick={() => setSelectedPublishers(new Set())}
+                className="rounded-lg p-1.5 text-muted hover:text-foreground"
+                title={t.tagManager?.clearSelection || "取消选择"}
               >
                 <X className="h-4 w-4" />
               </button>
@@ -1168,11 +1467,11 @@ export default function TagManagerPage() {
               totalItems={filteredTags.length}
               pageSize={pageSize}
               onPageChange={setTagPage}
-              onPageSizeChange={(s) => { setPageSize(s); setTagPage(1); setCatPage(1); }}
+              onPageSizeChange={(s) => { setPageSize(s); setTagPage(1); setCatPage(1); setPubPage(1); }}
               t={t}
             />
           </div>
-        ) : (
+        ) : activeTab === "categories" ? (
           /* ── Categories List ── */
           <div>
             {/* Select all header */}
@@ -1325,7 +1624,117 @@ export default function TagManagerPage() {
               totalItems={filteredCategories.length}
               pageSize={pageSize}
               onPageChange={setCatPage}
-              onPageSizeChange={(s) => { setPageSize(s); setTagPage(1); setCatPage(1); }}
+              onPageSizeChange={(s) => { setPageSize(s); setTagPage(1); setCatPage(1); setPubPage(1); }}
+              t={t}
+            />
+          </div>
+        ) : (
+          /* ── Publishers List ── */
+          <div>
+            {isAdmin && filteredPublishers.length > 0 && (
+              <div className="flex items-center gap-3 mb-2 px-1">
+                <button
+                  onClick={selectAllPagePublishers}
+                  className="flex items-center gap-2 text-xs text-muted hover:text-foreground transition-colors"
+                >
+                  {allPagePubsSelected ? (
+                    <CheckSquare className="h-4 w-4 text-accent" />
+                  ) : (
+                    <Square className="h-4 w-4" />
+                  )}
+                  {allPagePubsSelected
+                    ? (t.tagManager?.deselectAll || "取消全选")
+                    : (t.tagManager?.selectAllPage || "全选当页")}
+                </button>
+                <span className="text-xs text-muted">
+                  {t.tagManager?.showing || "当前"} {pagedPublishers.length} / {filteredPublishers.length}
+                </span>
+              </div>
+            )}
+
+            <div className="space-y-2">
+              {pagedPublishers.length === 0 ? (
+                <div className="py-12 text-center text-sm text-muted">
+                  {search ? (t.tagManager?.noSearchResults || "未找到匹配结果") : (t.tagManager?.noPublishers || "暂无原作")}
+                </div>
+              ) : (
+                pagedPublishers.map((pub) => (
+                  <div
+                    key={pub.id}
+                    className={`group flex items-center gap-3 rounded-xl border p-3 transition-colors ${
+                      selectedPublishers.has(pub.name)
+                        ? "border-accent/40 bg-accent/5"
+                        : "border-border/40 bg-card hover:border-border/60"
+                    }`}
+                  >
+                    {isAdmin && (
+                      <button
+                        onClick={() => togglePublisherSelect(pub.name)}
+                        className={`h-5 w-5 shrink-0 rounded border-2 flex items-center justify-center transition-colors ${
+                          selectedPublishers.has(pub.name)
+                            ? "border-accent bg-accent text-white"
+                            : "border-muted/40 hover:border-accent/60"
+                        }`}
+                      >
+                        {selectedPublishers.has(pub.name) && <Check className="h-3 w-3" />}
+                      </button>
+                    )}
+
+                    <BookOpen className="h-4 w-4 shrink-0 text-muted/60" />
+
+                    {editingPublisher === pub.name ? (
+                      <input
+                        value={editPubValue}
+                        onChange={(e) => setEditPubValue(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") {
+                            if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                            e.currentTarget.blur();
+                          }
+                          if (e.key === "Escape") setEditingPublisher(null);
+                        }}
+                        onBlur={() => handleRenamePublisher(pub.name)}
+                        className="flex-1 min-w-0 rounded-lg bg-background px-2 py-1 text-sm text-foreground outline-none ring-1 ring-accent/50"
+                        autoFocus
+                      />
+                    ) : (
+                      <span className="flex-1 min-w-0 truncate text-sm font-medium text-foreground">{pub.name}</span>
+                    )}
+
+                    <span className="shrink-0 rounded-full bg-background px-2 py-0.5 text-xs text-muted">
+                      {pub.count}
+                    </span>
+
+                    {isAdmin && (
+                      <div className="flex shrink-0 items-center gap-1 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity">
+                        <button
+                          onClick={() => { setEditingPublisher(pub.name); setEditPubValue(pub.name); }}
+                          className="rounded-lg p-1.5 text-muted hover:bg-card-hover hover:text-foreground"
+                          title={t.tagManager?.rename || "重命名"}
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          onClick={() => handleDeletePublisher(pub.name)}
+                          className="rounded-lg p-1.5 text-muted hover:bg-red-500/10 hover:text-red-400"
+                          title={t.common?.delete || "删除"}
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                ))
+              )}
+            </div>
+
+            <Pagination
+              currentPage={pubPage}
+              totalPages={pubTotalPages}
+              totalItems={filteredPublishers.length}
+              pageSize={pageSize}
+              onPageChange={setPubPage}
+              onPageSizeChange={(s) => { setPageSize(s); setTagPage(1); setCatPage(1); setPubPage(1); }}
               t={t}
             />
           </div>
@@ -1372,6 +1781,55 @@ export default function TagManagerPage() {
               <button
                 onClick={handleMergeTags}
                 disabled={!mergeTarget.trim()}
+                className="rounded-lg bg-accent px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
+              >
+                {t.tagManager?.merge || "合并"}
+              </button>
+            </div>
+          </div>
+        </>
+      )}
+
+      {/* Merge Publishers Modal */}
+      {showPubMerge && (
+        <>
+          <div className="fixed inset-0 z-50 bg-black/60 animate-backdrop-in" onClick={() => setShowPubMerge(false)} />
+          <div className="fixed left-1/2 top-1/2 z-50 w-[calc(100%-2rem)] max-w-96 -translate-x-1/2 -translate-y-1/2 rounded-2xl bg-card border border-border p-6 shadow-2xl animate-modal-in">
+            <h3 className="text-lg font-semibold text-foreground">
+              {t.tagManager?.mergeTitle || "合并"} · {t.tagManager?.publishersTab || "原作"}
+            </h3>
+            <p className="mt-2 text-sm text-muted">
+              {t.tagManager?.mergeDesc || "将选中的项合并为一个。"}
+            </p>
+            <div className="mt-3 flex flex-wrap gap-1.5 max-h-32 overflow-y-auto">
+              {Array.from(selectedPublishers).map((name) => (
+                <span key={name} className="rounded-full bg-accent/15 px-2.5 py-0.5 text-xs font-medium text-accent">
+                  {name}
+                </span>
+              ))}
+            </div>
+            <div className="mt-4">
+              <label className="text-xs font-medium text-muted mb-1 block">
+                {t.tagManager?.mergeTargetLabel || "目标名称"}
+              </label>
+              <input
+                value={pubMergeTarget}
+                onChange={(e) => setPubMergeTarget(e.target.value)}
+                onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing && e.keyCode !== 229) handleMergePublishers(); }}
+                className="w-full rounded-lg border border-border/50 bg-background px-3 py-2 text-sm text-foreground outline-none focus:border-accent/50"
+                autoFocus
+              />
+            </div>
+            <div className="mt-5 flex justify-end gap-3">
+              <button
+                onClick={() => setShowPubMerge(false)}
+                className="rounded-lg bg-card px-4 py-2 text-sm text-foreground"
+              >
+                {t.common?.cancel || "取消"}
+              </button>
+              <button
+                onClick={handleMergePublishers}
+                disabled={!pubMergeTarget.trim()}
                 className="rounded-lg bg-accent px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
               >
                 {t.tagManager?.merge || "合并"}

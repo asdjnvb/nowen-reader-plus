@@ -18,6 +18,7 @@ const zhCN = {
     forbiddenDesc: "你没有权限访问这个书库内容",
     backToShelf: "返回书架",
     noPermissionAction: "无权操作此内容",
+    partialResults: "选项较多，仅显示部分结果，可用搜索缩小范围",
   },
 
   // Navbar
@@ -96,6 +97,40 @@ const zhCN = {
     uncategorized: "未分类",
   },
 
+  // Publisher Filter（界面显示为「原作」）
+  publisherFilter: {
+    label: "原作",
+    searchPlaceholder: "搜索原作…",
+    outOfScope: "该原作不在当前分类/标签范围内，点击清除",
+  },
+
+  // 在线书 → 本地书库
+  onlineImport: {
+    button: "导入到本地书库",
+    title: "导入到本地书库",
+    description: "把这本书的全部章节合并成一个文件写入目标书库目录，并自动扫描入库。在线版本会保留。",
+    libraryLabel: "目标书库",
+    formatLabel: "文件格式",
+    formatTxt: "TXT · 纯文本，兼容性最好",
+    formatEpub: "EPUB · 带分章目录",
+    start: "开始导入",
+    cancelRun: "取消导入",
+    close: "关闭",
+    running: "导入中…",
+    stageFetching: "抓取章节",
+    stageMerging: "合并文件",
+    stageWriting: "写入书库",
+    stageScanning: "入库扫描",
+    done: "导入完成",
+    failed: "导入失败",
+    cancelled: "已取消",
+    openResult: "打开作品",
+    progressLabel: "已处理",
+    noLibrary: "没有可写入的书库：需要 manage 权限，且不能是漫画书库、Calibre 布局或已锁定。",
+    lockedHint: "已锁定",
+    calibreHint: "Calibre 布局",
+  },
+
   // Batch Toolbar
   batch: {
     selected: "已选择",
@@ -160,6 +195,7 @@ const zhCN = {
     statusFinished: "已读完",
     statusClear: "清除状态",
     pages: "章节",
+    pageCount: "页数",
     fileSize: "文件大小",
     addedAt: "添加时间",
     readTime: "阅读时长",
@@ -720,6 +756,9 @@ const zhCN = {
     addedAt: "添加时间",
     keepThis: "保留",
     deleteThis: "删除",
+    ignoreGroup: "忽略此组",
+    ignoreThis: "忽略",
+    restoreIgnored: "恢复忽略",
     close: "关闭",
     confirmDelete: "确认删除",
     confirmDeleteMsg: "确定要删除「{title}」吗？此操作将同时删除磁盘上的文件，不可撤销。",
@@ -1235,9 +1274,11 @@ autoDetect: "智能合集",
     title: "标签与分类管理",
     tagsTab: "标签",
     categoriesTab: "分类",
-    searchPlaceholder: "搜索标签或分类...",
+    publishersTab: "原作",
+    searchPlaceholder: "搜索标签、分类或原作...",
     noTags: "暂无标签",
     noCategories: "暂无分类",
+    noPublishers: "暂无原作",
     rename: "重命名",
     edit: "编辑",
     merge: "合并",
@@ -1248,6 +1289,7 @@ autoDetect: "智能合集",
     tags: "个标签",
     confirmDeleteTag: "确认删除标签",
     confirmDeleteCategory: "确认删除分类",
+    confirmDeletePublisher: "确认删除原作",
     // 分页
     total: "共",
     items: "项",
@@ -1267,6 +1309,8 @@ autoDetect: "智能合集",
     newTagPlaceholder: "输入新标签名称...",
     create: "创建",
     createSuccess: "标签已创建",
+    createPublisher: "新建原作",
+    newPublisherPlaceholder: "输入新原作名称...",
     // 搜索
     noSearchResults: "未找到匹配结果",
     // 刷新
@@ -1286,6 +1330,10 @@ autoDetect: "智能合集",
     categoriesUnit: "个分类",
     confirmBatchDeleteCats: "确认删除选中的",
     batchDeleteCatsWarning: "此操作将从所有漫画中移除这些分类。",
+    // 原作
+    publishersUnit: "个原作",
+    confirmBatchDeletePublishers: "确认删除选中的",
+    batchDeletePublishersWarning: "此操作将清空选中原作在书籍上的记录，不可撤销。",
   },
 } satisfies Translations;
 
@@ -1310,6 +1358,7 @@ export interface Translations {
     forbiddenDesc: string;
     backToShelf: string;
     noPermissionAction: string;
+    partialResults: string;
   };
   navbar: {
     searchPlaceholder: string;
@@ -1378,6 +1427,36 @@ export interface Translations {
     label: string;
     uncategorized: string;
   };
+  publisherFilter: {
+    label: string;
+    searchPlaceholder: string;
+    outOfScope: string;
+  };
+  onlineImport: {
+    button: string;
+    title: string;
+    description: string;
+    libraryLabel: string;
+    formatLabel: string;
+    formatTxt: string;
+    formatEpub: string;
+    start: string;
+    cancelRun: string;
+    close: string;
+    running: string;
+    stageFetching: string;
+    stageMerging: string;
+    stageWriting: string;
+    stageScanning: string;
+    done: string;
+    failed: string;
+    cancelled: string;
+    openResult: string;
+    progressLabel: string;
+    noLibrary: string;
+    lockedHint: string;
+    calibreHint: string;
+  };
   batch: {
     selected: string;
     items: string;
@@ -1433,6 +1512,7 @@ export interface Translations {
     statusFinished: string;
     statusClear: string;
     pages: string;
+    pageCount: string;
     fileSize: string;
     addedAt: string;
     readTime: string;
@@ -1966,6 +2046,9 @@ export interface Translations {
     addedAt: string;
     keepThis: string;
     deleteThis: string;
+    ignoreGroup: string;
+    ignoreThis: string;
+    restoreIgnored: string;
     close: string;
     confirmDelete: string;
     confirmDeleteMsg: string;
@@ -2446,9 +2529,11 @@ export interface Translations {
     title: string;
     tagsTab: string;
     categoriesTab: string;
+    publishersTab: string;
     searchPlaceholder: string;
     noTags: string;
     noCategories: string;
+    noPublishers: string;
     rename: string;
     edit: string;
     merge: string;
@@ -2459,6 +2544,7 @@ export interface Translations {
     tags: string;
     confirmDeleteTag: string;
     confirmDeleteCategory: string;
+    confirmDeletePublisher: string;
     // Pagination
     total: string;
     items: string;
@@ -2478,6 +2564,8 @@ export interface Translations {
     newTagPlaceholder: string;
     create: string;
     createSuccess: string;
+    createPublisher: string;
+    newPublisherPlaceholder: string;
     // Search
     noSearchResults: string;
     // Refresh
@@ -2497,5 +2585,8 @@ export interface Translations {
     categoriesUnit: string;
     confirmBatchDeleteCats: string;
     batchDeleteCatsWarning: string;
+    publishersUnit: string;
+    confirmBatchDeletePublishers: string;
+    batchDeletePublishersWarning: string;
   };
 }

@@ -46,6 +46,24 @@ func registerContentRoutes(api *gin.RouterGroup) {
 	}
 
 	// ============================================================
+	// Publishers（原作，来自 Comic.publisher）— 管理页使用
+	// ============================================================
+	pub := NewPublisherHandler()
+	pubRead := api.Group("/publishers")
+	pubRead.Use(middleware.AuthRequired())
+	{
+		pubRead.GET("", pub.ListPublishers)
+	}
+
+	pubAdmin := api.Group("/publishers")
+	pubAdmin.Use(middleware.AdminRequired())
+	{
+		pubAdmin.PUT("/rename", pub.RenamePublisher)
+		pubAdmin.DELETE("", pub.DeletePublisher)
+		pubAdmin.POST("/merge", pub.MergePublishers)
+	}
+
+	// ============================================================
 	// Reading Stats (Phase 2)
 	// ============================================================
 	stats := NewStatsHandler()
