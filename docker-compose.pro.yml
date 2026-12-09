@@ -1,23 +1,20 @@
 # ============================================================
-# NowenReader Pro - 一键部署（pro 命名版本）
+# Plus 增强分支（基于 NowenReader）- 一键部署
 #
-# 与 docker-compose.yml 内容一致，只把镜像 / 容器 / 服务名换成 -pro 后缀，
-# 便于和官方镜像（cropflre/nowen-reader）并存，互不覆盖。
+# 与 docker-compose.yml 内容一致，只是服务 / 容器名带 -pro 后缀，
+# 便于和上游镜像（cropflre/nowen-reader）并存，互不覆盖。
 #
-# 使用:
+# 使用（必须本地构建，本分支没有预构建镜像）:
 #   docker compose -f docker-compose.pro.yml up -d --build
 #   浏览器访问 http://localhost:6680
 #
-# 已构建好镜像时（不本地编译，直接用推送好的镜像）:
-#   docker compose -f docker-compose.pro.yml pull
-#   docker compose -f docker-compose.pro.yml up -d
+# 本文件为 cropflre/nowen-reader 的派生分支配置，非上游官方发布物。
 # ============================================================
 
 services:
   nowen-reader-pro:
-    # --- 方式1: 使用预构建的 pro 镜像 ---
-    image: cropflre/nowen-reader-pro:latest
-    # --- 方式2: 本地构建（compose 自动带上 image 里的名字打标签）---
+    # 本地构建的镜像名（compose 会自动用它打标签）
+    image: nowen-reader-plus:latest
     build:
       context: .
       args:

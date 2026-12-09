@@ -1,3 +1,7 @@
+> **说明**：本文件是上游项目（cropflre/nowen-reader）的 Docker Hub 说明文档，随代码一并保留。
+> 本分支**没有**在 Docker Hub 发布镜像，文档中的镜像地址、徽章与下载量均指**上游**镜像（不含本分支改动）。
+> 部署本分支请按 [README.md](./README.md) 使用本地构建（`docker compose up -d --build`）。
+
 # NowenReader
 
 [![Docker Pulls](https://img.shields.io/docker/pulls/cropflre/nowen-reader?style=flat-square)](https://hub.docker.com/r/cropflre/nowen-reader)

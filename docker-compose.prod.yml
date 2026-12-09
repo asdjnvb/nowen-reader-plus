@@ -1,20 +1,23 @@
 # ============================================================
-# NowenReader - 生产部署（使用 Docker Hub 镜像）
+# Plus 增强分支（基于 NowenReader）- 生产部署
 #
-# 服务器上使用此文件：
-#   docker compose -f docker-compose.prod.yml up -d
+# 注意：本分支没有发布预构建镜像，必须本地构建，否则会拉到上游镜像（不含本分支改动）：
+#   docker compose -f docker-compose.prod.yml up -d --build
 #
 # 或复制为 docker-compose.yml 后直接：
-#   docker compose up -d
+#   docker compose up -d --build
 #
-# 更新镜像：
-#   docker compose -f docker-compose.prod.yml pull
-#   docker compose -f docker-compose.prod.yml up -d
+# 更新（拉取新代码后重建）：
+#   git pull && docker compose -f docker-compose.prod.yml up -d --build
+#
+# 本文件为 cropflre/nowen-reader 的派生分支配置，非上游官方发布物。
 # ============================================================
 
 services:
   nowen-reader:
-    image: cropflre/nowen-reader:latest
+    image: nowen-reader-plus:latest
+    build:
+      context: .
     container_name: nowen-reader
     restart: unless-stopped
     ports:

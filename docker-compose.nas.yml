@@ -1,17 +1,20 @@
 # ============================================================
-# NowenReader - NAS 专用部署配置
+# Plus 增强分支（基于 NowenReader）- NAS 专用部署配置
 #
 # 适用于群晖(Synology)、威联通(QNAP)、铁威马(TerraMaster)等
 #
-# 使用方法:
-#   docker compose -f docker-compose.nas.yml up -d
+# 使用方法（必须本地构建，本分支没有预构建镜像）:
+#   docker compose -f docker-compose.nas.yml up -d --build
 #
 # 请修改下面的路径为你 NAS 上的实际路径
+# 本文件为 cropflre/nowen-reader 的派生分支配置，非上游官方发布物。
 # ============================================================
 
 services:
   nowen-reader:
-    image: cropflre/nowen-reader:latest
+    image: nowen-reader-plus:latest
+    build:
+      context: .
     # 平台架构说明：
     # - ARM 设备（树莓派、部分 NAS）: linux/arm64
     # - x86/x64 设备（群晖 x86、威联通 x86）: linux/amd64

@@ -1,26 +1,20 @@
 # ============================================================
-# NowenReader - 一键部署
+# Plus 增强分支（基于 NowenReader）- 一键部署
 #
-# 使用方法（只需一条命令）:
-#   docker compose up -d
+# 使用方法（必须本地构建，本分支没有预构建镜像）:
+#   docker compose up -d --build
 #
 # 然后打开浏览器访问: http://localhost:6680
 # 默认端口映射: 宿主机6680 -> 容器3000
 #
-# 多平台支持:
-#   镜像同时支持 linux/amd64 和 linux/arm64
-#   方式1: 使用预构建镜像（推荐）→ 注释 build 块，取消注释 image 行
-#   方式2: 本地构建 → 保持 build 块（Docker 自动匹配当前平台）
-#   方式3: 多平台构建推送 → 运行 ./build-multiplatform.sh
+# 本文件为 cropflre/nowen-reader 的派生分支配置，非上游官方发布物。
 # ============================================================
 
 services:
   nowen-reader:
-    # --- 方式1: 使用预构建的多平台镜像（自动匹配 amd64/arm64）---
-    image: cropflre/nowen-reader:latest
+    image: nowen-reader-plus:latest
     # 如果自动检测架构不正确，取消注释下面一行并指定你的平台：
     # platform: linux/amd64    # 或 linux/arm64
-    # --- 方式2: 本地构建（自动匹配当前平台）---
     build:
       context: .
       # 多平台支持: buildx 构建时自动设置，本地构建时使用当前平台

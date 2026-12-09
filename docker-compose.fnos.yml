@@ -1,30 +1,33 @@
 # ============================================================
-# NowenReader - 飞牛OS (fnOS) 专用部署配置
+# Plus 增强分支（基于 NowenReader）- 飞牛OS (fnOS) 专用部署配置
 #
-# 📦 多平台镜像：同时支持 AMD64 和 ARM64 架构，无需手动选择
+# ⚠️ 本分支没有预构建镜像，必须本地构建（--build 不能省），
+#    否则会拉到上游镜像，里面不含本分支的任何改动。
 #
 # 🚀 部署方法：
 #
-#   方式一：飞牛OS Docker 管理界面（推荐小白用户）
+#   方式一：飞牛OS Docker 管理界面
 #     1. 打开飞牛OS的 Docker 管理 → Compose → 新建项目
-#     2. 将本文件内容粘贴到编辑器中
-#     3. 修改下方的漫画目录路径为你NAS上的实际路径
-#     4. 点击"部署"即可
+#     2. 先把本仓库克隆到 NAS，再指向本目录（需要本地构建）
 #
 #   方式二：SSH 命令行
 #     cd /vol1/1000/docker/nowen-reader
-#     docker compose -f docker-compose.fnos.yml up -d
+#     docker compose -f docker-compose.fnos.yml up -d --build
 #
 # 🌐 访问地址：http://你的飞牛IP:6680
 #
-# 📋 更新方法：
-#     docker compose -f docker-compose.fnos.yml pull
-#     docker compose -f docker-compose.fnos.yml up -d
+# 📋 更新方法（拉取新代码后重建）：
+#     git pull
+#     docker compose -f docker-compose.fnos.yml up -d --build
+#
+# 本文件为 cropflre/nowen-reader 的派生分支配置，非上游官方发布物。
 # ============================================================
 
 services:
   nowen-reader:
-    image: cropflre/nowen-reader:latest
+    image: nowen-reader-plus:latest
+    build:
+      context: .
     # 飞牛OS 常见架构：RK3568/RK3566 为 ARM64，x86 机型为 AMD64
     # 如果你的飞牛设备是 ARM 处理器（如 RK3566），保持 linux/arm64
     # 如果是 x86/x64 处理器，改为 linux/amd64

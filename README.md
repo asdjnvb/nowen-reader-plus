@@ -1,18 +1,23 @@
-<h1 align="center">Nowen Reader（弄文阅读）</h1>
+<h1 align="center">Plus 增强分支（基于 NowenReader）</h1>
 
 <p align="center">
-  <img src="https://img.shields.io/github/license/cropflre/nowen-reader?style=flat-square" alt="License" />
-  <img src="https://img.shields.io/github/stars/cropflre/nowen-reader?style=flat-square" alt="Stars" />
-  <img src="https://img.shields.io/docker/pulls/cropflre/nowen-reader?style=flat-square" alt="Docker Pulls" />
-  <img src="https://img.shields.io/docker/image-size/cropflre/nowen-reader/latest?style=flat-square" alt="Image Size" />
-  <img src="https://img.shields.io/badge/Go-1.23-00ADD8?style=flat-square&logo=go" alt="Go" />
-  <img src="https://img.shields.io/badge/React-19-61DAFB?style=flat-square&logo=react" alt="React" />
+  <strong>独立维护的派生分支 · 与上游作者无隶属关系</strong><br>
+  Go 单二进制 · 自托管漫画与小说管理阅读平台
 </p>
 
-<p align="center">
-  <strong>高性能自托管漫画 & 小说管理阅读平台</strong><br>
-  Go 单二进制构建 · 轻量极速 · AI 智能辅助 · NAS 友好
-</p>
+---
+
+> ### ⚠️ 关于本仓库
+>
+> **This is an independent fork of [cropflre/nowen-reader](https://github.com/cropflre/nowen-reader). Not affiliated with or endorsed by the original author.**
+>
+> 本仓库是 [cropflre/nowen-reader](https://github.com/cropflre/nowen-reader)（原作者：cropflre）的**独立派生分支**，在原项目基础上做了大量本地化改造。
+>
+> - 本仓库**不是**上游官方项目，**不代表**原作者立场，也**未获得**原作者的背书或授权推广。
+> - 上游项目的 Issue、Discussion、QQ 群、公众号等社区渠道**与本分支无关**，请勿到上游渠道反馈本分支的问题。
+> - 上游的所有荣誉、Star、下载量均属原项目，与本分支无关。
+> - 本项目遵循上游的 **GPL-3.0** 协议，同样以 GPL-3.0 开源。原作者版权声明与许可证全文见 [LICENSE](./LICENSE)。
+> - 界面内仍沿用原产品名「Nowen Reader / 弄文阅读」，仅为兼容既有数据与客户端，**不表示**与上游存在品牌关联。
 
 <p align="center">
   <a href="./README.md">简体中文</a> ·
@@ -20,204 +25,212 @@
 </p>
 
 <p align="center">
+  <img src="https://img.shields.io/badge/license-GPL--3.0-blue?style=flat-square" alt="License" />
+  <img src="https://img.shields.io/badge/Go-1.23-00ADD8?style=flat-square&logo=go" alt="Go" />
+  <img src="https://img.shields.io/badge/React-19-61DAFB?style=flat-square&logo=react" alt="React" />
+  <img src="https://img.shields.io/badge/base-upstream%20v1.2.6-lightgrey?style=flat-square" alt="Upstream base" />
+</p>
+
+<p align="center">
+  <a href="#-这个分支是什么">分支说明</a> •
+  <a href="#-主要改动">主要改动</a> •
   <a href="#-快速开始">快速开始</a> •
-  <a href="./docs/INSTALL.md">安装指南</a> •
-  <a href="./docs/CONFIGURATION.md">配置说明</a> •
-  <a href="./docs/API.md">API</a> •
-  <a href="./docs/DEVELOPMENT.md">开发</a> •
-  <a href="./docs/FAQ.md">FAQ</a>
+  <a href="./docs/LOCAL_CHANGES.md">完整改动总览</a> •
+  <a href="./docs/API.md">API</a>
 </p>
 
 ---
 
-> **问题反馈 QQ 群：`1093473044`**
+## 🧭 这个分支是什么
 
-## 💡 项目简介
+上游 NowenReader 是一个面向 NAS / 个人服务器的自托管漫画、小说管理阅读平台，基础能力相当完整。本分支**不重写**这个平台，只针对「中文书源生态 + 本地书库管理」这两块做补齐，并裁掉自己用不上的部分。
 
-Nowen Reader（弄文阅读）是一个专为 NAS 与个人服务器场景优化的自托管漫画 / 小说管理阅读平台。
+一句话概括差异：
 
-| 🏆 核心优势 | 说明 |
-|:---|:---|
-| 💾 **极致轻量** | 内存限制 512 MB 即可流畅运行，Docker 镜像仅约 30 MB |
-| 📦 **零依赖部署** | Go 编译为单个静态二进制，前端通过 `go:embed` 嵌入其中 |
-| 🐳 **Docker 一键启动** | 提供通用、生产、NAS 三种 Compose 配置 |
-| 🤖 **AI 智能辅助** | 可选接入 17+ LLM 供应商（含主流国内大模型） |
-| 📚 **全格式覆盖** | 漫画 ZIP / CBZ / CBR / RAR / 7Z / CB7 / PDF；小说 TXT / EPUB / MOBI / AZW3 / HTML |
-| 🌐 **中文原生支持** | 中英双语界面、元数据中英翻译 |
-| 📱 **多端访问** | Web PWA + Flutter 原生客户端（Android / iOS / 桌面） |
-| 🏗️ **多平台架构** | amd64 / arm64，覆盖主流 NAS（群晖、威联通、绿联、铁威马等） |
+| 方向 | 上游 | 本分支 |
+|:---|:---|:---|
+| 在线书源 | 基础 OPDS / 通用 HTML 适配 | **完整 Legado 3.0 规则引擎**（含 JS 规则、发现页、换源、正文缓存） |
+| 在线 → 本地 | 无 | **在线书抓取合并成 TXT / EPUB，直接写入本地书库** |
+| 元数据刮削 | 5 个数据源 | 多源聚合 + 匹配度评分 + 批量 / 单本 / 写回原文件 |
+| 画质压缩 | 无 | **服务端多档压缩 + 目标体积 + 客户端独立开关** |
+| 书库组织 | 前端分组 | **Calibre 目录布局 + 系列自动识别（按目录层级）** |
+| AI 功能 | 18 项 AI 能力 | **已整体移除**（精简体积与依赖） |
+| 界面 | 全功能 | 设置页重构为 site / metadata / reader 三面板 |
 
-## ✨ 核心特性
+基线版本：上游 `v1.2.6`（`origin/main`）。详细到文件与行号的记录见 [docs/LOCAL_CHANGES.md](./docs/LOCAL_CHANGES.md)。
 
-- **📚 内容管理** — 多格式支持、自动扫描入库、标签 & 分类、合并分组、收藏 & 评分、用户级阅读状态（想读/在读/已读完）、按阅读状态筛选、元数据编辑、文件上传、批量操作、重复检测、无效清理
-- **🔍 元数据抓取** — AniList / Bangumi / MangaDex / MangaUpdates / Kitsu 五大数据源，支持 ComicInfo.xml 和小说元数据自动提取
-- **🤖 AI 智能辅助（可选）** — 语义搜索、智能摘要、标签 / 分类建议、封面分析、文件名解析、阅读洞察、AI 对话、章节摘要、页面翻译等 18 项能力
-- **📖 阅读体验** — 漫画多种阅读模式（单页/双页/条漫/Webtoon）、图片滤镜与预设、Webtoon 双击缩放、漫画书签、小说章节渲染、PDF 渲染、继续阅读、阅读统计、阅读目标、数据导出
-- **📡 协议集成** — 支持 OPDS（KOReader / Moon+ Reader 等阅读器远程串流）
-- **📱 多端支持** — Web PWA + Flutter 原生客户端（Material 3 设计、手势缩放、沉浸式阅读、阅读进度同步）
-- **🛠️ 部署友好** — Go 单二进制、SQLite 零配置（WAL + FTS5）、Docker 多平台镜像、多语言、深浅主题、响应式布局
-- **🔐 多用户书库权限** — 按书库分配访问权限，支持公开 / 私有 / 用户组继承，无权限内容 403 友好提示
+## ✨ 主要改动
+
+### 1. 在线书源：完整 Legado 3.0 规则引擎
+
+本分支最大的一块改造，把「能导入书源」升级成「真正能跑 Legado 规则」。
+
+- **规则解析**：支持 Legado 3.0 JSON 书源，含 `@js:` 规则、Xsoup 选择器、模板函数、目录 / 正文分页、排除索引
+- **JS 执行**：内置 goja 沙箱，提供 `java` / `source` / `book` / `cookie` 桥接，书源里的脚本规则可直接跑
+- **请求层**：统一出站（自定义请求头、POST 搜索、字符串时间戳），自动处理 GBK 等编码与 BOM
+- **搜索**：多书源聚合搜索，SSE 流式返回，按相关度 + 命中源数排序并去重
+- **发现页**：`/discover` 按书源分类浏览，支持翻页与筛选
+- **阅读器**：`/online/[id]` 在线阅读，章节正文持久缓存 + 后台预取 + 全本缓存
+- **换源**：从任意一本书切到其他书源的同一本书，复用聚合缓存
+- **运维**：书源分组折叠、手工增删分组、书源健康度检测、按分组清理缓存、单行删除
+
+### 2. 在线书 → 本地书库导入
+
+把在线书源里的书抓下来，合并成 TXT 或 EPUB，直接落进本地书库并完成入库扫描，之后与本地书同等对待（可刮削、可导出、可同步进度）。
+
+- 支持选择**目标书库**（自动排除漫画书库）
+- EPUB 输出补全元数据：标题、作者、原作、简介、语言、年份、标签、封面，含 `nav.xhtml` 与封面页
+- 后台任务队列（迁移 62 的任务表），可查看进度、可取消
+- 在线版本保留在书源侧，不删原缓存
+
+### 3. 元数据刮削增强
+
+- 多数据源聚合，返回**匹配度评分**，只有高置信度结果自动写库，其余进「待确认」
+- 批量刮削支持三种入口：选中项、整个文件夹、全库
+- 单本刮削后可逐字段确认，选择是否**写回原文件**（ComicInfo.xml / epub OPF）
+- 数据源可在设置里逐个开关，关闭的源不参与请求
+
+### 4. 统一出站代理
+
+刮削、书源抓取、翻译走统一代理层，按作用域隔离缓存；支持临时单次走代理、代理连通性测试，密码回显做脱敏处理。
+
+### 5. 阅读页画质压缩
+
+- 服务端对单页图片做压缩：支持画质档位、最大宽度、**目标体积**（先降质再缩宽，压不小就回退原图）
+- 站点设置定默认值，用户阅读器可独立覆盖（三项配置云同步）
+- **客户端独立开关**：App 可用 `?client=1` 走与网页端分离的开关，避免站点关闭压缩后客户端省流失效
+
+### 6. Calibre 布局与本地书库
+
+- 直接识别 `作者/作品/文件` 的 Calibre 目录结构，读 `metadata.opf`
+- **`metadata.opf` 缺失时回退到漫画 / 电子书内部元数据**（ComicInfo.xml、epub OPF），opf 存在但字段为空时逐字段补齐
+- 书库支持按作者 / 原作 / 出版社筛选
+
+### 7. 系列识别与系列进度
+
+- 按**目录层级**自动切分系列，书库可设置识别深度（1~8 层）
+- 分季 / 分篇 / 特辑命名自动识别并排序，话名自然排序
+- 系列级阅读进度 `progressRatio` = 各卷阅读比例均值，供书架系列卡进度条使用
+
+### 8. 大库性能
+
+- 标签筛选显示数量并按数量排序
+- 为 facets 聚合加覆盖索引（迁移 61），大书库切换明显变快
+- 设置页书源列表编辑 / 移动分组改为局部状态更新，不再重拉整份书源 JSON
+
+### 9. 其他
+
+- **繁简转换**：入库时按配置把标签、分类归一化为简体或繁体（不影响标题原文）
+- **无封面文本封面**：没有真实封面时自动生成「书名 + 作者 + 格式角标」封面，内嵌 Noto Sans SC 子集，运行时不依赖系统字体
+- **单本导出**：CBZ / EPUB / TXT / 原文件四种格式，按权限校验
+- **媒体库排序**：可拖拽调整书库显示顺序
+- **移除 AI**：删掉 18 项 AI 能力及其依赖，界面与配置同步精简
+- **设置页重构**：拆成站点 / 元数据 / 阅读器三个面板，各自独立保存
 
 ## 🚀 快速开始
 
-三步完成最小化部署：
-
 ```bash
-# 1. 下载生产配置
-curl -O https://raw.githubusercontent.com/cropflre/nowen-reader/main/docker-compose.prod.yml
+# 1. 下载本分支的生产配置
+curl -O https://raw.githubusercontent.com/asdjnvb/nowen-reader-plus/nowen-reader-plus/docker-compose.pro.yml
 
-# 2. 一键启动
-docker compose -f docker-compose.prod.yml up -d
+# 2. 一键启动（必须 --build，本分支没有预构建镜像）
+docker compose -f docker-compose.pro.yml up -d --build
 
-# 3. 打开浏览器访问
-# http://localhost:6680
+# 3. 浏览器访问
+# http://localhost:6680（端口在 compose 里改左边的 6680 即可）
 ```
 
-首次访问会引导注册管理员账号。将漫画放入 `./comics/`、小说放入 `./novels/` 目录即可自动扫描入库。
+首次访问会引导注册管理员账号。把漫画放进 `./comics/`、小说放进 `./novels/` 即可自动扫描入库。
 
-> 🔧 需要其他部署方式？参见 [安装指南](./docs/INSTALL.md)（NAS / 源码构建 / 二进制 / Docker Hub）。
+从源码构建（需要 Go 1.23+ 与 Node 20+）：
 
-需要部署到 `https://example.com/reader/` 时，设置 `BASE_PATH=/reader`，并让反向代理保留 `/reader` 前缀。完整 Docker 与 Nginx 示例见 [子路径部署说明](./docs/INSTALL.md#部署到子路径)。
+```bash
+cd frontend && npm install && npm run build:all && cd ..
+go build -o nowen-server ./cmd/server
+PORT=6680 ./nowen-server
+```
 
-## 📚 文档导航
+> 部署到子路径时设置 `BASE_PATH=/reader`，并让反向代理保留该前缀。
+
+## 📚 文档
 
 | 文档 | 内容 |
 |:---|:---|
-| [安装指南](./docs/INSTALL.md) | 5 种部署方式：Docker Hub、NAS、源码构建、二进制、Docker Compose |
-| [飞牛应用包](./docs/FNOS-APP.md) | FPK 安装说明、应用中心简介、图标与打包方法 |
-| [配置说明](./docs/CONFIGURATION.md) | 环境变量、站点设置、AI 配置、扫描器参数、支持格式 |
-| [元数据来源](./docs/METADATA_SOURCES.md) | 刮削源注册表、Bika/禁漫成人向源开关与环境变量 |
-| [在线书源](./docs/ONLINE_SOURCES.md) | OPDS / 通用 HTML 适配器、实例配置、阅读 API 与缓存策略 |
-| [API 文档](./docs/API.md) | 完整的 RESTful API 参考 |
-| [开发指南](./docs/DEVELOPMENT.md) | 前置条件、项目结构、Makefile 命令、技术栈、CI/CD |
-| [发布指南](./docs/RELEASING.md) | GitHub 构建 Docker 与签名安卓 APK、Secrets 配置和版本发布 |
-| [常见问题](./docs/FAQ.md) | 部署、权限、缩略图、PDF、AI、OPDS 等常见问题 |
-| [Flutter 客户端](./flutter_app/README.md) | 移动端开发与构建说明 |
+| [docs/LOCAL_CHANGES.md](./docs/LOCAL_CHANGES.md) | **本分支相对上游的完整改动记录**（按模块、含文件清单与提交列表） |
+| [docs/API.md](./docs/API.md) | RESTful API 参考（含本分支新增接口） |
+| [docs/INSTALL.md](./docs/INSTALL.md) | 安装指南（上游文档，部署方式基本通用） |
+| [docs/CONFIGURATION.md](./docs/CONFIGURATION.md) | 环境变量与站点设置 |
+| [docs/ONLINE_SOURCES.md](./docs/ONLINE_SOURCES.md) | 在线书源说明 |
+| [docs/METADATA_SOURCES.md](./docs/METADATA_SOURCES.md) | 元数据来源 |
+| [docs/FAQ.md](./docs/FAQ.md) | 常见问题 |
 
-## 📸 界面预览
-
-以下桌面与阅读器截图来自 v1.2.3 的真实运行界面，书籍与阅读记录为演示数据。
-
-### 首页 · 继续阅读
-
-<p align="center">
-  <img src="./docs/screenshots/01-home-reading-overview.jpg" alt="首页 - 继续阅读、最近添加与书库概览" width="100%" />
-</p>
-
-### 书库与作品详情
-
-<table>
-  <tr>
-    <td align="center" width="50%"><b>书库总览 · 标签与阅读进度</b></td>
-    <td align="center" width="50%"><b>作品详情 · 评分与元数据</b></td>
-  </tr>
-  <tr>
-    <td valign="top"><img src="./docs/screenshots/02-library-grid.jpg" alt="书库总览 - 漫画与小说、标签筛选、收藏和阅读进度" width="100%" /></td>
-    <td valign="top"><img src="./docs/screenshots/03-book-detail.jpg" alt="作品详情 - 封面、评分、阅读状态、简介与相似作品" width="100%" /></td>
-  </tr>
-</table>
-
-### 漫画与小说阅读
-
-<table>
-  <tr>
-    <td align="center" width="50%"><b>漫画阅读 · 沉浸式单页</b></td>
-    <td align="center" width="50%"><b>小说阅读 · 纸色主题</b></td>
-  </tr>
-  <tr>
-    <td valign="top"><img src="./docs/screenshots/04-comic-reader.jpg" alt="漫画阅读器 - 单页阅读与页码指示" width="100%" /></td>
-    <td valign="top"><img src="./docs/screenshots/05-novel-reader.jpg" alt="小说阅读器 - 章节排版与米黄色纸面主题" width="100%" /></td>
-  </tr>
-</table>
-
-### 书库管理与阅读设置
-
-<table>
-  <tr>
-    <td align="center" width="50%"><b>书库管理 · 目录、扫描与权限</b></td>
-    <td align="center" width="50%"><b>阅读设置 · 显示模式与滤镜</b></td>
-  </tr>
-  <tr>
-    <td valign="top"><img src="./docs/screenshots/06-library-management.jpg" alt="书库管理 - 独立漫画与小说书库、自动扫描和私密权限" width="100%" /></td>
-    <td valign="top"><img src="./docs/screenshots/07-comic-settings.jpg" alt="阅读器设置 - 适应显示、页面渲染、阅读方向和图片滤镜入口" width="100%" /></td>
-  </tr>
-</table>
-
-### 移动端 / PWA
-
-<p align="center">
-  <img src="./docs/移动端1.png" alt="移动端 PWA 界面" width="40%" />
-</p>
-
-## 🏗️ 架构概览
+## 🏗️ 架构
 
 ```
 ┌─────────────────────────────────────────────────────────┐
-│              Nowen Reader Architecture                  │
+│            Nowen Reader Architecture (upstream)         │
 ├──────────────────────┬──────────────────────────────────┤
 │   Frontend (SPA)     │   Backend (Go)                   │
 │  React 19 + Vite 6   │   Gin + SQLite (WAL + FTS5)      │
-│  Tailwind CSS v4     │   ┌─────────────────────────┐    │
-│  React Router v7     │   │ Handler / Middleware    │    │
-│  PDF.js              │   │ Service / Store         │    │
-│                      │   │ Archive (ZIP/RAR/7Z/..) │    │
-│  go:embed ──────────►│   └─────────────────────────┘    │
-├──────────────────────┼──────────────────────────────────┤
-│   Flutter App        │      ← HTTP API →                │
-│  (Android / iOS)     │                                  │
+│  Tailwind CSS v4     │   Handler / Service / Store      │
+│  React Router v7     │   Archive (ZIP/RAR/7Z/PDF)       │
+│  PDF.js              │   Source (Legado 3.0 engine) ★   │
+│  go:embed ──────────►│   NetProxy / TextConv ★          │
 └──────────────────────┴──────────────────────────────────┘
+★ = 本分支新增
 ```
 
-## 🛠️ 技术栈
+**技术栈**：Go 1.23 · Gin · SQLite（modernc，WAL + FTS5） · React 19 · Vite 6 · TypeScript 5 · Tailwind v4 · goja · Docker 多阶段构建
 
-- **后端**：Go 1.23 · Gin · SQLite (`modernc.org/sqlite`) · FTS5 · fsnotify · go:embed
-- **前端**：React 19 · Vite 6 · TypeScript 5 · Tailwind CSS v4 · React Router v7 · PDF.js
-- **移动端**：Flutter 3.x · Riverpod 2.x · GoRouter · Dio · Material 3
-- **部署**：Docker 多阶段构建（约 30 MB） · amd64 + arm64 · GitHub Actions CI/CD
+## 📸 界面
 
-> 详细技术栈与版本说明参见 [开发指南](./docs/DEVELOPMENT.md#技术栈)。
+以下截图取自**上游基线版本**，用于说明平台整体形态；本分支的界面有差异（设置页已重构、AI 入口已移除、新增书源与发现页）。
 
-## 🤝 参与贡献
+<details>
+<summary>展开截图</summary>
 
-欢迎以任何形式参与贡献：
-
-- 🐛 [提交 Bug](https://github.com/cropflre/nowen-reader/issues)
-- 💡 [发起 Discussion](https://github.com/cropflre/nowen-reader/discussions)
-- 🔧 提交 Pull Request
-- 🌐 国际化翻译
-- 📖 完善文档
-
-详细开发流程参见 [开发指南](./docs/DEVELOPMENT.md)。
-
-## ⭐ Star History
-
-如果这个项目对你有帮助，欢迎点一个 Star ⭐ 支持一下！
-
-[![Star History Chart](https://api.star-history.com/svg?repos=cropflre/nowen-reader&type=Date)](https://star-history.com/#cropflre/nowen-reader&Date)
-
-## 📮 联系方式
-
-- 🐛 Bug / 功能建议：[GitHub Issues](https://github.com/cropflre/nowen-reader/issues) / [Discussions](https://github.com/cropflre/nowen-reader/discussions)
-- 💬 QQ 交流群：**1093473044**
-- 📢 微信公众号：**Nowen 开源实验室**
-
-## 💖 赞赏与交流
-
-如果 Nowen Reader（弄文阅读）对你有帮助，欢迎通过支付宝或微信赞赏支持项目持续维护。也欢迎关注微信公众号「Nowen 开源实验室」或加入 QQ 群交流使用体验、反馈问题和新功能建议。
+<p align="center">
+  <img src="./docs/screenshots/01-home-reading-overview.jpg" alt="首页" width="100%" />
+</p>
 
 <table>
   <tr>
-    <td align="center" width="50%"><b>支付宝赞赏</b><br><br><img src="https://raw.githubusercontent.com/cropflre/nowen-note/main/frontend/src/assets/sponsor/zhifubao.png" alt="支付宝赞赏码" width="240"></td>
-    <td align="center" width="50%"><b>微信赞赏</b><br><br><img src="https://raw.githubusercontent.com/cropflre/nowen-note/main/frontend/src/assets/sponsor/weixin.jpg" alt="微信赞赏码" width="240"></td>
+    <td align="center" width="50%"><b>书库总览</b></td>
+    <td align="center" width="50%"><b>作品详情</b></td>
   </tr>
   <tr>
-    <td align="center"><b>微信公众号 · Nowen 开源实验室</b><br><br><img src="https://raw.githubusercontent.com/cropflre/nowen-video/main/docs/assets/branding/nowen-open-lab-wechat.jpg" alt="微信公众号 · Nowen 开源实验室" width="240"></td>
-    <td align="center"><b>QQ 交流群 · 1093473044</b><br><br><img src="https://raw.githubusercontent.com/cropflre/nowen-note/main/frontend/src/assets/feedback/qq-group.jpg" alt="Nowen QQ 交流群二维码" width="240"></td>
+    <td valign="top"><img src="./docs/screenshots/02-library-grid.jpg" alt="书库总览" width="100%" /></td>
+    <td valign="top"><img src="./docs/screenshots/03-book-detail.jpg" alt="作品详情" width="100%" /></td>
+  </tr>
+  <tr>
+    <td align="center"><b>漫画阅读</b></td>
+    <td align="center"><b>小说阅读</b></td>
+  </tr>
+  <tr>
+    <td valign="top"><img src="./docs/screenshots/04-comic-reader.jpg" alt="漫画阅读器" width="100%" /></td>
+    <td valign="top"><img src="./docs/screenshots/05-novel-reader.jpg" alt="小说阅读器" width="100%" /></td>
   </tr>
 </table>
 
-> 赞赏完全自愿，不影响项目的免费开源使用。感谢每一位支持 Nowen 开源项目的朋友 ❤️
+</details>
 
-## 📄 开源协议
+## 🤝 反馈
 
-本项目采用 [GNU General Public License v3.0](./LICENSE)（GPL-3.0）开源协议发布。基于本项目的派生作品在对外分发时必须同样以 GPL-3.0 协议开源，并保留原作者版权声明与许可证全文。
+- 本分支的 Bug 与建议：请提到本仓库的 [Issues](https://github.com/asdjnvb/nowen-reader-plus/issues)
+- **上游相关的问题请去 [上游仓库](https://github.com/cropflre/nowen-reader/issues)**，不要混在一起
+- 本分支不设 QQ 群 / 公众号，上游的社区渠道与本分支无关
+
+## 📄 协议与署名
+
+- **License**：[GNU General Public License v3.0](./LICENSE)（GPL-3.0）
+- **上游项目**：[cropflre/nowen-reader](https://github.com/cropflre/nowen-reader)，版权归原作者 cropflre 及贡献者所有
+- 本分支的所有修改同样以 GPL-3.0 发布；对外分发时必须保留许可证全文与原作者版权声明
+- 完整的署名与来源说明见 [NOTICE.md](./NOTICE.md)
+
+> 本项目只提供自托管工具，**不提供、不托管、不分发任何书籍或漫画内容**。使用者需自行确保所访问内容与所在地区法律合规。
+
+---
+
+<p align="center">
+  <sub>基于 <a href="https://github.com/cropflre/nowen-reader">cropflre/nowen-reader</a> 的独立派生分支 · 与上游作者无隶属关系</sub>
+</p>
