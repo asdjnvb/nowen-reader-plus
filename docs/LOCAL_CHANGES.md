@@ -2,6 +2,7 @@
 
 > 生成时间：2026-12-06 16:04（18:26 追加「客户端压缩 / 缓存全本 / 单本导出 / 页数字段」；19:05 追加「媒体库显示顺序」）
 > 最近同步：2026-12-08 01:40 — 把 12-07 ~ 12-08 的 Calibre 书库、标签筛选计数、在线书导入一期/二期、书源面板性能与 NAS 部署同步进总览（详见「六~八」「二.11」「三」）
+> 2026-12-09 增补：系列折叠视图（`seriesView=true`）新增系列级阅读进度 `progressRatio`，供客户端书架系列卡进度条使用（详见「十」）
 > 基线：上游 `origin/main`（v1.2.6） → 本地 `main`
 > 状态：领先上游 **56 个提交**，尚未推送；当前工作区 **49 个改动文件（+2,780 / −546）+ 23 个新增文件**未提交
 
@@ -388,3 +389,41 @@ fc5135d feat(source): 全源聚合搜索、换源、书源校验与在线书缓�
 5545088 refactor(source): 切换到开源阅读3.0(Legado)书源并新增发现页
 ca36706 feat: 在线书源、元数据点击跳转、刮削增强与系列信息编辑
 ```
+
+---
+
+## 十、系列级阅读进度 `progressRatio`（2026-12-09，未提交）
+
+**背景**：客户端书架走 `seriesView=true`，同系列折叠成一条 `series-<id>`。卡片底部进度条此前只能拿到 `completedItemCount / itemCount`（已**读完**的卷数 / 总卷数），读到一半的卷不计入，结果是「打开翻过几页」的系列进度恒为 0、进度条不出现。要求改成按「已读话数的进度」显示。
+
+### 1. 后端改动（`internal/store`，2 个文件）
+
+- **`series_store.go`**
+  - `SeriesSummary` 新增字段 `ProgressRatio float64`，JSON 名 `progressRatio`；口径 = `Σ(各卷 lastReadPositionRatio) / itemCount`，钳在 0–1。与 `completedItemCount` 并存，互不替换。
+  - `seriesSummariesByIDs` 的 `GROUP BY` 聚合查询新增一列 `COALESCE(SUM(<ratio>), 0)`：
+    - 带 `userID`：`COALESCE(ucs."lastReadPositionRatio", 0)`（`UserComicState`）
+    - 无 `userID`：`c."lastReadPositionRatio"`
+    - 与原查询的 `statePage` / `stateStatus` 共用同一套 `fmt.Sprintf` 参数位，Scan 到局部变量 `ratioSum` 后除以 `ItemCount`。
+  - `GetSeriesDetail` 用同一口径在内存中汇总（`accumulate` 同时算 `completed` 与 `ratioSum`），保证系列详情页与书架一致。
+  - 新增 `clamp01` 辅助函数。
+- **`shelf_page.go`**
+  - `seriesShelfItem` 把 `summary.ProgressRatio` 透传到 `ComicListItem.LastReadPositionRatio`——该列对系列条目此前恒为 0，客户端的 `ComicBrief.progress` 本来就优先读它，因此不需要改接口契约。
+
+### 2. 口径示例
+
+某 3 卷系列：卷 1 读到 1/128、卷 2 读到 2/78、卷 3 未读
+→ `(0.0078 + 0.0257 + 0) / 3 ≈ 1.1%`，书架显示一小段；
+三卷读完 → 100%；三卷都没打开过 → 0，客户端不画进度条。
+
+### 3. 兼容与性能
+
+- 不改表结构、不加迁移、不新增接口；只是原有聚合查询多一个 `SUM`，书架列表耗时无可感知变化（9 本库 20ms 内）。
+- `GET /api/comics?seriesView=true` 仅新增一个 `progressRatio` 字段，老客户端忽略即可；未升级 app 时仍用 `completedItemCount` 口径。
+- 需要重编二进制并重启服务（替换 `nowen-server.exe`，`PORT=5080`）；纯 SQL/序列化改动，无数据回填。
+
+### 4. 验证
+
+- `go build ./...` 通过，`gofmt` 无差异；重启后 `/api/auth/login` 200。
+- `GET /api/comics?seriesView=true&page=1&pageSize=40`：`series-ser_e08c1ecab099c767295a`（杜鹃之女，3 卷，读完第 1 卷、第 2 卷读到 2/78）返回 `lastReadPositionRatio = 0.3419`（= `(1 + 0.0256 + 0) / 3`），`completedItemCount = 1`；同页单本条目仍为 0（单本用各自阅读进度，不走这套口径）。
+- 客户端（`C:/nowen-reader-app`，不在本仓库）：`lib/core/models.dart` 的 `SeriesSummary` 增加 `progressRatio` 解析，`progress` getter 改为「有 `progressRatio` 用它，否则回退 `completedItemCount / itemCount`」，兼容老后端；产物 `NowenReader-PRO-m48.apk`，模拟器实测系列卡与系列详情页头图均为 34%。
+

@@ -364,7 +364,10 @@ func seriesShelfItem(summary SeriesSummary) ComicListItem {
 		Author:    author,
 		PageCount: summary.ItemCount, ComicCount: summary.ItemCount, FileSize: summary.FileSize, AddedAt: summary.CreatedAt, UpdatedAt: summary.UpdatedAt,
 		LastReadPage: summary.CompletedItemCount, LastReadAt: summary.LastReadAt, IsFavorite: summary.IsFavorite, TotalReadTime: summary.TotalReadTime,
-		CoverURL: summary.CoverURL, ComicType: "comic", LibraryID: summary.LibraryID, Tags: tags, Categories: summary.Categories,
+		// 系列卡进度条按「已读话数」算（含读到一半的那一话），
+		// 所以把各卷 positionRatio 的均值透传出去，客户端 progress 优先取它。
+		LastReadPositionRatio: summary.ProgressRatio,
+		CoverURL:              summary.CoverURL, ComicType: "comic", LibraryID: summary.LibraryID, Tags: tags, Categories: summary.Categories,
 	}
 }
 

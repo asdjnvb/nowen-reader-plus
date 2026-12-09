@@ -104,14 +104,28 @@ type SeriesSummary struct {
 	ItemCount               int                 `json:"itemCount"`
 	SectionCount            int                 `json:"sectionCount"`
 	CompletedItemCount      int                 `json:"completedItemCount"`
-	TotalReadTime           int                 `json:"totalReadTime"`
-	FileSize                int64               `json:"fileSize"`
-	LastReadAt              *string             `json:"lastReadAt"`
-	IsFavorite              bool                `json:"isFavorite"`
-	ManualLocked            bool                `json:"manualLocked"`
-	CanManage               bool                `json:"canManage,omitempty"`
-	CreatedAt               string              `json:"createdAt"`
-	UpdatedAt               string              `json:"updatedAt"`
+	// ProgressRatio 是系列整体阅读进度：各卷 positionRatio 之和 / 卷数。
+	// 和 CompletedItemCount 的区别是「读到一半也算」，书架系列卡的进度条用它。
+	ProgressRatio float64 `json:"progressRatio"`
+	TotalReadTime int     `json:"totalReadTime"`
+	FileSize      int64   `json:"fileSize"`
+	LastReadAt    *string `json:"lastReadAt"`
+	IsFavorite    bool    `json:"isFavorite"`
+	ManualLocked  bool    `json:"manualLocked"`
+	CanManage     bool    `json:"canManage,omitempty"`
+	CreatedAt     string  `json:"createdAt"`
+	UpdatedAt     string  `json:"updatedAt"`
+}
+
+// clamp01 把进度比例限制在 0–1。
+func clamp01(v float64) float64 {
+	if v < 0 {
+		return 0
+	}
+	if v > 1 {
+		return 1
+	}
+	return v
 }
 
 type SeriesItemDetail struct {
@@ -493,6 +507,7 @@ func seriesSummariesByIDs(ids []string, userID string) (map[string]SeriesSummary
 		stateLastRead := `c."lastReadAt"`
 		stateFavorite := `c."isFavorite"`
 		statePage := `c."lastReadPage"`
+		stateRatio := `c."lastReadPositionRatio"`
 		stateStatus := `c."readingStatus"`
 		stateReadTime := `c."totalReadTime"`
 		if userID != "" {
@@ -501,6 +516,7 @@ func seriesSummariesByIDs(ids []string, userID string) (map[string]SeriesSummary
 			stateLastRead = `ucs."lastReadAt"`
 			stateFavorite = `COALESCE(ucs."isFavorite", 0)`
 			statePage = `COALESCE(ucs."lastReadPage", 0)`
+			stateRatio = `COALESCE(ucs."lastReadPositionRatio", 0)`
 			stateStatus = `COALESCE(ucs."readingStatus", '')`
 			stateReadTime = `COALESCE(ucs."totalReadTime", 0)`
 		}
@@ -518,6 +534,7 @@ func seriesSummariesByIDs(ids []string, userID string) (map[string]SeriesSummary
 		       s."metadataLocked", s."manualLocked",
 		       COUNT(DISTINCT si."comicId"), COUNT(DISTINCT sec."id"),
 		       SUM(CASE WHEN %s = 'finished' OR (c."pageCount" > 0 AND %s IS NOT NULL AND %s >= c."pageCount" - 1) THEN 1 ELSE 0 END),
+		       COALESCE(SUM(%s), 0),
 		       COALESCE(SUM(%s), 0), COALESCE(SUM(c."fileSize"), 0), MAX(%s), MAX(%s),
 		       s."createdAt", s."updatedAt"
 		FROM "ComicSeries" s
@@ -528,7 +545,7 @@ func seriesSummariesByIDs(ids []string, userID string) (map[string]SeriesSummary
 		%s
 		WHERE s."id" IN (%s)
 		GROUP BY s."id"
-	`, stateStatus, stateLastRead, statePage, stateReadTime, stateLastRead, stateFavorite, userJoin, strings.Join(placeholders, ","))
+	`, stateStatus, stateLastRead, statePage, stateRatio, stateReadTime, stateLastRead, stateFavorite, userJoin, strings.Join(placeholders, ","))
 
 		rows, err := db.Query(query, append(userArgs, args...)...)
 		if err != nil {
@@ -538,6 +555,7 @@ func seriesSummariesByIDs(ids []string, userID string) (map[string]SeriesSummary
 			var summary SeriesSummary
 			var lastRead sql.NullString
 			var favorite sql.NullBool
+			var ratioSum float64
 			var storedCoverURL string
 			var createdAt, updatedAt time.Time
 			if err := rows.Scan(
@@ -546,7 +564,7 @@ func seriesSummariesByIDs(ids []string, userID string) (map[string]SeriesSummary
 				&summary.Publisher, &summary.Language, &summary.Genre, &summary.Status,
 				&summary.ExternalRating, &summary.ExternalRatingMax, &summary.ExternalRatingSource, &summary.ExternalRatingUpdatedAt,
 				&summary.MetadataLocked, &summary.ManualLocked, &summary.ItemCount, &summary.SectionCount,
-				&summary.CompletedItemCount, &summary.TotalReadTime, &summary.FileSize, &lastRead, &favorite,
+				&summary.CompletedItemCount, &ratioSum, &summary.TotalReadTime, &summary.FileSize, &lastRead, &favorite,
 				&createdAt, &updatedAt,
 			); err != nil {
 				rows.Close()
@@ -557,6 +575,9 @@ func seriesSummariesByIDs(ids []string, userID string) (map[string]SeriesSummary
 			summary.UpdatedAt = updatedAt.UTC().Format(time.RFC3339Nano)
 			summary.LastReadAt = formatNullableSQLiteTime(lastRead)
 			summary.IsFavorite = favorite.Valid && favorite.Bool
+			if summary.ItemCount > 0 {
+				summary.ProgressRatio = clamp01(ratioSum / float64(summary.ItemCount))
+			}
 
 			summary.Tags = []Tag{}
 			summary.Categories = []ComicCategoryInfo{}
@@ -1064,25 +1085,28 @@ func GetSeriesDetail(id, userID string) (*SeriesDetail, error) {
 
 			logicalTotal := len(unsectioned)
 			completed := 0
-			countCompleted := func(item SeriesItemDetail) bool {
+			ratioSum := 0.0
+			accumulate := func(item SeriesItemDetail) {
 				c := item.Comic
-				return c.ReadingStatus == "finished" || (c.PageCount > 0 && c.LastReadAt != nil && c.LastReadPage >= c.PageCount-1)
-			}
-			for _, it := range unsectioned {
-				if countCompleted(it) {
+				if c.ReadingStatus == "finished" || (c.PageCount > 0 && c.LastReadAt != nil && c.LastReadPage >= c.PageCount-1) {
 					completed++
 				}
+				ratioSum += c.LastReadPositionRatio
+			}
+			for _, it := range unsectioned {
+				accumulate(it)
 			}
 			for _, sec := range sections {
 				logicalTotal += len(sec.Items)
 				for _, it := range sec.Items {
-					if countCompleted(it) {
-						completed++
-					}
+					accumulate(it)
 				}
 			}
 			summary.ItemCount = logicalTotal
 			summary.CompletedItemCount = completed
+			if logicalTotal > 0 {
+				summary.ProgressRatio = clamp01(ratioSum / float64(logicalTotal))
+			}
 		}
 	}
 
