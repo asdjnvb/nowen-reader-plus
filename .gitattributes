@@ -38,3 +38,6 @@ scripts/fpk/template/manifest text eol=lf
 *.otf          binary
 *.woff         binary
 *.woff2        binary
+
+# Flutter 客户端的 Gradle wrapper 也必须是 LF
+app/android/gradlew text eol=lf

@@ -92,6 +92,20 @@ go build -o nowen-server ./cmd/server
 PORT=6680 ./nowen-server
 ```
 
+## Android client
+
+A companion **native Android client** lives in [`app/`](./app/) (Flutter / Dart, ~26.5k lines). It covers the library, aggregate search over online book sources, a comic reader with quality tiers, a novel reader with a custom pagination engine and 12 themes, plus multi-server failover.
+
+See [`app/README.md`](./app/README.md) for build steps:
+
+```bash
+cd app
+export PUB_CACHE="C:/pub-cache"   # must be an ASCII-only path, or jni/CMake fails
+./build.sh                        # arm64 release
+```
+
+The client is written by this branch's maintainer and only uses the server's public HTTP API. **Upstream ships no client** — please do not report client issues upstream. No APK binaries are distributed in this repository.
+
 ## Feedback
 
 - Bugs and requests for **this branch**: [Issues](https://github.com/asdjnvb/nowen-reader-plus/issues)

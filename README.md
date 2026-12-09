@@ -152,6 +152,28 @@ PORT=6680 ./nowen-server
 
 > 部署到子路径时设置 `BASE_PATH=/reader`，并让反向代理保留该前缀。
 
+## 📱 安卓客户端
+
+除了 Web 界面，本仓库还带一个配套的 **Android 原生客户端**，源码在 [`app/`](./app/)（Flutter / Dart，约 2.65 万行）。
+
+| 能力 | 说明 |
+|:---|:---|
+| 书架与检索 | 网格/列表双视图、无限滚动、分类/标签/原作筛选、继续阅读、系列聚合卡 |
+| 在线书源 | 聚合搜索、发现页、换源，与网页端共用 `/api/sources` |
+| 漫画阅读器 | 阅读模式切换、画质档位（省流/均衡/原图）、预加载、进度同步 |
+| 小说阅读器 | 自研分页引擎（不丢字/不重叠）、12 套主题、字号行距调节、自动翻页 |
+| 服务端对接 | 多服务器地址与自动回退、Cookie 会话、反代子路径支持 |
+
+构建方式见 [`app/README.md`](./app/README.md)。客户端由本分支维护者独立编写，仅调用服务端公开接口；**上游没有官方客户端**，请勿向上游反馈本客户端的问题。
+
+```bash
+cd app
+export PUB_CACHE="C:/pub-cache"   # 必须是纯英文路径，否则 jni/CMake 会失败
+./build.sh                        # 真机包（android-arm64）
+```
+
+> 仓库不分发 APK 二进制，请自行构建。
+
 ## 📚 文档
 
 | 文档 | 内容 |
@@ -163,6 +185,7 @@ PORT=6680 ./nowen-server
 | [docs/ONLINE_SOURCES.md](./docs/ONLINE_SOURCES.md) | 在线书源说明 |
 | [docs/METADATA_SOURCES.md](./docs/METADATA_SOURCES.md) | 元数据来源 |
 | [docs/FAQ.md](./docs/FAQ.md) | 常见问题 |
+| [app/README.md](./app/README.md) | **安卓客户端**：功能、目录结构、构建与联调约定 |
 
 ## 🏗️ 架构
 
