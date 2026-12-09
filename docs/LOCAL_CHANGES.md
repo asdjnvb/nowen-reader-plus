@@ -3,6 +3,7 @@
 > 生成时间：2026-12-06 16:04（18:26 追加「客户端压缩 / 缓存全本 / 单本导出 / 页数字段」；19:05 追加「媒体库显示顺序」）
 > 最近同步：2026-12-08 01:40 — 把 12-07 ~ 12-08 的 Calibre 书库、标签筛选计数、在线书导入一期/二期、书源面板性能与 NAS 部署同步进总览（详见「六~八」「二.11」「三」）
 > 2026-12-09 增补：系列折叠视图（`seriesView=true`）新增系列级阅读进度 `progressRatio`，供客户端书架系列卡进度条使用（详见「十」）
+> 2026-12-09 增补二：无真实封面时渲染「书名 + 作者 + 格式角标」默认封面（内嵌 Noto Sans SC 子集，详见「十一」）
 > 基线：上游 `origin/main`（v1.2.6） → 本地 `main`
 > 状态：领先上游 **56 个提交**，尚未推送；当前工作区 **49 个改动文件（+2,780 / −546）+ 23 个新增文件**未提交
 
@@ -426,4 +427,37 @@ ca36706 feat: 在线书源、元数据点击跳转、刮削增强与系列信息
 - `go build ./...` 通过，`gofmt` 无差异；重启后 `/api/auth/login` 200。
 - `GET /api/comics?seriesView=true&page=1&pageSize=40`：`series-ser_e08c1ecab099c767295a`（杜鹃之女，3 卷，读完第 1 卷、第 2 卷读到 2/78）返回 `lastReadPositionRatio = 0.3419`（= `(1 + 0.0256 + 0) / 3`），`completedItemCount = 1`；同页单本条目仍为 0（单本用各自阅读进度，不走这套口径）。
 - 客户端（`C:/nowen-reader-app`，不在本仓库）：`lib/core/models.dart` 的 `SeriesSummary` 增加 `progressRatio` 解析，`progress` getter 改为「有 `progressRatio` 用它，否则回退 `completedItemCount / itemCount`」，兼容老后端；产物 `NowenReader-PRO-m48.apk`，模拟器实测系列卡与系列详情页头图均为 34%。
+
+> **2026-12-09 更正**：该提交最初在「无登录用户」分支引用了 `Comic."lastReadPositionRatio"`，但该列只存在于 `UserComicState`，导致 `GET /api/comics?seriesView=true` 在匿名/无 userID 场景报 `no such column`，`internal/handler` 3 个系列测试失败。已改为 `MIN(1.0, lastReadPage/pageCount)` 估算，并在 `GetSeriesDetail` 的 `accumulate` 里加同样的页码兜底；`internal/...` 全量测试恢复通过（仅剩 Windows 既有的 `TestThumbnailConcurrentLazyMigrationNoENOENT`）。
+
+---
+
+## 十一、无封面默认文本封面（2026-12-09）
+
+**背景**：TXT/无内嵌封面的 EPUB、提取封面失败的 PDF、以及源站没有封面的在线书，此前只能显示「深色底 + 格式标签」的占位图（`generateSimpleTextCover`，点阵字、不支持中文），列表里全是同款色块，认不出是哪本书。
+
+### 1. 渲染器（`internal/archive/text_cover.go`，新增 591 行）
+
+- `RenderTextCoverPNG(title, author, format, w, h)`：绘制深色渐变底 + 书名（自动折行、逐级缩字号）+ 装饰短线 + 作者 + 左下角格式角标。
+- 字体通过 `go:embed` 内嵌 `assets/fonts/NotoSansSC-Cover.ttf`（Noto Sans SC 子集：ASCII + GB2312 + Big5 常用字 + 日文假名，wght=500，约 3.1MB），运行期不依赖系统字体，Windows/Linux/NAS 表现一致；`LICENSE.txt` 随附（OFL）。
+- 8 套深色配色按「书名|作者」哈希稳定选取，避免整屏同色；`fitTitle` 从大到小试字号直到塞进 4~5 行，超长标题末尾省略号；`wrapCoverText` 拉丁词优先在空格断行、CJK 逐字断行；`normalizeCoverText` 去掉控制字符与 emoji 变体选择符（字体无字形会变豆腐块）。
+- 纯标准库 + `golang.org/x/image`，无 cgo、无外部进程。
+
+### 2. 接入点（3 处）
+
+- `internal/archive/thumbnail.go`：新增 `GenerateThumbnailWithMeta`，`generateTextCover` 改为 variadic `meta ...TextCoverMeta`，优先走新渲染器，失败才回退旧的 `generateSimpleTextCover`（保留为兜底）。
+- `internal/service/comic_parser.go` `GetComicThumbnail`：查作品取 `Title`/`Author` 传给缩略图生成。
+- `internal/handler/images.go` `generateAndSaveFirstPageCover`：同上，重建封面时带上书目信息。
+- `internal/handler/online_handler.go`：`serveOnlineThumbnail` 在源站也没有封面时调 `renderOnlineDefaultCover` 临时渲染，**不落盘**（避免以后源站有封面被占位图挡住）。
+
+### 3. 旧缓存自动重建
+
+- 新封面 PNG 在 IHDR 后插入 `tEXt` 块写入标记 `nowen-text-cover-v2|标题|作者`（`tagTextCoverPNG`）。
+- 缓存命中时：若是 PNG 文字封面且（PDF 类型 或 没有 v2 标记），删除旧文件重新生成 —— 升级后旧版纯色占位图会自动换成带书名的样式，用户无需手动清缓存。
+
+### 4. 验证
+
+- `go build ./...`、`go test ./internal/archive ./internal/handler ./internal/service` 通过。
+- 样例图（400×560）实测：中文短/长标题自动折行、英文按单词断行、无作者时排版协调、1080×640 宽幅正常；TXT 书「大奉打更人」接口返回 400×560 PNG（19KB，带 `nowen-text-cover-v2` 与书名/作者），有真实封面的 CBZ/EPUB 仍返回 JPEG 不受影响。
+- 二进制从 51MB 增至 54.6MB（内嵌字体约 3.1MB）；已替换本机 `nowen-server.exe` 并重启（`PORT=5080`）。
 

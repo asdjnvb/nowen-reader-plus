@@ -507,7 +507,9 @@ func seriesSummariesByIDs(ids []string, userID string) (map[string]SeriesSummary
 		stateLastRead := `c."lastReadAt"`
 		stateFavorite := `c."isFavorite"`
 		statePage := `c."lastReadPage"`
-		stateRatio := `c."lastReadPositionRatio"`
+		// Comic 表没有 lastReadPositionRatio 列（它只存在于 UserComicState），
+		// 无登录用户时用 lastReadPage/pageCount 估算，避免 SQL 报 no such column。
+		stateRatio := `(CASE WHEN COALESCE(c."pageCount", 0) > 0 AND COALESCE(c."lastReadPage", 0) > 0 THEN MIN(1.0, CAST(c."lastReadPage" AS REAL) / c."pageCount") ELSE 0.0 END)`
 		stateStatus := `c."readingStatus"`
 		stateReadTime := `c."totalReadTime"`
 		if userID != "" {
@@ -1091,7 +1093,12 @@ func GetSeriesDetail(id, userID string) (*SeriesDetail, error) {
 				if c.ReadingStatus == "finished" || (c.PageCount > 0 && c.LastReadAt != nil && c.LastReadPage >= c.PageCount-1) {
 					completed++
 				}
-				ratioSum += c.LastReadPositionRatio
+				// 无登录用户时 Comic 不带 positionRatio，用页码估算兜底。
+				ratio := c.LastReadPositionRatio
+				if ratio <= 0 && c.PageCount > 0 && c.LastReadPage > 0 {
+					ratio = float64(c.LastReadPage) / float64(c.PageCount)
+				}
+				ratioSum += clamp01(ratio)
 			}
 			for _, it := range unsectioned {
 				accumulate(it)

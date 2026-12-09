@@ -1,0 +1,18 @@
+Noto Sans SC (subset) — SIL Open Font License 1.1
+==================================================
+
+NotoSansSC-Cover.ttf 是 Google Noto Sans SC 的子集，仅保留：
+  - ASCII 可打印字符
+  - GB2312 全量汉字（6763 字，含一级/二级）
+  - Big5 常用字区（0xA440–0xC67E）
+  - 中日文标点、假名、常用符号
+
+用途：服务端为没有封面的图书绘制默认封面（书名 + 作者）。字重实例化为 wght=500，
+去 hinting 并用 fontTools 的 desubroutinize 压缩，最终约 3.1 MB，通过 go:embed 打入二进制。
+
+Noto Sans SC 版权与许可见：
+  https://github.com/notofonts/noto-cjk
+  https://scripts.sil.org/OFL
+
+SIL Open Font License 1.1 允许嵌入、修改与再分发（含子集化），
+要求保留版权声明与本许可说明，且不得单独售卖字体文件本身。

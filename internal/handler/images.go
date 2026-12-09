@@ -760,8 +760,15 @@ func generateAndSaveFirstPageCover(comicID, cachePath string) error {
 	// 确认源文件存在后再清掉旧缓存（避免 GenerateThumbnail 直接命中旧缓存）
 	archive.ClearThumbnailCache(comicID)
 
+	// 没有真实封面时用书名/作者绘制默认封面。
+	meta := archive.TextCoverMeta{}
+	if comic, cErr := store.GetComicByID(comicID); cErr == nil && comic != nil {
+		meta.Title = comic.Title
+		meta.Author = comic.Author
+	}
+
 	// GenerateThumbnail 已经自动处理了所有格式的 "第一张图" 提取逻辑
-	thumbnail, _, _, err := archive.GenerateThumbnail(fp, comicID)
+	thumbnail, _, _, err := archive.GenerateThumbnailWithMeta(fp, comicID, meta)
 	if err != nil {
 		return fmt.Errorf("generate thumbnail: %w", err)
 	}

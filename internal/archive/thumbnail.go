@@ -50,14 +50,20 @@ const largePDFCoverScanThreshold = 32 << 20
 // GenerateThumbnail generates a WebP thumbnail for a comic.
 // Returns the thumbnail bytes, the original cover aspect ratio (width/height), and writes it to disk cache.
 func GenerateThumbnail(archivePath, comicID string) ([]byte, string, float64, error) {
+	return GenerateThumbnailWithMeta(archivePath, comicID, TextCoverMeta{})
+}
+
+// GenerateThumbnailWithMeta 与 GenerateThumbnail 相同，但在没有真实封面时会用
+// meta 里的书名/作者绘制默认封面，而不是只画一个格式标签。
+func GenerateThumbnailWithMeta(archivePath, comicID string, meta TextCoverMeta) ([]byte, string, float64, error) {
 	// 快速路径：磁盘缓存命中（兼容二级分片目录与旧平铺路径）。
-	// PDF 渲染失败时生成的文字占位图不能永久命中，
-	// 否则即使后续具备渲染/原图提取能力也永远不会重新生成真实封面。
+	// 文字封面（PNG）不能永久命中：PDF 需要每次重试真实渲染；旧版无书名封面的缓存
+	// 也要在升级后自动重建，否则用户永远看不到新样式。
 	if resolvedPath, _, ok := ResolveThumbnailCachePath(comicID); ok {
 		if data, err := os.ReadFile(resolvedPath); err == nil && len(data) > 0 {
-			if DetectType(archivePath) == TypePdf && isGeneratedPDFTextCover(data) {
+			if isTextCoverImage(data) && (DetectType(archivePath) == TypePdf || !hasTextCoverTag(data)) {
 				_ = os.Remove(resolvedPath)
-				log.Printf("[thumbnail] discarded stale PDF placeholder cache for %s", comicID)
+				log.Printf("[thumbnail] discarded stale text cover cache for %s", comicID)
 			} else {
 				return data, ThumbnailMimeType(data), 0, nil
 			}
@@ -84,10 +90,10 @@ func GenerateThumbnail(archivePath, comicID string) ([]byte, string, float64, er
 		thumbnailGen.Delete(comicID)
 	}()
 
-	return generateThumbnailInternal(archivePath, comicID)
+	return generateThumbnailInternal(archivePath, comicID, meta)
 }
 
-func generateThumbnailInternal(archivePath, comicID string) ([]byte, string, float64, error) {
+func generateThumbnailInternal(archivePath, comicID string, meta TextCoverMeta) ([]byte, string, float64, error) {
 	thumbDir := config.GetThumbnailsDir()
 	cacheName := ThumbnailCacheName(comicID)
 	cachePath := ThumbnailCachePath(comicID)
@@ -150,7 +156,7 @@ func generateThumbnailInternal(archivePath, comicID string) ([]byte, string, flo
 		}
 		if len(buf) == 0 {
 			log.Printf("[thumbnail] PDF extraction/render failed for %s: %v, generating retryable text cover", comicID, renderErr)
-			data, _, err := generateTextCover(archivePath, comicID, thumbDir, cachePath)
+			data, _, err := generateTextCover(archivePath, comicID, thumbDir, cachePath, meta)
 			return data, "image/png", 0, err
 		}
 		pageBuffer = buf
@@ -170,7 +176,7 @@ func generateThumbnailInternal(archivePath, comicID string) ([]byte, string, flo
 		reader, err := NewReader(archivePath)
 		if err != nil {
 			log.Printf("[thumbnail] open ebook failed for %s: %v, falling back to text cover", comicID, err)
-			data, _, err := generateTextCover(archivePath, comicID, thumbDir, cachePath)
+			data, _, err := generateTextCover(archivePath, comicID, thumbDir, cachePath, meta)
 			return data, "image/png", 0, err
 		}
 		defer reader.Close()
@@ -184,14 +190,14 @@ func generateThumbnailInternal(archivePath, comicID string) ([]byte, string, flo
 		if err != nil {
 			log.Printf("[thumbnail] Cover extraction failed for %s: %v, generating text cover", comicID, err)
 			// Fallback: generate a text-based cover
-			data, _, err := generateTextCover(archivePath, comicID, thumbDir, cachePath)
+			data, _, err := generateTextCover(archivePath, comicID, thumbDir, cachePath, meta)
 			return data, "image/png", 0, err
 		}
 		pageBuffer = coverData
 
 	case archiveType == TypeTxt:
 		// TXT: generate a text-based cover image
-		data, _, err := generateTextCover(archivePath, comicID, thumbDir, cachePath)
+		data, _, err := generateTextCover(archivePath, comicID, thumbDir, cachePath, meta)
 		return data, "image/png", 0, err
 
 	case archiveType == TypeImageFolder:
@@ -199,7 +205,7 @@ func generateThumbnailInternal(archivePath, comicID string) ([]byte, string, flo
 		reader, err := NewReader(archivePath)
 		if err != nil {
 			log.Printf("[thumbnail] open image folder failed for %s: %v, falling back to text cover", comicID, err)
-			data, _, err := generateTextCover(archivePath, comicID, thumbDir, cachePath)
+			data, _, err := generateTextCover(archivePath, comicID, thumbDir, cachePath, meta)
 			return data, "image/png", 0, err
 		}
 		defer reader.Close()
@@ -207,14 +213,14 @@ func generateThumbnailInternal(archivePath, comicID string) ([]byte, string, flo
 		images := GetImageEntries(reader)
 		if len(images) == 0 {
 			log.Printf("[thumbnail] no images in folder %s, falling back to text cover", archivePath)
-			data, _, err := generateTextCover(archivePath, comicID, thumbDir, cachePath)
+			data, _, err := generateTextCover(archivePath, comicID, thumbDir, cachePath, meta)
 			return data, "image/png", 0, err
 		}
 
 		buf, err := reader.ExtractEntry(images[0])
 		if err != nil {
 			log.Printf("[thumbnail] extract first page from folder failed for %s: %v, falling back to text cover", comicID, err)
-			data, _, err := generateTextCover(archivePath, comicID, thumbDir, cachePath)
+			data, _, err := generateTextCover(archivePath, comicID, thumbDir, cachePath, meta)
 			return data, "image/png", 0, err
 		}
 		pageBuffer = buf
@@ -224,7 +230,7 @@ func generateThumbnailInternal(archivePath, comicID string) ([]byte, string, flo
 		reader, err := NewReader(archivePath)
 		if err != nil {
 			log.Printf("[thumbnail] open archive failed for %s: %v, falling back to text cover", comicID, err)
-			data, _, err := generateTextCover(archivePath, comicID, thumbDir, cachePath)
+			data, _, err := generateTextCover(archivePath, comicID, thumbDir, cachePath, meta)
 			return data, "image/png", 0, err
 		}
 		defer reader.Close()
@@ -232,14 +238,14 @@ func generateThumbnailInternal(archivePath, comicID string) ([]byte, string, flo
 		images := GetImageEntries(reader)
 		if len(images) == 0 {
 			log.Printf("[thumbnail] no images in archive %s, falling back to text cover", archivePath)
-			data, _, err := generateTextCover(archivePath, comicID, thumbDir, cachePath)
+			data, _, err := generateTextCover(archivePath, comicID, thumbDir, cachePath, meta)
 			return data, "image/png", 0, err
 		}
 
 		buf, err := reader.ExtractEntry(images[0])
 		if err != nil {
 			log.Printf("[thumbnail] extract first page failed for %s: %v, falling back to text cover", comicID, err)
-			data, _, err := generateTextCover(archivePath, comicID, thumbDir, cachePath)
+			data, _, err := generateTextCover(archivePath, comicID, thumbDir, cachePath, meta)
 			return data, "image/png", 0, err
 		}
 		pageBuffer = buf
@@ -247,7 +253,7 @@ func generateThumbnailInternal(archivePath, comicID string) ([]byte, string, flo
 
 	if len(pageBuffer) == 0 {
 		log.Printf("[thumbnail] empty page buffer for %s, falling back to text cover", comicID)
-		data, _, err := generateTextCover(archivePath, comicID, thumbDir, cachePath)
+		data, _, err := generateTextCover(archivePath, comicID, thumbDir, cachePath, meta)
 		return data, "image/png", 0, err
 	}
 
@@ -259,7 +265,7 @@ func generateThumbnailInternal(archivePath, comicID string) ([]byte, string, flo
 	if err != nil {
 		// 所有编码器都失败时，兜底到文字封面，避免前端出现破图
 		log.Printf("[thumbnail] resize/encode failed for %s: %v, falling back to text cover", comicID, err)
-		data, _, txtErr := generateTextCover(archivePath, comicID, thumbDir, cachePath)
+		data, _, txtErr := generateTextCover(archivePath, comicID, thumbDir, cachePath, meta)
 		if txtErr != nil {
 			return nil, "", 0, fmt.Errorf("thumbnail encode failed: %v; text cover fallback also failed: %v", err, txtErr)
 		}
@@ -628,9 +634,39 @@ func cleanOldThumbnailCache(thumbDir, comicID, currentCacheName string) {
 	deleteThumbnailVariants(thumbDir, comicID, comicID+"_", currentCacheName, "", true)
 }
 
-// generateTextCover creates a simple image thumbnail for text files.
-// Uses Go's image library to draw a colored background with the title.
-func generateTextCover(filePath, comicID, thumbDir, cachePath string) ([]byte, string, error) {
+// generateTextCover 生成默认封面。带上 meta（书名/作者）时绘制「书名 + 作者 + 格式角标」，
+// 字体为内嵌的 Noto Sans SC 子集，支持中文；meta 为空时标题回退到文件名。
+// 任何渲染异常都会退回到旧的纯色块 + 格式标签版本，保证前端永远有图。
+func generateTextCover(filePath, comicID, thumbDir, cachePath string, meta ...TextCoverMeta) ([]byte, string, error) {
+	width := config.GetThumbnailWidth()
+	height := config.GetThumbnailHeight()
+
+	var m TextCoverMeta
+	if len(meta) > 0 {
+		m = meta[0]
+	}
+	format := strings.ToUpper(strings.TrimPrefix(filepath.Ext(filePath), "."))
+	title := strings.TrimSpace(m.Title)
+	if title == "" {
+		base := filepath.Base(filePath)
+		title = strings.TrimSuffix(base, filepath.Ext(base))
+	}
+
+	if data, err := RenderTextCoverPNG(title, m.Author, format, width, height); err == nil {
+		data = tagTextCoverPNG(data, title, m.Author)
+		if writeErr := os.WriteFile(cachePath, data, 0644); writeErr != nil {
+			log.Printf("[thumbnail] Failed to write text cover cache for %s: %v", comicID, writeErr)
+		}
+		return data, "image/png", nil
+	} else {
+		log.Printf("[thumbnail] rich text cover failed for %s (%v), falling back to simple cover", comicID, err)
+	}
+	return generateSimpleTextCover(filePath, comicID, thumbDir, cachePath)
+}
+
+// generateSimpleTextCover 是旧版兜底封面的保留实现：深色底 + 格式标签点阵字，
+// 不支持中文，仅在富文本封面渲染失败时使用。
+func generateSimpleTextCover(filePath, comicID, thumbDir, cachePath string) ([]byte, string, error) {
 	// 从配置读取缩略图尺寸，而不是硬编码
 	width := config.GetThumbnailWidth()
 	height := config.GetThumbnailHeight()

@@ -2,6 +2,7 @@ package handler
 
 import (
 	"fmt"
+	"log"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -9,6 +10,8 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/nowen-reader/nowen-reader/internal/archive"
+	"github.com/nowen-reader/nowen-reader/internal/config"
 	"github.com/nowen-reader/nowen-reader/internal/source"
 	"github.com/nowen-reader/nowen-reader/internal/store"
 )
@@ -380,6 +383,13 @@ func serveOnlineThumbnail(c *gin.Context, id string) bool {
 		}
 	}
 	if rawURL == "" {
+		// 源站也没有封面：用书名/作者绘制默认封面。
+		// 不写入 online-covers 镜像，否则以后源站有封面了也会被这张占位图挡住。
+		if data, mimeType, ok := renderOnlineDefaultCover(c, id); ok {
+			c.Header("Cache-Control", "public, max-age=3600")
+			c.Data(http.StatusOK, mimeType, data)
+			return true
+		}
 		c.JSON(http.StatusNotFound, gin.H{"error": "Cover unavailable"})
 		return true
 	}
@@ -393,6 +403,28 @@ func serveOnlineThumbnail(c *gin.Context, id string) bool {
 	c.Header("Cache-Control", "public, max-age=86400")
 	c.Data(http.StatusOK, mediaType, data)
 	return true
+}
+
+// renderOnlineDefaultCover 为没有封面的在线书绘制「书名 + 作者」默认封面。
+// 返回的图不落盘：在线书的封面以源站为准，占位图只在源站确实没有封面时临时生成。
+func renderOnlineDefaultCover(c *gin.Context, id string) ([]byte, string, bool) {
+	title, author := "", ""
+	if comic, err := store.GetComicByID(id); err == nil && comic != nil {
+		title = comic.Title
+		author = comic.Author
+	}
+	if strings.TrimSpace(title) == "" {
+		title = strings.TrimSpace(strings.TrimPrefix(id, "online:"))
+	}
+	if title == "" {
+		return nil, "", false
+	}
+	data, err := archive.RenderTextCoverPNG(title, author, "", config.GetThumbnailWidth(), config.GetThumbnailHeight())
+	if err != nil {
+		log.Printf("[online] default cover render failed for %s: %v", id, err)
+		return nil, "", false
+	}
+	return data, "image/png", true
 }
 
 // parseOnlineIndex validates a page/chapter index path parameter.

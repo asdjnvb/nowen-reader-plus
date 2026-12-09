@@ -15,7 +15,7 @@ import (
 func TestIsGeneratedPDFTextCover(t *testing.T) {
 	dir := t.TempDir()
 	pdfPath := filepath.Join(dir, "pdf.webp")
-	pdfData, _, err := generateTextCover("book.pdf", "pdf-book", dir, pdfPath)
+	pdfData, _, err := generateSimpleTextCover("book.pdf", "pdf-book", dir, pdfPath)
 	if err != nil {
 		t.Fatalf("generate PDF text cover: %v", err)
 	}
@@ -24,7 +24,7 @@ func TestIsGeneratedPDFTextCover(t *testing.T) {
 	}
 
 	txtPath := filepath.Join(dir, "txt.webp")
-	txtData, _, err := generateTextCover("book.txt", "txt-book", dir, txtPath)
+	txtData, _, err := generateSimpleTextCover("book.txt", "txt-book", dir, txtPath)
 	if err != nil {
 		t.Fatalf("generate TXT text cover: %v", err)
 	}
@@ -44,12 +44,12 @@ func TestIsGeneratedPDFTextCover(t *testing.T) {
 func TestClearLegacyPDFTextCoverCache(t *testing.T) {
 	dir := t.TempDir()
 	pdfPath := filepath.Join(dir, "pdf_400x560.webp")
-	if _, _, err := generateTextCover("book.pdf", "pdf-book", dir, pdfPath); err != nil {
+	if _, _, err := generateSimpleTextCover("book.pdf", "pdf-book", dir, pdfPath); err != nil {
 		t.Fatalf("generate PDF text cover: %v", err)
 	}
 
 	txtPath := filepath.Join(dir, "txt_400x560.webp")
-	if _, _, err := generateTextCover("book.txt", "txt-book", dir, txtPath); err != nil {
+	if _, _, err := generateSimpleTextCover("book.txt", "txt-book", dir, txtPath); err != nil {
 		t.Fatalf("generate TXT text cover: %v", err)
 	}
 
@@ -82,7 +82,7 @@ func TestClearLegacyPDFTextCoverCache(t *testing.T) {
 func TestRunLegacyPDFTextCoverRecoveryMarkerAndSkip(t *testing.T) {
 	dir := t.TempDir()
 	pdfPath := filepath.Join(dir, "pdf_400x560.webp")
-	if _, _, err := generateTextCover("book.pdf", "pdf-book", dir, pdfPath); err != nil {
+	if _, _, err := generateSimpleTextCover("book.pdf", "pdf-book", dir, pdfPath); err != nil {
 		t.Fatalf("generate PDF text cover: %v", err)
 	}
 
@@ -106,7 +106,7 @@ func TestRunLegacyPDFTextCoverRecoveryMarkerAndSkip(t *testing.T) {
 
 	// Write a second PDF fallback after marker creation; subsequent runs must skip scanning.
 	laterPDFPath := filepath.Join(dir, "later_pdf_400x560.webp")
-	if _, _, err := generateTextCover("later.pdf", "later-pdf", dir, laterPDFPath); err != nil {
+	if _, _, err := generateSimpleTextCover("later.pdf", "later-pdf", dir, laterPDFPath); err != nil {
 		t.Fatalf("generate second PDF text cover: %v", err)
 	}
 
@@ -165,7 +165,7 @@ func TestStartLegacyPDFTextCoverRecoveryAsyncAndIdempotent(t *testing.T) {
 	t.Setenv("DATA_DIR", dataDir)
 
 	pdfPath := filepath.Join(thumbDir, "legacy_pdf.webp")
-	if _, _, err := generateTextCover("legacy.pdf", "legacy-pdf", thumbDir, pdfPath); err != nil {
+	if _, _, err := generateSimpleTextCover("legacy.pdf", "legacy-pdf", thumbDir, pdfPath); err != nil {
 		t.Fatalf("generate PDF text cover: %v", err)
 	}
 

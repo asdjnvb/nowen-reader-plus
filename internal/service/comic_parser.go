@@ -681,7 +681,13 @@ func GetComicThumbnail(comicID string) ([]byte, string, float64, error) {
 	if err != nil {
 		return nil, "", 0, err
 	}
-	return archive.GenerateThumbnail(fp, comicID)
+	// 没有真实封面时，用书名/作者绘制默认封面（而不是只画格式标签）。
+	meta := archive.TextCoverMeta{}
+	if comic != nil {
+		meta.Title = comic.Title
+		meta.Author = comic.Author
+	}
+	return archive.GenerateThumbnailWithMeta(fp, comicID, meta)
 }
 
 // ============================================================
