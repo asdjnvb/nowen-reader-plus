@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/api.dart';
+import '../../core/download_service.dart';
 import '../../core/session_scope.dart';
 import '../../core/theme.dart';
 import '../../widgets/cover.dart';
@@ -34,6 +35,7 @@ class _SeriesDetailPageState extends State<SeriesDetailPage> {
 
   /// 卷列表倒序（点「按卷序」翻转）
   bool _volumeDesc = false;
+  bool _volumesExpanded = false;
 
   @override
   void didChangeDependencies() {
@@ -125,6 +127,46 @@ class _SeriesDetailPageState extends State<SeriesDetailPage> {
       '/library',
       extra: ComicFilter(tags: <String>[name], tagNames: <String>[name]),
     );
+  }
+
+  Future<void> _onAction(String label) async {
+    final detail = _detail;
+    if (label == '离线缓存') {
+      if (detail == null || detail.volumes.isEmpty) {
+        _tip('这个系列没有可缓存的卷');
+        return;
+      }
+      final api = SessionScope.of(context).apiOrNull;
+      var added = 0;
+      for (final v in detail.volumes) {
+        final t = DownloadService.instance.taskOf(v.comic.id);
+        if (t != null && (t.status == DownloadStatus.done || t.isActive)) continue;
+        await DownloadService.instance.enqueue(
+          comicId: v.comic.id,
+          title: v.comic.title,
+          coverUrl: api != null ? api.thumbnailUrl(v.comic.id) : '',
+          kind: v.comic.isNovel ? 'novel' : 'comic',
+        );
+        added++;
+      }
+      _tip(added == 0
+          ? '本系列的书已在下载队列或已缓存'
+          : '已把 $added 卷加入下载队列');
+      return;
+    }
+    if (label == '刮削元数据') {
+      final first = detail?.volumes.isEmpty ?? true
+          ? null
+          : detail!.volumes.first.comic;
+      if (first == null) {
+        _tip('这个系列没有可编辑的卷');
+        return;
+      }
+      final changed = await context.push<bool>('/comic/${Uri.encodeComponent(first.id)}/edit-meta');
+      if (changed == true && mounted) _load();
+      return;
+    }
+    _tip('$label：还没接后端接口');
   }
 
   void _tip(String text) {
@@ -264,7 +306,7 @@ class _SeriesDetailPageState extends State<SeriesDetailPage> {
                         child: Text(
                           next == null
                               ? '还没有可读的卷'
-                              : '${next.comic.hasProgress ? '继续阅读' : '开始阅读'} · 第 ${next.sortIndex + 1} 卷',
+                              : '${next.comic.hasProgress ? '继续阅读' : '开始阅读'} · ${_volumeName(next)}',
                           style: const TextStyle(
                             fontSize: 15,
                             fontWeight: FontWeight.w600,
@@ -341,38 +383,150 @@ class _SeriesDetailPageState extends State<SeriesDetailPage> {
               ),
             ),
             SliverToBoxAdapter(
-              child: SectionTitle(
-                '全部 ${volumes.length} 卷',
-                action: _volumeDesc ? '倒序 ↓' : '按卷序 ↑',
-                onAction: () => setState(() => _volumeDesc = !_volumeDesc),
+              child: Padding(
                 padding: const EdgeInsets.fromLTRB(16, 20, 16, 9),
-              ),
-            ),
-            SliverToBoxAdapter(
-              child: SizedBox(
-                height: 212,
-                child: ListView.separated(
-                  scrollDirection: Axis.horizontal,
-                  padding: const EdgeInsets.fromLTRB(16, 2, 16, 6),
-                  itemCount: volumes.length,
-                  separatorBuilder: (_, _) => const SizedBox(width: 10),
-                  itemBuilder: (context, index) {
-                    final volume = volumes[index];
-                    return _VolumeCard(
-                      volume: volume,
-                      headers: _headers,
-                      onTap: () => _openComic(volume.comic),
-                    );
-                  },
+                child: Row(
+                  children: <Widget>[
+                    Container(
+                      width: 3,
+                      height: 12,
+                      margin: const EdgeInsets.only(right: 6),
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(2),
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: <Color>[c.accentLight, c.accentDeep],
+                        ),
+                      ),
+                    ),
+                    Expanded(
+                      child: Text(
+                        '全部 ${volumes.length} 卷',
+                        style: TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w600,
+                          color: c.ink,
+                          letterSpacing: -0.1,
+                        ),
+                      ),
+                    ),
+                    GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () =>
+                          setState(() => _volumeDesc = !_volumeDesc),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 3,
+                        ),
+                        child: Text(
+                          _volumeDesc ? '倒序 ↓' : '按卷序 ↑',
+                          style: TextStyle(fontSize: 12, color: c.sub),
+                        ),
+                      ),
+                    ),
+                    GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () =>
+                          setState(() => _volumesExpanded = !_volumesExpanded),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 9,
+                          vertical: 5,
+                        ),
+                        decoration: BoxDecoration(
+                          color: c.accentDeep.withValues(alpha: 0.1),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            Icon(
+                              _volumesExpanded
+                                  ? Icons.grid_view_rounded
+                                  : Icons.view_agenda_outlined,
+                              size: 14,
+                              color: c.accentDeep,
+                            ),
+                            const SizedBox(width: 4),
+                            Text(
+                              _volumesExpanded ? '收起' : '展开',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w500,
+                                color: c.accentDeep,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ),
+            if (_volumesExpanded)
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(16, 2, 16, 6),
+                sliver: SliverGrid(
+                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: 3,
+                    mainAxisSpacing: 14,
+                    crossAxisSpacing: 10,
+                    childAspectRatio: 0.56,
+                  ),
+                  delegate: SliverChildBuilderDelegate(
+                    (context, index) {
+                      final volume = volumes[index];
+                      return _VolumeCard(
+                        volume: volume,
+                        headers: _headers,
+                        width: double.infinity,
+                        onTap: () => _openComic(volume.comic),
+                      );
+                    },
+                    childCount: volumes.length,
+                  ),
+                ),
+              )
+            else
+              SliverToBoxAdapter(
+              child: SizedBox(
+                height: 224,
+                child: ListView.separated(
+                  scrollDirection: Axis.horizontal,
+                    padding: const EdgeInsets.fromLTRB(16, 2, 16, 6),
+                    itemCount: volumes.length,
+                    separatorBuilder: (_, _) => const SizedBox(width: 10),
+                    itemBuilder: (context, index) {
+                      final volume = volumes[index];
+                      return _VolumeCard(
+                        volume: volume,
+                        headers: _headers,
+                        onTap: () => _openComic(volume.comic),
+                      );
+                    },
+                  ),
+                ),
+              ),
             SliverToBoxAdapter(
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(16, 18, 16, 28),
-                child: _ActionCard(
-                  sourceHint: '本地文件',
-                  onTap: (label) => _tip('$label：还没接后端接口'),
+                child: ValueListenableBuilder<List<DownloadTask>>(
+                  valueListenable: DownloadService.instance.tasks,
+                  builder: (context, _, _) {
+                    final cached = _detail?.volumes
+                        .where((v) => DownloadService.instance.isDownloaded(v.comic.id))
+                        .length ?? 0;
+                    final total = _detail?.volumes.length ?? 0;
+                    return _ActionCard(
+                      sourceHint: '本地文件',
+                      cachedCount: cached,
+                      totalCount: total,
+                      onTap: _onAction,
+                    );
+                  },
                 ),
               ),
             ),
@@ -403,6 +557,20 @@ class _SeriesDetailPageState extends State<SeriesDetailPage> {
         : value.toStringAsFixed(1);
     return '$text ${units[unit]}';
   }
+}
+
+/// 卷的显示名：优先后端给的 label（具体卷名），退回书名，最后才是「第 N 卷」。
+/// 去掉书名里常见的前缀方括号（作者名），避免名字太长挤掉整行。
+String _volumeName(SeriesVolume volume) {
+  var name = volume.label.trim();
+  if (name.isEmpty) name = volume.comic.title.trim();
+  if (name.isEmpty) return '第 ${volume.sortIndex + 1} 卷';
+  // [作者] 书名 → 只留书名
+  final bracket = name.indexOf(']');
+  if (name.startsWith('[') && bracket > 0 && bracket < name.length - 1) {
+    name = name.substring(bracket + 1).trim();
+  }
+  return name;
 }
 
 /// P6 头图：356 高，三层渐变压住状态栏和标题。
@@ -570,11 +738,13 @@ class _VolumeCard extends StatelessWidget {
     required this.volume,
     required this.headers,
     required this.onTap,
+    this.width = 116,
   });
 
   final SeriesVolume volume;
   final Map<String, String> headers;
   final VoidCallback onTap;
+  final double? width;
 
   @override
   Widget build(BuildContext context) {
@@ -588,7 +758,7 @@ class _VolumeCard extends StatelessWidget {
       behavior: HitTestBehavior.opaque,
       onTap: onTap,
       child: SizedBox(
-        width: 116,
+        width: width,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
@@ -630,26 +800,21 @@ class _VolumeCard extends StatelessWidget {
                         ),
                       ),
                     ),
+                  // 和首页书架网格卡用同一条进度条（含开关、配色、最小可见宽度）
                   if (pct > 0.001)
                     Positioned(
                       left: 0,
                       right: 0,
                       bottom: 0,
                       child: ClipRRect(
-                        borderRadius: const BorderRadius.only(
-                          bottomLeft: Radius.circular(11),
-                          bottomRight: Radius.circular(11),
+                        borderRadius: const BorderRadius.vertical(
+                          bottom: Radius.circular(11),
                         ),
-                        child: Container(
-                          height: 3,
-                          color: Colors.white.withValues(alpha: 0.28),
-                          child: FractionallySizedBox(
-                            alignment: Alignment.centerLeft,
-                            widthFactor: pct.clamp(0.0, 1.0),
-                            child: Container(
-                              color: Colors.white.withValues(alpha: 0.9),
-                            ),
-                          ),
+                        child: CoverProgressBar(
+                          progress: pct,
+                          height: 5,
+                          showThumb: false,
+                          minVisible: 10,
                         ),
                       ),
                     ),
@@ -658,7 +823,7 @@ class _VolumeCard extends StatelessWidget {
             ),
             const SizedBox(height: 6),
             Text(
-              '第 ${volume.sortIndex + 1} 卷',
+              _volumeName(volume),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
@@ -692,10 +857,17 @@ class _VolumeCard extends StatelessWidget {
 
 /// P6 底部操作卡：离线缓存 / 刮削元数据 / 数据来源。
 class _ActionCard extends StatelessWidget {
-  const _ActionCard({required this.sourceHint, required this.onTap});
+  const _ActionCard({
+    required this.sourceHint,
+    required this.onTap,
+    this.cachedCount = 0,
+    this.totalCount = 0,
+  });
 
   final String sourceHint;
   final void Function(String label) onTap;
+  final int cachedCount;
+  final int totalCount;
 
   @override
   Widget build(BuildContext context) {
@@ -713,7 +885,11 @@ class _ActionCard extends StatelessWidget {
           _ActRow(
             icon: Icons.download_rounded,
             label: '离线缓存',
-            hint: '未缓存',
+            hint: totalCount == 0
+                ? '未缓存'
+                : (cachedCount == totalCount
+                    ? '全部已缓存'
+                    : '$cachedCount/$totalCount 已缓存'),
             onTap: () => onTap('离线缓存'),
           ),
           Divider(height: 1, thickness: 1, color: c.line),

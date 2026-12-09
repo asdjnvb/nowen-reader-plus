@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 
 import 'api.dart';
 import 'app_config.dart';
+import 'download_service.dart';
 
 enum SessionStatus {
   /// 正在读本地配置 / 正在探测服务器
@@ -89,6 +90,8 @@ class SessionController extends ChangeNotifier {
 
       _api = client;
       _user = me.user;
+      // 下载队列与登录会话绑定：Cookie 和根地址都从这里的 client 取
+      await DownloadService.instance.init(client);
       if (remember) {
         await config.saveServer(url);
       }

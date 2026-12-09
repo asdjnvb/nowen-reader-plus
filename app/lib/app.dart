@@ -14,6 +14,8 @@ import 'features/sources/sources_page.dart';
 import 'features/collections/collections_page.dart';
 import 'features/connect/connect_page.dart';
 import 'features/detail/detail_page.dart';
+import 'features/downloads/downloads_page.dart';
+import 'features/detail/metadata_edit_page.dart';
 import 'features/first_run/first_run_page.dart';
 import 'features/library/continue_page.dart';
 import 'features/library/library_manage_page.dart';
@@ -98,6 +100,7 @@ class _NowenReaderAppState extends State<NowenReaderApp> {
         GoRoute(path: '/sources', builder: (_, _) => const SourcesPage()),
         GoRoute(path: '/discover', builder: (_, _) => const DiscoverPage()),
         GoRoute(path: '/library-manage', builder: (_, _) => const LibraryManagePage()),
+        GoRoute(path: '/downloads', builder: (_, _) => const DownloadsPage()),
         GoRoute(path: '/metadata-manage', builder: (_, _) => const MetadataManagePage()),
         GoRoute(path: '/upload', builder: (_, _) => const UploadPage()),
         // P15 系列：后端按目录自动聚合的「同一部作品的各卷」，不是合集
@@ -126,6 +129,12 @@ class _NowenReaderAppState extends State<NowenReaderApp> {
             comicId: state.pathParameters['id'] ?? '',
             // 从书架带过来的种子数据，能省掉一次「转圈再出内容」
             seed: state.extra is ComicBrief ? state.extra as ComicBrief : null,
+          ),
+        ),
+        GoRoute(
+          path: '/comic/:id/edit-meta',
+          builder: (_, state) => MetadataEditPage(
+            comicId: state.pathParameters['id'] ?? '',
           ),
         ),
         GoRoute(

@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/api.dart';
+import '../../core/download_service.dart';
 import '../../core/session_scope.dart';
 import '../../core/theme.dart';
 import '../../widgets/cover_progress.dart';
@@ -373,6 +374,23 @@ class _DetailPageState extends State<DetailPage> {
     setState(() => _brief = brief.copyWith(isFavorite: value));
   }
 
+  Future<void> _onDownloadTap() async {
+    final svc = DownloadService.instance;
+    final t = svc.taskOf(widget.comicId);
+    if (t != null && (t.status == DownloadStatus.done || t.isActive)) {
+      context.push('/downloads');
+      return;
+    }
+    final api = _api;
+    await svc.enqueue(
+      comicId: widget.comicId,
+      title: _detail?.brief.title ?? _brief?.title ?? '未命名作品',
+      coverUrl: api != null ? api.thumbnailUrl(widget.comicId) : '',
+      kind: (_detail?.brief.isNovel ?? _brief?.isNovel ?? false) ? 'novel' : 'comic',
+    );
+    if (mounted) _toast('已加入下载队列，可在下载管理查看');
+  }
+
   void _toast(String text) {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(content: Text(text), behavior: SnackBarBehavior.floating),
@@ -639,17 +657,47 @@ class _DetailPageState extends State<DetailPage> {
                     onTap: _onExportTap,
                   ),
                 ] else
-                  _ActionRow(
-                    icon: Icons.download_outlined,
-                    label: '离线缓存',
-                    trailing: '未缓存',
-                    onTap: () => _toast('整本下载在下载模块（P14）里做'),
+                  ValueListenableBuilder<List<DownloadTask>>(
+                    valueListenable: DownloadService.instance.tasks,
+                    builder: (context, _, _) {
+                      final t = DownloadService.instance.taskOf(widget.comicId);
+                      final label = switch (t?.status) {
+                        DownloadStatus.done => '已离线缓存',
+                        DownloadStatus.downloading => '缓存中',
+                        DownloadStatus.queued => '排队中',
+                        DownloadStatus.paused => '已暂停',
+                        DownloadStatus.failed => '缓存失败',
+                        _ => '离线缓存',
+                      };
+                      final trailing = switch (t?.status) {
+                        DownloadStatus.done => '离线可读',
+                        DownloadStatus.downloading =>
+                          '${((t?.progress ?? 0) * 100).round()}%',
+                        DownloadStatus.queued => '等待中',
+                        DownloadStatus.paused => '已暂停',
+                        DownloadStatus.failed => '点击重试',
+                        _ => '未缓存',
+                      };
+                      return _ActionRow(
+                        icon: t?.status == DownloadStatus.done
+                            ? Icons.offline_bolt_outlined
+                            : Icons.download_outlined,
+                        label: label,
+                        trailing: trailing,
+                        onTap: () { _onDownloadTap(); },
+                      );
+                    },
                   ),
                 _ActionRow(
                   icon: Icons.auto_fix_high_outlined,
-                  label: '刮削元数据',
+                  label: '编辑元数据',
                   trailing: detail?.canManage == true ? '可编辑' : '无权限',
-                  onTap: () => _toast('刮削面板在 P6b 实现，当前请用网页端'),
+                  onTap: detail?.canManage != true
+                      ? () => _toast('你没有这本书的管理权限')
+                      : () async {
+                          final changed = await context.push<bool>('/comic/${widget.comicId}/edit-meta');
+                          if (changed == true && mounted) _load();
+                        },
                 ),
                 _ActionRow(
                   icon: Icons.description_outlined,

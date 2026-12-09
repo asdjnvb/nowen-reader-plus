@@ -10,6 +10,7 @@ import 'package:path_provider/path_provider.dart';
 
 import 'app_config.dart';
 import 'models.dart';
+import 'offline_library.dart';
 
 export 'models.dart';
 
@@ -57,6 +58,18 @@ class ApiClient {
   /// 备用地址（域名 / 内网穿透），空表示没配
   String? altBaseUrl;
 
+  /// 已下载到本地的书 ID 缓存。命中时阅读相关的几个方法直接走本地仓库，
+  /// 断网也能读；没命中的书保持原来的网络流程不变。
+  final Set<String> localComicIds = <String>{};
+
+  Future<void> refreshLocalIds() async {
+    localComicIds
+      ..clear()
+      ..addAll((await OfflineLibrary.instance.all()).map((m) => m.comicId));
+  }
+
+  bool isLocal(String comicId) => localComicIds.contains(comicId);
+
   /// 主地址连不上时自动换备用地址重试一次
   bool autoFallback = true;
 
@@ -98,9 +111,11 @@ class ApiClient {
       );
     }
     dio.interceptors.add(CookieManager(jar));
-    return ApiClient._(dio, jar, baseUrl)
+    final client = ApiClient._(dio, jar, baseUrl)
       ..altBaseUrl = altBaseUrl
       ..autoFallback = autoFallback;
+    await client.refreshLocalIds();
+    return client;
   }
 
   /// 换根地址：Cookie 跟着搬到新域，不然切过去立刻变未登录。
@@ -175,6 +190,7 @@ class ApiClient {
   /// 后端返回的图片字段多是 `/api/...` 相对路径，拼成可直接请求的完整地址
   String absolute(String url) {
     if (url.isEmpty || url.startsWith('http')) return url;
+    if (OfflineLibrary.instance.isLocalUri(url)) return url;
     return '$baseUrl$url';
   }
 
@@ -184,6 +200,8 @@ class ApiClient {
   /// 二是能自己解码、自己 dispose，不受全局 ImageCache 淘汰影响
   /// （被淘汰后拿着的 `ui.Image` 再绘制会直接崩）。
   Future<Uint8List> fetchBytes(String url) async {
+    final local = await OfflineLibrary.instance.bytesOf(url);
+    if (local != null) return local;
     final res = await _dio.get<List<int>>(
       absolute(url),
       options: Options(responseType: ResponseType.bytes),
@@ -644,6 +662,54 @@ class ApiClient {
         'PUT',
         '/api/comics/${Uri.encodeComponent(comicId)}/metadata',
         body: <String, dynamic>{'publisher': publisher},
+      );
+
+  // ------------------------------------------------------------ P6b 编辑元数据
+
+  /// 字段级更新单本元数据。只传发生变化的字段，后端按传入键合并。
+  /// 后端 `UpdateMetadata` 会强制把 metadataSource 标成 manual 并记同步日志。
+  Future<void> updateComicMetadata(
+    String comicId, {
+    String? title,
+    String? author,
+    String? publisher,
+    int? year,
+    String? description,
+    String? language,
+    String? genre,
+  }) =>
+      _send(
+        'PUT',
+        '/api/comics/${Uri.encodeComponent(comicId)}/metadata',
+        body: <String, dynamic>{
+          'title': ?title,
+          'author': ?author,
+          'publisher': ?publisher,
+          'year': ?year,
+          'description': ?description,
+          'language': ?language,
+          'genre': ?genre,
+        },
+      );
+
+  /// 把库里的元数据反向写回原文件（cbz 的 ComicInfo.xml / epub 的 OPF）。
+  Future<dynamic> writeMetadataBack(String comicId) => _send(
+        'POST',
+        '/api/comics/${Uri.encodeComponent(comicId)}/metadata/write-back',
+      );
+
+  /// 移除单本的一个标签（标签不存在于全局表时不影响其它书）。
+  Future<void> removeComicTag(String comicId, String tag) => _send(
+        'DELETE',
+        '/api/comics/${Uri.encodeComponent(comicId)}/tags',
+        body: <String, dynamic>{'tag': tag},
+      );
+
+  /// 分类按 slug 关联；分类名要先经 [categorySlug] 反查。
+  Future<void> setComicCategories(String comicId, List<String> slugs) => _send(
+        'PUT',
+        '/api/comics/${Uri.encodeComponent(comicId)}/categories',
+        body: <String, dynamic>{'categorySlugs': slugs},
       );
 
   // ------------------------------------------------------------ 在线书源（P5）
@@ -1249,6 +1315,10 @@ class ApiClient {
 
   /// 目录 / 页清单。小说返回的是章节，漫画返回的是页。
   Future<ComicPages> pages(String comicId) async {
+    if (isLocal(comicId)) {
+      final local = await OfflineLibrary.instance.pages(comicId);
+      if (local != null) return local;
+    }
     final data = await _send('GET', '/api/comics/${Uri.encodeComponent(comicId)}/pages');
     if (data is! Map<String, dynamic>) {
       throw ApiException(ApiErrorKind.server, '目录返回格式不对');
@@ -1258,6 +1328,10 @@ class ApiClient {
 
   /// 单章正文。小说专用；漫画格式会返回 400。
   Future<ChapterContent> chapter(String comicId, int index) async {
+    if (isLocal(comicId)) {
+      final local = await OfflineLibrary.instance.chapter(comicId, index);
+      if (local != null) return local;
+    }
     final data = await _send(
       'GET',
       '/api/comics/${Uri.encodeComponent(comicId)}/chapter/$index',
@@ -1301,6 +1375,9 @@ class ApiClient {
     int? maxWidth,
     int? quality,
   }) {
+    if (isLocal(comicId)) {
+      return OfflineLibrary.instance.pageUri(comicId, pageIndex);
+    }
     final b = StringBuffer('$baseUrl/api/comics/${Uri.encodeComponent(comicId)}'
         '/page/$pageIndex?client=1');
     if (thresholdKB != null && thresholdKB > 0) {

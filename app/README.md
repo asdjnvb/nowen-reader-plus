@@ -13,7 +13,7 @@
 |:---|:---|
 | 平台 | Android（release 仅 arm64，约 19–21 MB） |
 | 语言 / 框架 | Dart 3 / Flutter（Riverpod · go_router · Dio + CookieJar） |
-| 代码规模 | `lib/` 49 个 dart 文件，约 2.65 万行 |
+| 代码规模 | `lib/` 53 个 dart 文件，约 2.9 万行 |
 | 最低 SDK | 见 `android/app/build.gradle.kts` |
 | 许可 | GPL-3.0（与本仓库服务端一致） |
 
@@ -25,12 +25,13 @@
 | **书架** | 网格 + 列表两种视图、无限滚动、分类/标签/原作筛选、多种排序、继续阅读、系列聚合卡与阅读进度 |
 | **搜索** | 本地书库搜索 + 在线书源聚合搜索（按相关度去重，边搜边出） |
 | **发现** | 在线书源发现页（分类/榜单），点开即读或导入本地 |
-| **详情** | 渐变头图、标签、分类、简介、操作卡、章节或页面入口、换源 |
-| **漫画阅读器** | 左右/上下/双页等阅读模式、画质档位（省流 / 均衡 / 原图）、预加载、进度同步、后台常亮 |
+| **详情** | 渐变头图、标签、分类、简介、操作卡、章节或页面入口、换源、一键离线下载 |
+| **离线下载** | 整本排队下载（并发上限）、暂停 / 继续 / 重试 / 删除、断点续传（`Range: bytes=N-`，服务端不支持则回退重下）、实时进度与速度、仅 Wi-Fi 开关、缓存上限；下载完成后把 cbz/zip/epub 解包到应用私有目录，阅读器经 `nowenoffline://` 直接读本地，**断网可读** |
+| **漫画阅读器** | 左右/上下/双页等阅读模式、画质档位（省流 / 均衡 / 原图）、预加载、进度同步、后台常亮；已缓存的书优先读本地文件 |
 | **小说阅读器** | 自研分页引擎（`TextPainter` 逐段排版 + `computeLineMetrics` 填页）、12 套主题、字号/行距/边距/字体调节、自动翻页、章节缓存 |
-| **系列 / 合集** | 系列列表与详情、合集浏览，进度按各卷阅读比例汇总 |
+| **系列 / 合集** | 系列列表与详情、合集浏览，进度按各卷阅读比例汇总；系列可整批加入下载队列 |
 | **书源管理** | 启停、分组、校验、编辑（与服务端 `/api/sources` 对接） |
-| **元数据** | 刮削入口与逐字段确认 |
+| **元数据** | 刮削入口与逐字段确认；**单本元数据编辑页**（标题/作者/原作/简介/语言/分类/标签），可把改动写回原文件（cbz 的 `ComicInfo.xml` / epub 的 OPF） |
 | **书库管理 / 上传** | 新建与管理书库、上传文件 |
 | **统计** | 阅读时长与阅读量概览 |
 | **设置** | 服务器地址（主 + 备用，支持反代子路径）、外观与主题、阅读偏好 |
@@ -46,13 +47,17 @@ lib/
     models.dart           后端 DTO 的宽松解析（字段缺失不抛异常）
     session.dart          会话状态机
     session_scope.dart    InheritedNotifier，页面内取 api / handleUnauthorized
+    download_service.dart 离线下载队列（并发、断点续传、进度/速度、Wi-Fi 与容量策略）
+    offline_library.dart  本地书仓库：解包到私有目录 + manifest.json 与 nowenoffline:// 协议
   features/
     boot | connect | login | first_run | resume      启动与连接链路
     shell | library | series | collections | detail   主框架与浏览
     reader_comic | reader_novel                       两个阅读器
-    sources | metadata | upload | stats | settings     管理与设置
+    downloads | metadata | sources | upload | stats | settings   下载管理与设置
   widgets/                封面、进度环、通用 UI
 ```
+
+**离线下载的两层存储**：任务状态在 sqflite（可断点续传、可重试），已完成的书解包进应用私有目录并写 `manifest.json`；两者分开，解包失败不影响重试。
 
 ## 构建
 

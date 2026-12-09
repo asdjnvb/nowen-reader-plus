@@ -94,7 +94,7 @@ PORT=6680 ./nowen-server
 
 ## Android client
 
-A companion **native Android client** lives in [`app/`](./app/) (Flutter / Dart, ~26.5k lines). It covers the library, aggregate search over online book sources, a comic reader with quality tiers, a novel reader with a custom pagination engine and 12 themes, plus multi-server failover.
+A companion **native Android client** lives in [`app/`](./app/) (Flutter / Dart, ~29k lines). It covers the library, aggregate search over online book sources, offline downloads with resume and an on-device unpacked library, a comic reader with quality tiers, a novel reader with a custom pagination engine and 12 themes, per-field metadata editing with write-back, plus multi-server failover.
 
 See [`app/README.md`](./app/README.md) for build steps:
 

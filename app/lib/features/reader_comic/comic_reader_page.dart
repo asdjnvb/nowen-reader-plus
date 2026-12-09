@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/api.dart';
+import '../../core/offline_library.dart';
 import '../../core/session_scope.dart';
 import 'comic_settings.dart';
 
@@ -60,6 +61,9 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
 
   /// 当前 spread 的首页号（= 进度上报的 page）
   int _index = 0;
+
+  /// 长条模式首次打开正在定位到记录页：期间禁止滚动回调覆盖进度
+  bool _restoringStrip = false;
 
   bool _bars = true;
   bool _zoomed = false;
@@ -138,6 +142,20 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
         _nav = nav;
         _pc = PageController(initialPage: pos, keepPage: false);
       });
+      // initialPage 在首帧偶发不生效（尤其 reverse / 页面重建时）：
+      // 底栏 _index 已是记录页，画面却停在第 1 页。首帧后强制对齐一次。
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || _pc == null || !_pc!.hasClients) return;
+        if (_pc!.page?.round() != pos) _pc!.jumpToPage(pos);
+      });
+      // 长条模式没有 PageView，滚动控制器初始停在顶部（第 1 页）。
+      // 首帧后按比例滚到记录页；定位期间屏蔽滚动回调，避免它把进度写回 0。
+      if (_settings.pageMode == ComicPageMode.strip) {
+        _restoreStripPage(want.clamp(
+          0,
+          (pages.entries.isEmpty ? 1 : pages.entries.length) - 1,
+        ));
+      }
       _precacheAround(pos);
     } on ApiException catch (e) {
       if (!mounted) return;
@@ -355,17 +373,9 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
       setState(() => _index = page);
       WidgetsBinding.instance.addPostFrameCallback((_) => old?.dispose());
 
-      // 切到长条模式：滚到当前页，别跳回开头
+      // 切到长条模式：滚到当前页，别跳回开头（分次校正 + 屏蔽滚动回调）
       if (next.pageMode == ComicPageMode.strip) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (!_stripCtrl.hasClients) return;
-          // 每页高度按图片比例算不准，用索引比例粗略定位，之后用户可以自己微调
-          final max = _stripCtrl.position.maxScrollExtent;
-          final ratio = _pages!.entries.isEmpty
-              ? 0.0
-              : page / _pages!.entries.length;
-          _stripCtrl.jumpTo((max * ratio).clamp(0.0, max));
-        });
+        _restoreStripPage(page);
       }
     }
     _syncImmersive();
@@ -538,8 +548,43 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
     );
   }
 
+  /// 长条模式：把滚动条定位到记录页。
+  ///
+  /// 长条用 ListView.builder 懒加载、每页高度按图片比例，总高随加载变化，
+  /// 所以不能用固定像素跳。这里用「页数比例 × 当前最大滚动距离」定位，
+  /// 并在图片陆续加载后分次校正；全程屏蔽滚动回调，避免它把进度写回第 1 页。
+  void _restoreStripPage(int page) {
+    final pages = _pages;
+    if (pages == null || pages.entries.isEmpty) return;
+    _restoringStrip = true;
+
+    void doJump() {
+      if (!mounted || !_stripCtrl.hasClients) return;
+      final max = _stripCtrl.position.maxScrollExtent;
+      if (max <= 0) return;
+      final ratio = page / pages.entries.length;
+      _stripCtrl.jumpTo((max * ratio).clamp(0.0, max));
+    }
+
+    WidgetsBinding.instance.addPostFrameCallback((_) => doJump());
+    // 图片解码后总高会变，分次校正对齐（页数比例与 _onStripScroll 的估算互逆）
+    Future<void>.delayed(const Duration(milliseconds: 180), () {
+      if (mounted) doJump();
+    });
+    Future<void>.delayed(const Duration(milliseconds: 500), () {
+      doJump();
+      if (mounted) {
+        _restoringStrip = false;
+        // 以最终落点为准同步底栏页码，别让底栏和实际画面打架
+        _onStripScroll();
+      }
+    });
+  }
+
   /// 长条模式滚动回调：估算当前在第几页，更新进度
   void _onStripScroll() {
+    // 定位到记录页期间，滚动回调会把顶部误判为第 1 页并写回进度，屏蔽掉
+    if (_restoringStrip) return;
     if (!_stripCtrl.hasClients) return;
     final pages = _pages;
     if (pages == null || pages.entries.isEmpty) return;
@@ -748,30 +793,24 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
                   borderRadius: BorderRadius.circular(16),
                   border: Border.all(color: const Color(0x1FFFFFFF)),
                 ),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
                   children: <Widget>[
-                    // 系列才有相邻话，单独一行小字，不占滑杆的宽度
-                    if (_nav.previous != null || _nav.next != null)
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: <Widget>[
-                          if (_nav.previous != null)
-                            _BarText(
-                              '‹ 上一话',
-                              onTap: () => _gotoVolume(_nav.previous!),
-                            ),
-                          if (_nav.previous != null && _nav.next != null)
-                            const SizedBox(width: 16),
-                          if (_nav.next != null)
-                            _BarText(
-                              '下一话 ›',
-                              onTap: () => _gotoVolume(_nav.next!),
-                            ),
-                        ],
+                    // 系列漫画：上一话/下一话做成两端小图标，只在存在时才占位，
+                    // 没有的那一侧完全不渲染，滑杆恢复整条宽度（不留空白）
+                    if (_nav.previous != null)
+                      Semantics(
+                        button: true,
+                        label: '上一话',
+                        child: _TapIcon(
+                          icon: Icons.chevron_left,
+                          size: 20,
+                          onTap: () => _gotoVolume(_nav.previous!),
+                        ),
                       ),
-                    Row(
-                      children: <Widget>[
+                    Expanded(
+                      child: Row(
+                        children: <Widget>[
                         // 左当前页 / 右总页，数字用等宽字形，翻页时不会左右抖
                         SizedBox(
                           width: 34,
@@ -835,7 +874,18 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
                           ),
                         ),
                       ],
+                      ),
                     ),
+                    if (_nav.next != null)
+                      Semantics(
+                        button: true,
+                        label: '下一话',
+                        child: _TapIcon(
+                          icon: Icons.chevron_right,
+                          size: 20,
+                          onTap: () => _gotoVolume(_nav.next!),
+                        ),
+                      ),
                   ],
                 ),
               ),
@@ -1427,9 +1477,9 @@ class _StripPage extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        CachedNetworkImage(
-          imageUrl: url,
-          httpHeaders: headers,
+        _OfflineAwareImage(
+          url: url,
+          headers: headers,
           fit: BoxFit.fitWidth,
           placeholder: (_, _) => const SizedBox(
             height: 220,
@@ -1507,9 +1557,9 @@ class _ZoomablePageState extends State<_ZoomablePage> {
 
   @override
   Widget build(BuildContext context) {
-    final image = CachedNetworkImage(
-      imageUrl: widget.url,
-      httpHeaders: widget.headers,
+    final image = _OfflineAwareImage(
+      url: widget.url,
+      headers: widget.headers,
       fit: BoxFit.contain,
       fadeInDuration: const Duration(milliseconds: 120),
       placeholder: (_, _) => const Center(
@@ -1563,6 +1613,54 @@ class _ZoomablePageState extends State<_ZoomablePage> {
 // 小部件
 // ================================================================
 
+/// 网络页走 CachedNetworkImage（带 Cookie），本地已缓存的书直接读文件。
+/// 两者对外表现一致，阅读器其它逻辑不用关心页来自哪里。
+class _OfflineAwareImage extends StatelessWidget {
+  const _OfflineAwareImage({
+    required this.url,
+    required this.headers,
+    required this.fit,
+    required this.placeholder,
+    required this.errorWidget,
+    this.fadeInDuration,
+  });
+
+  final String url;
+  final Map<String, String> headers;
+  final BoxFit fit;
+  final Widget Function(BuildContext, String) placeholder;
+  final Widget Function(BuildContext, String, Object?) errorWidget;
+  final Duration? fadeInDuration;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!OfflineLibrary.instance.isLocalUri(url)) {
+      return CachedNetworkImage(
+        imageUrl: url,
+        httpHeaders: headers,
+        fit: fit,
+        fadeInDuration: fadeInDuration ?? Duration.zero,
+        placeholder: placeholder,
+        errorWidget: errorWidget,
+      );
+    }
+    return FutureBuilder<Uint8List?>(
+      future: OfflineLibrary.instance.bytesOf(url),
+      builder: (context, snap) {
+        if (snap.hasData && snap.data!.isNotEmpty) {
+          return Image.memory(
+            snap.data!,
+            fit: fit,
+            gaplessPlayback: true,
+          );
+        }
+        if (snap.hasError) return errorWidget(context, url, snap.error);
+        return placeholder(context, url);
+      },
+    );
+  }
+}
+
 class _TapIcon extends StatelessWidget {
   const _TapIcon({required this.icon, required this.onTap, this.size = 20});
 
@@ -1578,28 +1676,6 @@ class _TapIcon extends StatelessWidget {
       child: Padding(
         padding: const EdgeInsets.all(6),
         child: Icon(icon, size: size, color: Colors.white),
-      ),
-    );
-  }
-}
-
-class _BarText extends StatelessWidget {
-  const _BarText(this.text, {required this.onTap});
-
-  final String text;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: onTap,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
-        child: Text(
-          text,
-          style: const TextStyle(color: Color(0xE0FFFFFF), fontSize: 11.5),
-        ),
       ),
     );
   }

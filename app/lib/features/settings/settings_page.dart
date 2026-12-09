@@ -308,8 +308,8 @@ class _SettingsPageState extends State<SettingsPage> {
               dark: dark,
               label: '下载管理',
               hint: '离线缓存到手机，断网也能看',
-              value: '开发中',
-              onTap: () => _todo('离线下载'),
+              value: '离线书',
+              onTap: () => context.push('/downloads'),
             ),
           ]),
 
@@ -355,7 +355,10 @@ class _SettingsPageState extends State<SettingsPage> {
               label: '元数据与刮削',
               hint: '单本在详情页编辑，批量任务排队执行',
               value: '单本可',
-              onTap: () => _toast('批量刮削还没做，单本可在详情页编辑'),
+              onTap: () {
+                context.go('/library');
+                _toast('点开一本书 → 「编辑元数据」即可修改；批量刮削还没做');
+              },
             ),
           ]),
 

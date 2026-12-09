@@ -191,7 +191,9 @@ class _UploadPageState extends State<UploadPage> {
             setState(() {
               task.state = _TaskState.done;
               task.progress = 1;
-              task.message = r?.recovered == true ? '已恢复索引' : '已入库';
+              // 上传成功只代表文件写到了书库目录；能否被解析成书取决于文件内容
+              // 与后端扫描结果，所以这里如实写「已上传」，不谎称「已入库」。
+              task.message = r?.recovered == true ? '已恢复' : '已上传';
             });
           }
         } on DioException catch (e) {
@@ -620,7 +622,7 @@ class _UploadPageState extends State<UploadPage> {
   String _stateLabel(_TaskState s) => switch (s) {
         _TaskState.queued => '排队中',
         _TaskState.uploading => '上传中',
-        _TaskState.done => '已入库',
+        _TaskState.done => '已上传',
         _TaskState.failed => '失败',
         _TaskState.canceled => '已取消',
       };

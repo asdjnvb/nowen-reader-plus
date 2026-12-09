@@ -70,8 +70,14 @@ class _StatsPageState extends State<StatsPage> {
           pageSize: 200,
           filter: const ComicFilter(sort: ComicSort.lastReadAt),
         ),
-        api.onlineReadingHistory(limit: 200),
-        api.yearlyReport(now.year - 1),
+        // 在线阅读史 / 去年同比都是辅助数据：后端版本不一致或接口临时
+        // 故障时降级为空，不能让整个统计页打不开（手机实测踩过这个坑）。
+        api.onlineReadingHistory(limit: 200).catchError(
+          (Object _) => <OnlineHistoryItem>[],
+        ),
+        api.yearlyReport(now.year - 1).catchError(
+          (Object _) => YearlyReadingReport(year: now.year - 1),
+        ),
         api.cookieHeaders(),
       ]);
       if (!mounted) return;
