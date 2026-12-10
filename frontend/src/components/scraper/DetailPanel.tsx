@@ -29,6 +29,7 @@ import { emitMetadataUpdated, emitTagsUpdated, emitCategoriesUpdated, emitScrape
 import { invalidateSwCache } from "@/lib/pwa";
 import { invalidateComicsCache } from "@/hooks/useComicList";
 import PdfRendererBanner from "@/components/PdfRendererBanner";
+import CategoryCreateInput from "@/components/CategoryCreateInput";
 import { DetailInlineEditField } from "./DetailInlineEditField";
 import { apiPath } from "@/lib/base-path";
 
@@ -980,6 +981,10 @@ export function DetailPanel({
                 >
                   {t.common?.cancel || "取消"}
                 </button>
+                <CategoryCreateInput onCreated={async (cat) => {
+                  await refetchCategories();
+                  await handleAddCategory(cat.slug);
+                }} />
               </div>
             ) : (
               <button

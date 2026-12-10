@@ -19,6 +19,7 @@ func registerSeriesRoutes(api *gin.RouterGroup) {
 		series.PUT("/:id/tags", handler.SetTags)
 		series.PUT("/:id/categories", handler.SetCategories)
 		series.PUT("/:id/structure", handler.UpdateStructure)
+		series.PUT("/:id/favorite", handler.ToggleFavorite)
 		series.POST("/:id/re-detect", handler.Redetect)
 		series.POST("/:id/scrape-metadata", middleware.AdminRequired(), middleware.ScraperRequired(), handler.ScrapeMetadata)
 		series.POST("/:id/apply-metadata", middleware.AdminRequired(), middleware.ScraperRequired(), handler.ApplyScrapedMetadata)

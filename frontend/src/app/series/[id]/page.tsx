@@ -19,6 +19,7 @@ import {
   FileText,
   Globe,
   Grid2X2,
+  Heart,
   Languages,
   Layers,
   Layers3,
@@ -35,7 +36,7 @@ import {
   User,
   X,
 } from "lucide-react";
-import { deleteSeriesContent, fetchSeriesDetail, redetectSeries, setSeriesCategories, updateSeries, updateSeriesStructure } from "@/api/series";
+import { deleteSeriesContent, fetchSeriesDetail, redetectSeries, setSeriesCategories, toggleSeriesFavorite, updateSeries, updateSeriesStructure } from "@/api/series";
 import { batchOperation, updateComicMetadata } from "@/api/comics";
 import type { ComicMetadataUpdate } from "@/api/comics";
 import { apiPath } from "@/lib/base-path";
@@ -92,6 +93,7 @@ export default function SeriesDetailPage() {
   const [detail, setDetail] = useState<SeriesDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [favoriteBusy, setFavoriteBusy] = useState(false);
   const [error, setError] = useState("");
   const [activeSection, setActiveSection] = useState("all");
   const [viewMode, setViewMode] = useState<"list" | "grid">(() => {
@@ -101,6 +103,23 @@ export default function SeriesDetailPage() {
   const [editing, setEditing] = useState(false);
   const [title, setTitle] = useState("");
   const { locale } = useLocale();
+
+  // 系列收藏：作用于该系列的全部卷，和书架系列卡片保持一致。
+  const handleToggleSeriesFavorite = async () => {
+    if (!detail || favoriteBusy) return;
+    setFavoriteBusy(true);
+    try {
+      const next = await toggleSeriesFavorite(detail.series.id);
+      if (next === null) throw new Error("favorite update failed");
+      setDetail((current) => current ? { ...current, series: { ...current.series, isFavorite: next } } : current);
+      invalidateComicsCache();
+      toast.success(next ? "已收藏整部系列" : "已取消收藏整部系列");
+    } catch {
+      toast.error("收藏操作失败，请重试");
+    } finally {
+      setFavoriteBusy(false);
+    }
+  };
 
   // 系列元数据（取自第一部作品）的编辑 / 翻译状态
   const [editingMetadata, setEditingMetadata] = useState(false);
@@ -720,6 +739,10 @@ export default function SeriesDetailPage() {
               </div>
 
               <div className="mt-5 flex flex-wrap gap-2">
+                <button onClick={handleToggleSeriesFavorite} disabled={favoriteBusy} title="收藏整部系列（含全部卷）" aria-pressed={Boolean(series.isFavorite)} className={`flex h-10 items-center gap-2 rounded-xl border px-4 text-sm transition-colors disabled:opacity-50 ${series.isFavorite ? "border-rose-500/40 bg-rose-500/10 text-rose-400" : "border-border text-foreground hover:bg-background"}`}>
+                  {favoriteBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Heart className={`h-4 w-4 ${series.isFavorite ? "fill-rose-500 text-rose-500" : ""}`} />}
+                  {series.isFavorite ? "已收藏整部" : "收藏整部"}
+                </button>
                 {series.canManage && <button onClick={toggleStructureMode} className="flex h-10 items-center gap-2 rounded-xl border border-border px-4 text-sm text-foreground hover:bg-background"><Layers3 className="h-4 w-4" />调整结构</button>}
                 {isAdmin && <button onClick={() => setShowScraper(true)} className="flex h-10 items-center gap-2 rounded-xl border border-border px-4 text-sm text-foreground hover:bg-background"><Sparkles className="h-4 w-4 text-purple-400" />刮削元数据</button>}
                 {series.canManage && <button onClick={toggleLock} disabled={busy} className="flex h-10 items-center gap-2 rounded-xl border border-border px-4 text-sm text-muted hover:text-foreground">{series.manualLocked ? <Unlock className="h-4 w-4" /> : <Lock className="h-4 w-4" />}{series.manualLocked ? "恢复自动" : "锁定结构"}</button>}

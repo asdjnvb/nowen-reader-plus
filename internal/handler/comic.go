@@ -561,7 +561,8 @@ func (h *ComicHandler) BatchOperation(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"success": true, "deletedCount": n, "message": "已删除 " + strconv.FormatInt(n, 10) + " 本书"})
 
 	case "favorite":
-		if err := checkBatchViewPermission(user, body.ComicIDs); err != nil {
+		targetIDs := expandSeriesShelfIDs(body.ComicIDs)
+		if err := checkBatchViewPermission(user, targetIDs); err != nil {
 			c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
 			return
 		}
@@ -569,7 +570,7 @@ func (h *ComicHandler) BatchOperation(c *gin.Context) {
 		if body.IsFavorite != nil {
 			fav = *body.IsFavorite
 		}
-		_, err := store.BatchSetFavorite(user.ID, body.ComicIDs, fav)
+		_, err := store.BatchSetFavorite(user.ID, targetIDs, fav)
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "Batch favorite failed"})
 			return
@@ -577,11 +578,12 @@ func (h *ComicHandler) BatchOperation(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"success": true})
 
 	case "unfavorite":
-		if err := checkBatchViewPermission(user, body.ComicIDs); err != nil {
+		targetIDs := expandSeriesShelfIDs(body.ComicIDs)
+		if err := checkBatchViewPermission(user, targetIDs); err != nil {
 			c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
 			return
 		}
-		_, err := store.BatchSetFavorite(user.ID, body.ComicIDs, false)
+		_, err := store.BatchSetFavorite(user.ID, targetIDs, false)
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "Batch unfavorite failed"})
 			return
@@ -678,6 +680,26 @@ func checkBatchManagePermission(user *model.AuthUser, comicIDs []string) error {
 		}
 	}
 	return nil
+}
+
+// expandSeriesShelfIDs 把书架里的系列虚拟 ID（series-xxx）展开成它包含的全部卷，
+// 让批量收藏/取消收藏也能作用于系列卡片。展开失败时原样返回，由权限校验兜底。
+func expandSeriesShelfIDs(rawIDs []string) []string {
+	hasSeries := false
+	for _, id := range rawIDs {
+		if strings.HasPrefix(id, store.SeriesShelfIDPrefix) {
+			hasSeries = true
+			break
+		}
+	}
+	if !hasSeries {
+		return rawIDs
+	}
+	expanded, _, err := store.ExpandDeleteTargetComicIDs(rawIDs, false)
+	if err != nil || len(expanded) == 0 {
+		return rawIDs
+	}
+	return expanded
 }
 
 func checkBatchViewPermission(user *model.AuthUser, comicIDs []string) error {

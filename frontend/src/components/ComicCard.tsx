@@ -731,7 +731,9 @@ const ComicCard = memo(function ComicCard({
     const sizeLabel = state.total > 0 ? `${state.total} ${unit}` : "";
     const publisher = (comic.publisher || "").trim();
     const metadata = [comic.author, sizeLabel].filter(Boolean).join(" · ");
-    const favoriteLabel = comic.isFavorite ? (t.contextMenu?.unfavorite || t.batch.unfavorite) : (t.contextMenu?.favorite || t.batch.favorite);
+    const favoriteLabel = state.seriesId
+      ? (comic.isFavorite ? "取消收藏整个系列（含全部卷）" : "收藏整个系列（含全部卷）")
+      : (comic.isFavorite ? (t.contextMenu?.unfavorite || t.batch.unfavorite) : (t.contextMenu?.favorite || t.batch.favorite));
     const cover = <>
       {!coverLoaded && <div className="absolute inset-0 skeleton-shimmer" aria-hidden="true" />}
       <NSFWCoverGuard src={comic.coverUrl} alt={comic.title} isNSFW={isNSFW(comic)} blurEnabled={privacyEnabled && blurNSFW}
@@ -793,7 +795,7 @@ const ComicCard = memo(function ComicCard({
       </div>}
       {batchMode ? <button type="button" className="library-select-target" aria-label={`${t.comicCard.select} ${comic.title}`} aria-pressed={Boolean(isSelected)} onClick={handleClick}>
         <span className="library-select-check" aria-hidden="true">{isSelected && <Check size={16} />}</span>
-      </button> : !state.seriesId && onToggleFavorite ? <button type="button" className={`library-book-favorite${comic.isFavorite ? " library-saved" : ""}`}
+      </button> : onToggleFavorite ? <button type="button" className={`library-book-favorite${comic.isFavorite ? " library-saved" : ""}`}
         onClick={() => onToggleFavorite(comic.id)} disabled={favoritePending} aria-pressed={Boolean(comic.isFavorite)} aria-label={`${favoriteLabel} ${comic.title}`} title={favoriteLabel}>
         {favoritePending ? <Loader2 size={16} className="animate-spin" /> : <Heart size={16} fill={comic.isFavorite ? "currentColor" : "none"} />}
       </button> : comic.isFavorite && <span className="library-book-favorite library-saved" title={t.contextMenu?.favorite || t.batch.favorite}><Heart size={16} fill="currentColor" /></span>}

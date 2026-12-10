@@ -14,6 +14,14 @@ export async function fetchSeries(libraryIds?: string[], search?: string): Promi
   return response.series || [];
 }
 
+/** 切换整个系列的收藏状态（作用于该系列的全部卷）。 */
+export async function toggleSeriesFavorite(id: string): Promise<boolean | null> {
+  const data = await apiClient.put<{ isFavorite?: boolean }>(
+    `/api/series/${encodeURIComponent(id)}/favorite`,
+  );
+  return data.isFavorite ?? null;
+}
+
 export async function updateSeries(
   id: string,
   body: { title?: string; coverComicId?: string; manualLocked?: boolean },

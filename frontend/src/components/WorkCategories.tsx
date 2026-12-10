@@ -7,6 +7,7 @@ import { categoryFilterHref } from "@/lib/tag-navigation";
 import { apiClient } from "@/lib/apiClient";
 import type { GroupCategory } from "@/api/groups";
 import { useToast } from "@/components/Toast";
+import CategoryCreateInput from "@/components/CategoryCreateInput";
 
 export default function WorkCategories({ categories, canEdit, onSave }: {
   categories: GroupCategory[];
@@ -69,6 +70,15 @@ export default function WorkCategories({ categories, canEdit, onSave }: {
           return <button type="button" key={category.id} aria-pressed={selected} disabled={saving} onClick={() => void toggle(category.slug)} className={`flex items-center gap-1 rounded-full px-2 py-0.5 text-xs disabled:opacity-40 ${selected ? "bg-blue-500/20 text-blue-400 ring-1 ring-blue-500/40" : "bg-background/60 text-muted hover:text-foreground"}`}>{selected && <Check className="h-3 w-3" />}{category.icon} {category.name}</button>;
         })}
       </div>}
+      <CategoryCreateInput onCreated={async (cat) => {
+        await load();
+        const slugs = [...categories.map((item) => item.slug), cat.slug];
+        try {
+          await onSave(slugs);
+        } catch {
+          toast.error("添加分类失败，请重试");
+        }
+      }} />
     </div>}
   </div>;
 }

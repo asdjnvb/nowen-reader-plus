@@ -62,6 +62,7 @@ import { invalidateSwCache } from "@/lib/pwa";
 import { invalidateComicsCache } from "@/hooks/useComicList";
 import { useSyncEvent } from "@/hooks/useSyncEvent";
 import PdfRendererBanner from "@/components/PdfRendererBanner";
+import CategoryCreateInput from "@/components/CategoryCreateInput";
 import {
   emitMetadataUpdated,
   emitCategoriesUpdated,
@@ -1384,6 +1385,10 @@ export default function ComicDetailPage() {
                     >
                       {t.common.cancel}
                     </button>
+                    <CategoryCreateInput onCreated={async (cat) => {
+                      await refetchCategories();
+                      await handleAddCategory(cat.slug);
+                    }} />
                   </div>
                 )}
               </div>

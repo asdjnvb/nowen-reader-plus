@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { useTranslation } from "@/lib/i18n";
 import { useCategories, ApiCategory } from "@/hooks/useComics";
+import CategoryCreateInput from "@/components/CategoryCreateInput";
 
 export interface BatchSelectedSummary {
   totalWorks: number;
@@ -65,7 +66,7 @@ export default function BatchToolbar({
   const [removeTagInput, setRemoveTagInput] = useState("");
   const [showStatusPicker, setShowStatusPicker] = useState(false);
   const t = useTranslation();
-  const { categories } = useCategories();
+  const { categories, refetch: refetchCategories } = useCategories();
 
   return (
     <>
@@ -233,6 +234,11 @@ export default function BatchToolbar({
                 </button>
               ))}
             </div>
+            <CategoryCreateInput className="mt-2" onCreated={async (cat) => {
+              await refetchCategories();
+              onSetCategory([cat.slug]);
+              setShowCategoryPicker(false);
+            }} />
           </div>
         )}
       </div>

@@ -60,6 +60,7 @@ import {
 import type { ComicGroupDetail, GroupComicItem } from "@/hooks/useComicTypes";
 import type { InheritPreview, GroupTag, GroupCategory } from "@/api/groups";
 import { GroupMetadataSearch } from "@/components/GroupMetadataSearch";
+import CategoryCreateInput from "@/components/CategoryCreateInput";
 import { Sparkles, FolderOpen } from "lucide-react";
 import { useGlobalSyncEvent } from "@/hooks/useSyncEvent";
 import { formatFileSize, formatDuration, isNovelFile, getReaderUrl } from "@/lib/comic-utils";
@@ -253,7 +254,7 @@ export default function GroupDetailPage() {
   }, [loadGroupCategories, loadAllCategories]);
 
   // 添加/移除系列分类
-  const handleToggleCategory = useCallback(async (slug: string) => {
+  const handleToggleCategory = useCallback(async (slug: string, label?: string) => {
     if (!group || categorySaving || categoryLoading || categoryLoadError || categorySyncing) return;
     setCategorySaving(true);
     const currentSlugs = groupCategories.map(c => c.slug);
@@ -264,8 +265,7 @@ export default function GroupDetailPage() {
 
     const result = await setGroupCategoriesApi(group.id, newSlugs);
     if (result?.success) {
-      const cat = allCategories.find(c => c.slug === slug);
-      const catName = cat?.name || slug;
+      const catName = label || allCategories.find(c => c.slug === slug)?.name || slug;
       toast.success(
         isRemoving
           ? `已移除分类「${catName}」`
@@ -1261,6 +1261,11 @@ export default function GroupDetailPage() {
                           })
                         )}
                       </div>
+                      <CategoryCreateInput onCreated={async (cat) => {
+                        setAllCategories((prev) => prev.some(c => c.slug === cat.slug) ? prev : [...prev, cat]);
+                        await loadAllCategories();
+                        await handleToggleCategory(cat.slug, cat.name);
+                      }} />
                     </div>
                   )}
 

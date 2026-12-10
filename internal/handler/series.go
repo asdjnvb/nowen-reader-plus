@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"database/sql"
 	"net/http"
 	"strconv"
 	"strings"
@@ -125,6 +126,45 @@ func (h *SeriesHandler) List(c *gin.Context) {
 	}
 	recordLibraryQuery(c, "series", queryStarted, len(series), total)
 	respond(series, total)
+}
+
+// PUT /api/series/:id/favorite — 切换整个系列的收藏状态（作用于该系列的全部卷）。
+// 书架上的系列是虚拟条目，收藏状态由所有卷聚合而来，所以这里一次性写入全部卷。
+func (h *SeriesHandler) ToggleFavorite(c *gin.Context) {
+	seriesID := strings.TrimSpace(c.Param("id"))
+	if seriesID == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "series id is required"})
+		return
+	}
+	user := middleware.GetCurrentUser(c)
+	if user == nil {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "Unauthorized"})
+		return
+	}
+	libraryID, err := store.SeriesLibraryID(seriesID)
+	if err == sql.ErrNoRows {
+		c.JSON(http.StatusNotFound, gin.H{"error": "Comic series not found"})
+		return
+	}
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to load comic series"})
+		return
+	}
+	allowed, err := store.UserCanViewLibrary(user.ID, libraryID)
+	if err != nil || !allowed {
+		c.JSON(http.StatusForbidden, gin.H{"error": "No access to this library"})
+		return
+	}
+	newState, count, err := store.ToggleSeriesFavorite(user.ID, seriesID)
+	if err == sql.ErrNoRows {
+		c.JSON(http.StatusNotFound, gin.H{"error": "Comic series has no volumes"})
+		return
+	}
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to toggle series favorite"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "isFavorite": newState, "count": count})
 }
 
 func (h *SeriesHandler) Get(c *gin.Context) {

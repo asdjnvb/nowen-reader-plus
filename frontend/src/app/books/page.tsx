@@ -35,7 +35,7 @@ import ScrollReveal from "@/components/ScrollReveal";
 import { useToast } from "@/components/Toast";
 import { createGroup } from "@/api/groups";
 import { toggleComicFavorite, deleteComicById } from "@/api/comics";
-import { deleteSeriesContent } from "@/api/series";
+import { deleteSeriesContent, toggleSeriesFavorite } from "@/api/series";
 import {
   fetchLibraries,
   fetchAccessibleLibraries,
@@ -716,11 +716,15 @@ export default function BooksPage({ favoritesView = false }: { favoritesView?: b
   const favoriteRequests = useRef(new Set<string>());
   const [favoritePendingIds, setFavoritePendingIds] = useState(new Set<string>());
   const handleToggleFavorite = useCallback(async (id: string) => {
-    if (seriesIdFromShelfId(id) || favoriteRequests.current.has(id)) return;
+    if (favoriteRequests.current.has(id)) return;
     favoriteRequests.current.add(id);
     setFavoritePendingIds(new Set(favoriteRequests.current));
     try {
-      const result = await toggleComicFavorite(id);
+      // 系列是书架上的虚拟条目：收藏/取消会作用于它包含的全部卷。
+      const seriesId = seriesIdFromShelfId(id);
+      const result = seriesId
+        ? await toggleSeriesFavorite(seriesId)
+        : await toggleComicFavorite(id);
       if (result === null) throw new Error("Favorite update failed");
       setComics((previous) => previous.map((comic) => comic.id === id ? { ...comic, isFavorite: result } : comic));
       invalidateComicsCache();
@@ -2034,8 +2038,8 @@ export default function BooksPage({ favoritesView = false }: { favoritesView?: b
           onCancel={exitBatchMode}
           onDelete={isAdmin ? handleBatchDelete : undefined}
           selectedSummary={selectedSummary}
-          onFavorite={selectedHasSeries ? undefined : handleBatchFavorite}
-          onUnfavorite={selectedHasSeries ? undefined : handleBatchUnfavorite}
+          onFavorite={handleBatchFavorite}
+          onUnfavorite={handleBatchUnfavorite}
           onAddTags={selectedHasSeries ? undefined : handleBatchAddTags}
           onSetCategory={selectedHasSeries ? undefined : handleBatchSetCategory}
           onRemoveTags={selectedHasSeries ? undefined : handleBatchRemoveTags}
@@ -2079,7 +2083,7 @@ export default function BooksPage({ favoritesView = false }: { favoritesView?: b
           comicTitle={contextMenu.comic.title}
           isFavorite={contextMenu.comic.isFavorite}
           isAdmin={hasManageableLibrary}
-          canFavorite={!seriesIdFromShelfId(contextMenu.comic.id)}
+          canFavorite
           canDelete={isAdmin}
           onClose={() => setContextMenu(null)}
           onRead={(id) => {
