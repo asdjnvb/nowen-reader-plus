@@ -26,6 +26,7 @@ import (
 	"github.com/antchfx/htmlquery"
 	"github.com/tidwall/gjson"
 	"golang.org/x/net/html"
+	"golang.org/x/net/html/atom"
 )
 
 // ruleResult is the normalized output of a rule evaluation. A single rule can
@@ -185,11 +186,51 @@ func newEvalContext(contentType, raw, baseURL string) *evalContext {
 		return ctx
 	}
 	if trimmed != "" && (strings.HasPrefix(strings.ToLower(trimmed), "<!doctype") || strings.HasPrefix(trimmed, "<")) {
-		if doc, err := html.Parse(strings.NewReader(raw)); err == nil {
+		if doc, err := parseRuleHTML(raw); err == nil {
 			ctx.htmlRoot = doc
 		}
 	}
 	return ctx
+}
+
+// parseRuleHTML parses a full page, or an HTML *fragment* produced by a
+// bookList rule. html.Parse on a fragment such as "<tr><td>…</td></tr>" drops
+// the table cells because <tr> is not valid at document level; every per-item
+// rule then returned nothing and the discover category looked empty. Fragments
+// are parsed with a matching context element so Jsoup-style chains still see
+// the real markup.
+func parseRuleHTML(raw string) (*html.Node, error) {
+	lower := strings.ToLower(strings.TrimSpace(raw))
+	if strings.HasPrefix(lower, "<!doctype") || strings.HasPrefix(lower, "<html") {
+		return html.Parse(strings.NewReader(raw))
+	}
+	contextTag := "div"
+	switch {
+	case strings.HasPrefix(lower, "<tr"):
+		contextTag = "tbody"
+	case strings.HasPrefix(lower, "<td"), strings.HasPrefix(lower, "<th"):
+		contextTag = "tr"
+	case strings.HasPrefix(lower, "<tbody"), strings.HasPrefix(lower, "<thead"), strings.HasPrefix(lower, "<tfoot"):
+		contextTag = "table"
+	case strings.HasPrefix(lower, "<li"):
+		contextTag = "ul"
+	case strings.HasPrefix(lower, "<option"):
+		contextTag = "select"
+	}
+	contextNode := &html.Node{
+		Type:     html.ElementNode,
+		Data:     contextTag,
+		DataAtom: atom.Lookup([]byte(contextTag)),
+	}
+	nodes, err := html.ParseFragment(strings.NewReader(raw), contextNode)
+	if err != nil {
+		return html.Parse(strings.NewReader(raw))
+	}
+	root := &html.Node{Type: html.ElementNode, Data: "div", DataAtom: atom.Div}
+	for _, node := range nodes {
+		root.AppendChild(node)
+	}
+	return root, nil
 }
 
 // queryRule evaluates a full Legado rule (including connectors and regex
@@ -304,9 +345,11 @@ func queryCSS(rule string, ctx *evalContext) ruleResult {
 // paginated chapter looked truncated.
 func pruneEmptyAttributeValues(values ruleResult, getter string) ruleResult {
 	switch strings.ToLower(getter) {
-	case "href", "src", "content", "value":
-	default:
+	case "text", "owntext", "textnodes", "html", "all":
 		return values
+	default:
+		// Any attribute getter: an element without that attribute yields an
+		// empty slot, and ruleResult.first() would otherwise stop at it.
 	}
 	pruned := make(ruleResult, 0, len(values))
 	for _, value := range values {
@@ -324,12 +367,12 @@ func splitAttributeStep(rule string) (selector, getter string) {
 		return rule, "html"
 	}
 	candidate := rule[idx+1:]
-	switch strings.ToLower(candidate) {
-	case "text", "textnodes", "owntext", "html", "all", "href", "src", "content", "value":
+	// Same getter set as the JSOUP engine: a CSS rule may end in any attribute
+	// (@css:a[title]@title, @css:img@data-original), not just href/src.
+	if isContentGetter(candidate) {
 		return rule[:idx], strings.ToLower(candidate)
-	default:
-		return rule, "html"
 	}
+	return rule, "html"
 }
 
 func queryXPath(rule string, ctx *evalContext) ruleResult {
@@ -367,6 +410,21 @@ func queryJSONPath(rule string, ctx *evalContext) ruleResult {
 		return nil
 	}
 	path := strings.TrimPrefix(rule, "@json:")
+	// Recursive descent ($..books[*]) is common in JSON-based discover lists:
+	// the array lives under an unpredictable wrapper such as "result" or
+	// "data". gjson has no ".." operator, so walk the tree instead.
+	if strings.HasPrefix(path, "$..") {
+		tail := strings.TrimPrefix(path, "$..")
+		wildcard := strings.Contains(tail, "[*]") || strings.HasSuffix(tail, ".*")
+		key := tail
+		if idx := strings.IndexAny(tail, "["); idx >= 0 {
+			key = tail[:idx]
+		}
+		key = strings.TrimSuffix(strings.TrimSuffix(key, ".*"), ".")
+		if key != "" {
+			return recursiveJSONKey(ctx.jsonSource, key, wildcard)
+		}
+	}
 	// Legado uses goessner JSONPath ($.a[*].b); gjson uses (#) for wildcard
 	// and does not accept a leading "$.". Normalize both forms.
 	path = strings.ReplaceAll(path, "[*]", ".#")
@@ -387,6 +445,34 @@ func queryJSONPath(rule string, ctx *evalContext) ruleResult {
 		return result
 	}
 	result = append(result, jsonValueString(value))
+	return result
+}
+
+// recursiveJSONKey finds every occurrence of key anywhere in the JSON tree.
+// With wildcard=true the value is expected to be an array and each element is
+// returned separately, which is what a bookList rule needs.
+func recursiveJSONKey(raw, key string, wildcard bool) ruleResult {
+	root := gjson.Parse(raw)
+	result := ruleResult{}
+	var walk func(gjson.Result)
+	walk = func(node gjson.Result) {
+		node.ForEach(func(field, value gjson.Result) bool {
+			if field.String() == key {
+				if wildcard && value.IsArray() {
+					for _, item := range value.Array() {
+						result = append(result, jsonValueString(item))
+					}
+				} else {
+					result = append(result, jsonValueString(value))
+				}
+			}
+			if value.IsObject() || value.IsArray() {
+				walk(value)
+			}
+			return true
+		})
+	}
+	walk(root)
 	return result
 }
 
@@ -540,13 +626,44 @@ func collectTextMatches(nodes []*html.Node, needle string) []*html.Node {
 	return matched
 }
 
+// attributeGetterPattern matches a bare attribute name after "@". Legado's
+// rule syntax allows any Jsoup attribute here, not just href/src.
+var attributeGetterPattern = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9_:\-]*$`)
+
+// htmlElementSteps are pure-word element selectors that may legitimately be
+// the last step of a JSOUP chain (e.g. "div.item@span"). They must not be
+// mistaken for attribute getters. Words that are also commonly read as
+// attributes (title, content, class, …) are intentionally kept as getters.
+var htmlElementSteps = map[string]bool{
+	"a": true, "abbr": true, "article": true, "aside": true, "b": true,
+	"body": true, "br": true, "button": true, "div": true, "dl": true,
+	"dt": true, "dd": true, "em": true, "form": true, "h1": true,
+	"h2": true, "h3": true, "h4": true, "h5": true, "h6": true,
+	"head": true, "header": true, "i": true, "iframe": true, "img": true,
+	"input": true, "label": true, "li": true, "link": true, "main": true,
+	"meta": true, "nav": true, "ol": true, "p": true, "pre": true,
+	"script": true, "section": true, "select": true, "small": true,
+	"span": true, "strong": true, "table": true, "tbody": true,
+	"td": true, "th": true, "tr": true, "textarea": true, "time": true,
+	"u": true, "ul": true, "video": true,
+}
+
 func isContentGetter(step string) bool {
-	switch strings.ToLower(strings.TrimSpace(step)) {
+	s := strings.ToLower(strings.TrimSpace(step))
+	switch s {
 	case "text", "textnodes", "owntext", "html", "all", "href", "src", "content", "value":
 		return true
-	default:
+	case "children": // traversal step, not a getter
 		return false
 	}
+	if !attributeGetterPattern.MatchString(s) {
+		return false
+	}
+	// A bare element name at the end of a chain is still a selector step.
+	if htmlElementSteps[s] {
+		return false
+	}
+	return true
 }
 
 // defaultStepSelector converts a JSOUP default step (already stripped of any
@@ -833,6 +950,15 @@ func nodeContent(node *html.Node, getter string) string {
 		}
 		return ""
 	default:
+		// Legado lets a rule end in *any* attribute name (@title,
+		// @data-original, @alt, @poster…). Unknown getters used to fall back to
+		// the element's text, so a book list whose titles came from a[title]
+		// produced zero books and the discover page looked broken.
+		for _, a := range node.Attr {
+			if strings.EqualFold(a.Key, getter) {
+				return strings.TrimSpace(a.Val)
+			}
+		}
 		return strings.TrimSpace(textContent(node))
 	}
 }
@@ -897,11 +1023,40 @@ func fillTemplate(raw, query string, page int) string {
 	return fillTemplateWithBase(raw, query, page, "")
 }
 
+// pageAlternativeExpression matches Legado's "<firstPage,otherPages>" URL
+// segment, e.g. "/nav/xuanhuan<,_{{page}}>.html": page 1 is
+// "/nav/xuanhuan.html", page 2 is "/nav/xuanhuan_2.html". Leaving the angle
+// brackets in the URL made those discover categories answer 404 on every page.
+var pageAlternativeExpression = regexp.MustCompile(`<([^<>,]*),([^<>,]*)>`)
+
+// expandPageAlternatives picks the first-page or later-page branch before the
+// remaining {{page}} placeholders are filled. Only segments that actually
+// contain a template are touched, so JS comparisons and <js> blocks survive.
+func expandPageAlternatives(raw string, page int) string {
+	if !strings.Contains(raw, "<") || !strings.Contains(raw, "{{") {
+		return raw
+	}
+	return pageAlternativeExpression.ReplaceAllStringFunc(raw, func(match string) string {
+		parts := pageAlternativeExpression.FindStringSubmatch(match)
+		if len(parts) != 3 || !strings.Contains(parts[1]+parts[2], "{{") {
+			return match
+		}
+		if len(match) > 80 || strings.ContainsAny(match, " \t\n") {
+			return match
+		}
+		if page <= 1 {
+			return parts[1]
+		}
+		return parts[2]
+	})
+}
+
 // fillTemplateWithBase is fillTemplate plus the source's own base URL.
 func fillTemplateWithBase(raw, query string, page int, baseURL string) string {
 	if raw == "" || !strings.Contains(raw, "{{") {
 		return raw
 	}
+	raw = expandPageAlternatives(raw, page)
 	return templateExpression.ReplaceAllStringFunc(raw, func(expression string) string {
 		inner := strings.TrimSpace(expression[2 : len(expression)-2])
 		switch {

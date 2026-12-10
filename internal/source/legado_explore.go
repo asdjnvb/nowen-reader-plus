@@ -71,9 +71,9 @@ func (p *LegadoProvider) Explore(ctx context.Context, categoryURL string, page i
 		rules = p.source.RuleSearch
 	}
 	books := p.parseBooks(listCtx, rules.BookList, rules, page)
-	if len(books) == 0 {
-		return nil, fmt.Errorf("no books found in category")
-	}
+	// An empty list is a legitimate answer: a category can be empty, or a
+	// site may have changed its markup. Raising an error here made the whole
+	// discover page report "加载失败" instead of simply showing no books.
 	return books, nil
 }
 
