@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:ui' show FontFeature;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_cache_manager/flutter_cache_manager.dart';
@@ -7,11 +8,11 @@ import 'package:path_provider/path_provider.dart';
 
 import '../../core/api.dart';
 import '../../core/models.dart';
+import '../../core/notice_center.dart';
 import '../../core/session_scope.dart';
 import '../../core/theme.dart';
 import '../../core/ui_prefs.dart';
-import '../reader_comic/comic_settings.dart';
-import '../reader_novel/novel_settings.dart';
+import '../../widgets/ui.dart';
 
 /// P11 设置总页。
 ///
@@ -34,9 +35,6 @@ class SettingsPage extends StatefulWidget {
 }
 
 class _SettingsPageState extends State<SettingsPage> {
-  ComicSettings? _comic;
-  NovelSettings? _novel;
-
   // 账户卡上的真实数据
   int _libCount = 0;
   int _bookCount = 0;
@@ -66,16 +64,10 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   Future<void> _loadAll() async {
-    // 本地设置先出来，别让整页等网络
-    final comic = await ComicSettings.load();
-    final novel = await NovelSettings.load();
+    // 本地缓存占用先算出来，别让整页等网络
     final bytes = await _cacheSize();
     if (!mounted) return;
-    setState(() {
-      _comic = comic;
-      _novel = novel;
-      _cacheBytes = bytes;
-    });
+    setState(() => _cacheBytes = bytes);
 
     final api = SessionScope.of(context).apiOrNull;
     if (api == null) return;
@@ -128,7 +120,10 @@ class _SettingsPageState extends State<SettingsPage> {
       final cacheDir = Directory('${dir.path}/libCachedImageData');
       if (!await cacheDir.exists()) return 0;
       var total = 0;
-      await for (final e in cacheDir.list(recursive: true, followLinks: false)) {
+      await for (final e in cacheDir.list(
+        recursive: true,
+        followLinks: false,
+      )) {
         if (e is File) {
           try {
             total += await e.length();
@@ -148,7 +143,7 @@ class _SettingsPageState extends State<SettingsPage> {
     final ok = await _confirm(
       '清理封面缓存',
       '将删除当前已下载的封面图（约 ${_fmtBytes(_cacheBytes)}）。'
-      '清理后封面会重新从服务器加载，阅读进度和设置都不受影响。',
+          '清理后封面会重新从服务器加载，阅读进度和设置都不受影响。',
     );
     if (ok != true || !mounted) return;
 
@@ -241,7 +236,11 @@ class _SettingsPageState extends State<SettingsPage> {
           children: <Widget>[
             const Text(
               '设置',
-              style: TextStyle(fontSize: 23, fontWeight: FontWeight.w700, letterSpacing: -0.4),
+              style: TextStyle(
+                fontSize: 23,
+                fontWeight: FontWeight.w700,
+                letterSpacing: -0.4,
+              ),
             ),
             const SizedBox(height: 2),
             Text(
@@ -267,232 +266,232 @@ class _SettingsPageState extends State<SettingsPage> {
           _profileCard(c, dark, user, config.baseUrl),
 
           // ── 我的阅读 ────────────────────────────────────────────
-          _Section(title: '我的阅读', children: <Widget>[
-            _SetRow(
-              icon: Icons.bar_chart_rounded,
-              tone: _Tone.indigo,
-              dark: dark,
-              label: '阅读统计',
-              hint: '时长、连续天数与最近阅读',
-              value: _stats == null ? null : '$_hours 小时',
-              onTap: widget.onOpenStats,
-            ),
-            _SetRow(
-              icon: Icons.bookmark_border_rounded,
-              tone: _Tone.indigo,
-              dark: dark,
-              label: '书签与笔记',
-              value: '开发中',
-              onTap: () => _todo('书签与笔记'),
-            ),
-            _SetRow(
-              icon: Icons.favorite_border_rounded,
-              tone: _Tone.rose,
-              dark: dark,
-              label: '收藏',
-              value: '$_favCount 本',
-              onTap: () => _toast('已收藏 $_favCount 本，在书架筛选里可以只看收藏'),
-            ),
-            _SetRow(
-              icon: Icons.layers_outlined,
-              tone: _Tone.indigo,
-              dark: dark,
-              label: '合集与系列',
-              hint: '合集是手动编排的书单，系列是自动聚合的同一部作品',
-              value: '合集 $_groupCount · 系列 $_seriesCount',
-              onTap: () => context.push('/collections'),
-            ),
-            _SetRow(
-              icon: Icons.download_rounded,
-              tone: _Tone.indigo,
-              dark: dark,
-              label: '下载管理',
-              hint: '离线缓存到手机，断网也能看',
-              value: '离线书',
-              onTap: () => context.push('/downloads'),
-            ),
-          ]),
+          _Section(
+            title: '我的阅读',
+            children: <Widget>[
+              _SetRow(
+                icon: Icons.layers_outlined,
+                tone: _Tone.indigo,
+                dark: dark,
+                label: '合集',
+                hint: '手动编排的书单；另有 $_seriesCount 个系列由目录自动识别',
+                value: '$_groupCount 个',
+                onTap: () => context.push('/collections'),
+              ),
+              _SetRow(
+                icon: Icons.download_rounded,
+                tone: _Tone.indigo,
+                dark: dark,
+                label: '下载管理',
+                hint: '离线缓存到手机，断网也能看',
+                value: '离线书',
+                onTap: () => context.push('/downloads'),
+              ),
+            ],
+          ),
 
           // ── 内容与书库 ──────────────────────────────────────────
-          _Section(title: '内容与书库', children: <Widget>[
-            _SetRow(
-              icon: Icons.shelves,
-              tone: _Tone.amber,
-              dark: dark,
-              label: '书库管理',
-              hint: '编辑顺序 / 显隐 / 新建，顺序同步到首页',
-              value: '$_libCount 个',
-              onTap: () => context.push('/library-manage'),
-            ),
-            _SetRow(
-              icon: Icons.upload_file_rounded,
-              tone: _Tone.amber,
-              dark: dark,
-              label: '上传到书库',
-              hint: 'ZIP / CBZ / EPUB / TXT，上传后自动扫描入库',
-              onTap: () => context.push('/upload'),
-            ),
-            _SetRow(
-              icon: Icons.receipt_long_outlined,
-              tone: _Tone.amber,
-              dark: dark,
-              label: '上传记录',
-              value: '开发中',
-              onTap: () => _todo('上传记录'),
-            ),
-            _SetRow(
-              icon: Icons.sell_outlined,
-              tone: _Tone.amber,
-              dark: dark,
-              label: '标签 / 分类 / 原作管理',
-              hint: '新建 / 重命名 / 合并 / 繁简统一',
-              onTap: () => context.push('/metadata-manage'),
-            ),
-            _SetRow(
-              icon: Icons.auto_fix_high_outlined,
-              tone: _Tone.amber,
-              dark: dark,
-              label: '元数据与刮削',
-              hint: '单本在详情页编辑，批量任务排队执行',
-              value: '单本可',
-              onTap: () {
-                context.go('/library');
-                _toast('点开一本书 → 「编辑元数据」即可修改；批量刮削还没做');
-              },
-            ),
-          ]),
+          _Section(
+            title: '内容与书库',
+            children: <Widget>[
+              _SetRow(
+                icon: Icons.shelves,
+                tone: _Tone.amber,
+                dark: dark,
+                label: '书库管理',
+                hint: '编辑顺序 / 显隐 / 新建，顺序同步到首页',
+                value: '$_libCount 个',
+                onTap: () => context.push('/library-manage'),
+              ),
+              _SetRow(
+                icon: Icons.upload_file_rounded,
+                tone: _Tone.amber,
+                dark: dark,
+                label: '上传到书库',
+                hint: 'ZIP / CBZ / EPUB / TXT，上传后自动扫描入库',
+                onTap: () => context.push('/upload'),
+              ),
+              _SetRow(
+                icon: Icons.sell_outlined,
+                tone: _Tone.amber,
+                dark: dark,
+                label: '标签 / 分类 / 原作管理',
+                hint: '新建 / 重命名 / 合并 / 繁简统一',
+                onTap: () => context.push('/metadata-manage'),
+              ),
+              _SetRow(
+                icon: Icons.auto_fix_high_outlined,
+                tone: _Tone.amber,
+                dark: dark,
+                label: '元数据刮削',
+                hint: '在线搜索元数据、逐字段写回，含刮削代理开关',
+                onTap: () => context.push('/scrape'),
+              ),
+            ],
+          ),
 
           // ── 在线小说与书库 ──────────────────────────────────────
-          _Section(title: '在线小说与书源', children: <Widget>[
-            _SetRow(
-              icon: Icons.auto_stories_outlined,
-              tone: _Tone.indigo,
-              dark: dark,
-              label: '在线书源',
-              hint: '启用 / 停用 / 分组 / 校验 / 导入书源',
-              onTap: () => context.push('/sources'),
-            ),
-            _SetRow(
-              icon: Icons.explore_outlined,
-              tone: _Tone.indigo,
-              dark: dark,
-              label: '发现',
-              hint: '按书源分组浏览榜单',
-              onTap: () => context.push('/discover'),
-            ),
-            _SetRow(
-              icon: Icons.storage_outlined,
-              tone: _Tone.indigo,
-              dark: dark,
-              label: '在线缓存',
-              hint: '查看 / 清空在线章节与图片缓存',
-              onTap: () => context.push('/sources'),
-            ),
-          ]),
+          _Section(
+            title: '在线小说与书源',
+            children: <Widget>[
+              // 总开关：关掉之后当纯本地阅读器用，下面三个入口一起收起来
+              ValueListenableBuilder<bool>(
+                valueListenable: UiPrefs.onlineEnabled,
+                builder: (context, on, _) => _SetRow(
+                  icon: Icons.wifi_tethering_rounded,
+                  tone: _Tone.indigo,
+                  dark: dark,
+                  label: '在线功能',
+                  hint: on ? '在线搜索、发现、书源都可用' : '已关闭：在线小说相关入口全部隐藏',
+                  trailing: UiSwitch(
+                    value: on,
+                    onChanged: UiPrefs.setOnlineEnabled,
+                  ),
+                ),
+              ),
+              ValueListenableBuilder<bool>(
+                valueListenable: UiPrefs.onlineEnabled,
+                builder: (context, on, _) {
+                  if (!on) return const SizedBox.shrink();
+                  return Column(
+                    children: <Widget>[
+                      _SetRow(
+                        icon: Icons.auto_stories_outlined,
+                        tone: _Tone.indigo,
+                        dark: dark,
+                        label: '在线书源',
+                        hint: '启用 / 停用 / 分组 / 校验 / 导入书源',
+                        onTap: () => context.push('/sources'),
+                      ),
+                      _SetRow(
+                        icon: Icons.explore_outlined,
+                        tone: _Tone.indigo,
+                        dark: dark,
+                        label: '发现',
+                        hint: '按书源分组浏览榜单',
+                        onTap: () => context.push('/discover'),
+                      ),
+                      _SetRow(
+                        icon: Icons.storage_outlined,
+                        tone: _Tone.indigo,
+                        dark: dark,
+                        label: '在线缓存',
+                        hint: '查看 / 清空在线章节与图片缓存',
+                        onTap: () => context.push('/sources'),
+                      ),
+                    ],
+                  );
+                },
+              ),
+            ],
+          ),
 
           // ── 偏好设置 ────────────────────────────────────────────
-          _Section(title: '偏好设置', children: <Widget>[
-            ValueListenableBuilder<bool>(
-              valueListenable: UiPrefs.coverProgress,
-              builder: (context, on, _) => _SetRow(
-                icon: Icons.linear_scale_rounded,
-                tone: _Tone.teal,
-                dark: dark,
-                label: '封面阅读进度',
-                hint: on ? '封面底部那条紫色进度条' : '已关闭，封面底部不显示进度',
-                trailing: Switch(
-                  value: on,
-                  onChanged: UiPrefs.setCoverProgress,
-                  activeThumbColor: c.accent,
-                ),
-              ),
-            ),
-            _SetRow(
-              icon: Icons.text_fields_rounded,
-              tone: _Tone.teal,
-              dark: dark,
-              label: '阅读设置',
-              hint: _readingHint(),
-              value: _readingSummary(),
-              onTap: () => _toast('字号、行距、主题在阅读页点屏幕中部呼出，右上角滑杆图标就是设置'),
-            ),
-            ValueListenableBuilder<ThemeMode>(
-              valueListenable: config.themeMode,
-              builder: (context, mode, _) => ValueListenableBuilder<String>(
-                valueListenable: config.accent,
-                builder: (context, accentId, _) => _SetRow(
-                  icon: Icons.dark_mode_outlined,
+          _Section(
+            title: '偏好设置',
+            children: <Widget>[
+              ValueListenableBuilder<bool>(
+                valueListenable: UiPrefs.coverProgress,
+                builder: (context, on, _) => _SetRow(
+                  icon: Icons.linear_scale_rounded,
                   tone: _Tone.teal,
                   dark: dark,
-                  label: '外观与主题',
-                  hint: '外壳模式、主题配色与语义色',
-                  value: '${switch (mode) {
-                    ThemeMode.system => '跟随系统',
-                    ThemeMode.light => '浅色',
-                    ThemeMode.dark => '深色',
-                  }} · ${accentById(accentId).name}',
-                  onTap: () => context.push('/appearance'),
+                  label: '封面阅读进度',
+                  hint: on ? '封面底部那条紫色进度条' : '已关闭，封面底部不显示进度',
+                  trailing: UiSwitch(
+                    value: on,
+                    onChanged: UiPrefs.setCoverProgress,
+                  ),
                 ),
               ),
-            ),
-            _SetRow(
-              icon: Icons.folder_open_rounded,
-              tone: _Tone.teal,
-              dark: dark,
-              label: '缓存管理',
-              hint: '上限 ${_fmtBytes(_cacheLimit)}，超出自动淘汰最久未看的封面',
-              value: _clearing ? '清理中…' : _fmtBytes(_cacheBytes),
-              onTap: _clearing ? null : _clearCache,
-              bar: _cacheBytes / _cacheLimit,
-            ),
-            _SetRow(
-              icon: Icons.notifications_none_rounded,
-              tone: _Tone.teal,
-              dark: dark,
-              label: '通知',
-              hint: '下载完成、扫描结束提醒',
-              value: '开发中',
-              onTap: () => _todo('通知'),
-            ),
-          ]),
+              ValueListenableBuilder<ThemeMode>(
+                valueListenable: config.themeMode,
+                builder: (context, mode, _) => ValueListenableBuilder<String>(
+                  valueListenable: config.accent,
+                  builder: (context, accentId, _) => _SetRow(
+                    icon: Icons.dark_mode_outlined,
+                    tone: _Tone.teal,
+                    dark: dark,
+                    label: '外观与主题',
+                    hint: '外壳模式、主题配色与语义色',
+                    value:
+                        '${switch (mode) {
+                          ThemeMode.system => '跟随系统',
+                          ThemeMode.light => '浅色',
+                          ThemeMode.dark => '深色',
+                        }} · ${accentById(accentId).name}',
+                    onTap: () => context.push('/appearance'),
+                  ),
+                ),
+              ),
+              ValueListenableBuilder<List<AppNotice>>(
+                valueListenable: NoticeCenter.items,
+                builder: (context, list, _) {
+                  final unread = list.where((n) => !n.read).length;
+                  return _SetRow(
+                    icon: Icons.notifications_none_rounded,
+                    tone: _Tone.teal,
+                    dark: dark,
+                    label: '通知',
+                    hint: '下载完成、导入完成与刮削结果',
+                    value: unread == 0 ? null : '$unread 条未读',
+                    onTap: () => context.push('/notifications'),
+                  );
+                },
+              ),
+              _SetRow(
+                icon: Icons.folder_open_rounded,
+                tone: _Tone.teal,
+                dark: dark,
+                label: '缓存管理',
+                hint: '上限 ${_fmtBytes(_cacheLimit)}，超出自动淘汰最久未看的封面',
+                value: _clearing ? '清理中…' : _fmtBytes(_cacheBytes),
+                onTap: _clearing ? null : _clearCache,
+                bar: _cacheBytes / _cacheLimit,
+              ),
+            ],
+          ),
 
           // ── 系统 ────────────────────────────────────────────────
-          _Section(title: '系统', children: <Widget>[
-            _SetRow(
-              icon: Icons.cloud_outlined,
-              tone: _Tone.slate,
-              dark: dark,
-              label: '服务器',
-              hint: (config.altUrl ?? '').isNotEmpty ? '双地址 · 自动回退' : '单地址',
-              value: _host(config.baseUrl),
-              onTap: () => context.push('/server'),
-            ),
-            _SetRow(
-              icon: Icons.refresh_rounded,
-              tone: _Tone.slate,
-              dark: dark,
-              label: '检查更新',
-              value: 'v0.1.0',
-              onTap: () => _toast('已是最新版本 v0.1.0'),
-            ),
-            _SetRow(
-              icon: Icons.settings_backup_restore_rounded,
-              tone: _Tone.slate,
-              dark: dark,
-              label: '备份与恢复',
-              hint: '导入 / 导出阅读设置与偏好',
-              value: '开发中',
-              onTap: () => _todo('备份与恢复'),
-            ),
-            _SetRow(
-              icon: Icons.info_outline_rounded,
-              tone: _Tone.slate,
-              dark: dark,
-              label: '关于',
-              value: 'v0.1.0 (1)',
-              onTap: _showAbout,
-            ),
-          ]),
+          _Section(
+            title: '系统',
+            children: <Widget>[
+              _SetRow(
+                icon: Icons.cloud_outlined,
+                tone: _Tone.slate,
+                dark: dark,
+                label: '服务器',
+                hint: (config.altUrl ?? '').isNotEmpty ? '双地址 · 自动回退' : '单地址',
+                value: _host(config.baseUrl),
+                onTap: () => context.push('/server'),
+              ),
+              _SetRow(
+                icon: Icons.refresh_rounded,
+                tone: _Tone.slate,
+                dark: dark,
+                label: '检查更新',
+                value: 'v0.1.0',
+                onTap: () => _toast('已是最新版本 v0.1.0'),
+              ),
+              _SetRow(
+                icon: Icons.settings_backup_restore_rounded,
+                tone: _Tone.slate,
+                dark: dark,
+                label: '备份与恢复',
+                hint: '导入 / 导出阅读设置与偏好',
+                value: '开发中',
+                onTap: () => _todo('备份与恢复'),
+              ),
+              _SetRow(
+                icon: Icons.info_outline_rounded,
+                tone: _Tone.slate,
+                dark: dark,
+                label: '关于',
+                value: 'v0.1.0 (1)',
+                onTap: _showAbout,
+              ),
+            ],
+          ),
 
           // ── 退出登录 ────────────────────────────────────────────
           Padding(
@@ -531,23 +530,6 @@ class _SettingsPageState extends State<SettingsPage> {
     );
   }
 
-  String _readingSummary() {
-    final s = _comic;
-    if (s == null) return '读取中…';
-    final mode = s.pageMode == ComicPageMode.single && s.doublePage
-        ? ComicPageMode.double.label
-        : s.pageMode.label;
-    return '${s.quality.label} · $mode';
-  }
-
-  /// 漫画摘要放右侧值，小说摘要放下面一行 —— 挤在一行会被截断
-  String _readingHint() {
-    final n = _novel;
-    if (n == null) return '阅读器里可各自覆盖';
-    return '小说 ${n.fontSize.toStringAsFixed(0)}px · 行距 ${n.lineHeight.toStringAsFixed(1)}'
-        ' · ${n.palette.name}';
-  }
-
   String _host(String? url) {
     if (url == null || url.isEmpty) return '未配置';
     return Uri.tryParse(url)?.host ?? url;
@@ -563,7 +545,10 @@ class _SettingsPageState extends State<SettingsPage> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
-            Text('NowenReader PRO', style: TextStyle(fontSize: 14, color: c.ink)),
+            Text(
+              'NowenReader PRO',
+              style: TextStyle(fontSize: 14, color: c.ink),
+            ),
             const SizedBox(height: 6),
             Text(
               '版本 v0.1.0 (build 1)\nFlutter 原生安卓客户端，对接自建 NowenReader 服务端。',
@@ -572,7 +557,10 @@ class _SettingsPageState extends State<SettingsPage> {
           ],
         ),
         actions: <Widget>[
-          TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('好')),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('好'),
+          ),
         ],
       ),
     );
@@ -583,10 +571,19 @@ class _SettingsPageState extends State<SettingsPage> {
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text(title),
-        content: Text(body, style: const TextStyle(fontSize: 13.5, height: 1.5)),
+        content: Text(
+          body,
+          style: const TextStyle(fontSize: 13.5, height: 1.5),
+        ),
         actions: <Widget>[
-          TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('取消')),
-          TextButton(onPressed: () => Navigator.of(ctx).pop(true), child: const Text('确定')),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('取消'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('确定'),
+          ),
         ],
       ),
     );
@@ -602,178 +599,177 @@ class _SettingsPageState extends State<SettingsPage> {
         ? '已连接 · $_libCount 个书库 · ${_fmtCount(_bookCount)} 本'
         : (baseUrl == null ? '未连接服务器' : '正在读取书库…');
 
+    // 普通卡片：白底 + 1px 描边 + 柔阴影。之前是紫渐变 + 右上角光斑，
+    // 用户要求取消渐变，改成和其他设置卡一致的观感。
     return Container(
       margin: const EdgeInsets.fromLTRB(16, 8, 16, 0),
       clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(20),
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: <Color>[c.accentLight, c.accent, c.accentDeep],
-          stops: const <double>[0, 0.58, 1],
-        ),
-        boxShadow: <BoxShadow>[
-          BoxShadow(
-            color: c.accent.withValues(alpha: 0.26),
-            blurRadius: 28,
-            offset: const Offset(0, 14),
-          ),
-        ],
+        color: c.card,
+        borderRadius: BorderRadius.circular(AppRadii.xl),
+        border: Border.all(color: c.line),
+        boxShadow: c.cardShadow,
       ),
-      child: Stack(
-        children: <Widget>[
-          // 右上角那团柔光，让渐变不是平的
-          Positioned(
-            right: -46,
-            top: -70,
-            child: Container(
-              width: 190,
-              height: 190,
-              decoration: const BoxDecoration(
-                shape: BoxShape.circle,
-                gradient: RadialGradient(
-                  colors: <Color>[Color(0x38FFFFFF), Color(0x00FFFFFF)],
-                  stops: <double>[0, 0.68],
-                ),
-              ),
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 16, 16, 13),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Row(
               children: <Widget>[
-                Row(
-                  children: <Widget>[
-                    Container(
-                      width: 46,
-                      height: 46,
-                      alignment: Alignment.center,
-                      decoration: BoxDecoration(
-                        color: const Color(0x38FFFFFF),
-                        borderRadius: BorderRadius.circular(15),
-                      ),
-                      child: Text(
-                        initial,
-                        style: const TextStyle(
-                          fontSize: 18,
-                          fontWeight: FontWeight.w600,
-                          color: Color(0xFFFFFFFF),
-                        ),
-                      ),
+                Container(
+                  width: 46,
+                  height: 46,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: c.accentWash,
+                    shape: BoxShape.circle,
+                    border: Border.all(
+                      color: c.accent.withValues(alpha: 0.25),
                     ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
+                  ),
+                  child: Text(
+                    initial,
+                    style: TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w600,
+                      color: c.accentDeep,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Row(
                         children: <Widget>[
-                          Row(
-                            children: <Widget>[
-                              Flexible(
-                                child: Text(
-                                  name,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                    fontSize: 16,
-                                    fontWeight: FontWeight.w600,
-                                    color: Color(0xFFFFFFFF),
-                                    letterSpacing: -0.1,
-                                  ),
-                                ),
+                          Flexible(
+                            child: Text(
+                              name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.w600,
+                                color: c.ink,
+                                letterSpacing: -0.2,
                               ),
-                              if (role.isNotEmpty) ...<Widget>[
-                                const SizedBox(width: 7),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                                  decoration: BoxDecoration(
-                                    color: const Color(0x38FFFFFF),
-                                    borderRadius: BorderRadius.circular(999),
-                                  ),
-                                  child: Text(
-                                    role,
-                                    style: const TextStyle(fontSize: 10, color: Color(0xFFFFFFFF)),
-                                  ),
-                                ),
-                              ],
-                            ],
+                            ),
                           ),
-                          const SizedBox(height: 4),
-                          Row(
-                            children: <Widget>[
-                              Container(
-                                width: 5,
-                                height: 5,
-                                decoration: const BoxDecoration(
-                                  color: Color(0xFF34D399),
-                                  shape: BoxShape.circle,
+                          if (role.isNotEmpty) ...<Widget>[
+                            const SizedBox(width: 7),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 7,
+                                vertical: 2,
+                              ),
+                              decoration: BoxDecoration(
+                                color: c.accentWash,
+                                borderRadius: BorderRadius.circular(999),
+                              ),
+                              child: Text(
+                                role,
+                                style: TextStyle(
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w500,
+                                  color: c.accentDeep,
                                 ),
                               ),
-                              const SizedBox(width: 5),
-                              Expanded(
-                                child: Text(
-                                  status,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(fontSize: 11.5, color: Color(0xD9FFFFFF)),
-                                ),
-                              ),
-                            ],
+                            ),
+                          ],
+                        ],
+                      ),
+                      const SizedBox(height: 4),
+                      Row(
+                        children: <Widget>[
+                          Container(
+                            width: 5,
+                            height: 5,
+                            decoration: const BoxDecoration(
+                              color: Color(0xFF4ADE80),
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                          const SizedBox(width: 5),
+                          Expanded(
+                            child: Text(
+                              status,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(fontSize: 11.5, color: c.sub),
+                            ),
                           ),
                         ],
                       ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                GestureDetector(
+                  onTap: _logout,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 6,
                     ),
-                    const SizedBox(width: 8),
-                    GestureDetector(
-                      onTap: _logout,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                        decoration: BoxDecoration(
-                          color: const Color(0x2EFFFFFF),
-                          borderRadius: BorderRadius.circular(999),
-                        ),
-                        child: const Text(
-                          '切换',
-                          style: TextStyle(fontSize: 11.5, color: Color(0xFFFFFFFF)),
-                        ),
+                    decoration: BoxDecoration(
+                      color: c.fill,
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(color: c.line),
+                    ),
+                    child: Text(
+                      '切换',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w500,
+                        color: c.text2,
                       ),
                     ),
-                  ],
-                ),
-                const SizedBox(height: 13),
-                Container(height: 1, color: const Color(0x33FFFFFF)),
-                const SizedBox(height: 12),
-                Row(
-                  children: <Widget>[
-                    _statCol(_hours, '阅读小时'),
-                    _statCol('${_stats?.totalSessions ?? 0}', '阅读场次'),
-                    _statCol('$_favCount', '收藏'),
-                  ],
+                  ),
                 ),
               ],
             ),
-          ),
-        ],
+            const SizedBox(height: 14),
+            Container(height: 1, color: c.line),
+            const SizedBox(height: 12),
+            Row(
+              children: <Widget>[
+                _statCol(c, _hours, '阅读小时'),
+                _statDivider(c),
+                _statCol(c, '${_stats?.totalSessions ?? 0}', '阅读场次'),
+                _statDivider(c),
+                _statCol(c, '$_favCount', '收藏'),
+              ],
+            ),
+          ],
+        ),
       ),
     );
   }
 
-  Widget _statCol(String value, String label) {
+  /// 三列统计之间的细竖线，让分列更清楚
+  Widget _statDivider(AppColors c) {
+    return Container(width: 1, height: 26, color: c.line);
+  }
+
+  Widget _statCol(AppColors c, String value, String label) {
     return Expanded(
       child: Column(
         children: <Widget>[
           Text(
             value,
-            style: const TextStyle(
-              fontSize: 15.5,
+            style: TextStyle(
+              fontSize: 18,
+              height: 1.1,
               fontWeight: FontWeight.w600,
-              color: Color(0xFFFFFFFF),
-              letterSpacing: -0.1,
+              color: c.ink,
+              letterSpacing: -0.3,
+              fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
             ),
           ),
-          const SizedBox(height: 1),
-          Text(label, style: const TextStyle(fontSize: 10.5, color: Color(0xC2FFFFFF))),
+          const SizedBox(height: 3),
+          Text(label, style: TextStyle(fontSize: 10.5, color: c.muted)),
         ],
       ),
     );
@@ -814,7 +810,11 @@ class _Section extends StatelessWidget {
                 for (var i = 0; i < children.length; i++) ...<Widget>[
                   children[i],
                   if (i != children.length - 1)
-                    Divider(height: 0.6, thickness: 0.6, color: c.line.withValues(alpha: 0.8)),
+                    Divider(
+                      height: 0.6,
+                      thickness: 0.6,
+                      color: c.line.withValues(alpha: 0.8),
+                    ),
                 ],
               ],
             ),
@@ -837,8 +837,9 @@ class _Card extends StatelessWidget {
     return Container(
       decoration: BoxDecoration(
         color: c.card,
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(12),
         border: Border.all(color: c.line),
+        boxShadow: c.cardShadow,
       ),
       clipBehavior: Clip.antiAlias,
       child: child,
@@ -848,11 +849,36 @@ class _Card extends StatelessWidget {
 
 /// 配色系：日间是浅底深字，夜间换成深底亮字（对齐原型的 .i-* 与 body.appdark）
 enum _Tone {
-  indigo(Color(0xFFEEF0FE), Color(0xFF4F46E5), Color(0xFF2E3350), Color(0xFFA8AEFF)),
-  amber(Color(0xFFFDF3E6), Color(0xFFB4740F), Color(0xFF3A3324), Color(0xFFE9BE72)),
-  teal(Color(0xFFE9F6F0), Color(0xFF2F7A5C), Color(0xFF253A34), Color(0xFF7FD8B6)),
-  slate(Color(0xFFF1F3F7), Color(0xFF4B5563), Color(0xFF333A45), Color(0xFFAFB7C3)),
-  rose(Color(0xFFFDECEF), Color(0xFFD9455F), Color(0xFF3B2A32), Color(0xFFF2A0B3));
+  indigo(
+    Color(0xFFEEF0FE),
+    Color(0xFF4F46E5),
+    Color(0xFF2E3350),
+    Color(0xFFA8AEFF),
+  ),
+  amber(
+    Color(0xFFFDF3E6),
+    Color(0xFFB4740F),
+    Color(0xFF3A3324),
+    Color(0xFFE9BE72),
+  ),
+  teal(
+    Color(0xFFE9F6F0),
+    Color(0xFF2F7A5C),
+    Color(0xFF253A34),
+    Color(0xFF7FD8B6),
+  ),
+  slate(
+    Color(0xFFF1F3F7),
+    Color(0xFF4B5563),
+    Color(0xFF333A45),
+    Color(0xFFAFB7C3),
+  ),
+  rose(
+    Color(0xFFFDECEF),
+    Color(0xFFD9455F),
+    Color(0xFF3B2A32),
+    Color(0xFFF2A0B3),
+  );
 
   const _Tone(this.bgLight, this.fgLight, this.bgDark, this.fgDark);
 
@@ -909,7 +935,7 @@ class _SetRow extends StatelessWidget {
                   alignment: Alignment.center,
                   decoration: BoxDecoration(
                     color: tone.bg(dark),
-                    borderRadius: BorderRadius.circular(9),
+                    borderRadius: BorderRadius.circular(8),
                   ),
                   child: Icon(icon, size: 15, color: tone.fg(dark)),
                 ),
@@ -918,12 +944,23 @@ class _SetRow extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: <Widget>[
-                      Text(label, style: TextStyle(fontSize: 13, color: c.ink, height: 1.25)),
+                      Text(
+                        label,
+                        style: TextStyle(
+                          fontSize: 13,
+                          color: c.ink,
+                          height: 1.25,
+                        ),
+                      ),
                       if (hint != null) ...<Widget>[
                         const SizedBox(height: 3),
                         Text(
                           hint!,
-                          style: TextStyle(fontSize: 10.5, color: c.sub, height: 1.3),
+                          style: TextStyle(
+                            fontSize: 10.5,
+                            color: c.sub,
+                            height: 1.3,
+                          ),
                         ),
                       ],
                     ],
@@ -956,7 +993,7 @@ class _SetRow extends StatelessWidget {
               Padding(
                 padding: const EdgeInsets.only(left: 39, right: 18),
                 child: ClipRRect(
-                  borderRadius: BorderRadius.circular(3),
+                  borderRadius: BorderRadius.circular(4),
                   child: LinearProgressIndicator(
                     value: bar!.clamp(0.0, 1.0),
                     minHeight: 5,

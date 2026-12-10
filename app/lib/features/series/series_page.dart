@@ -95,7 +95,11 @@ class _SeriesListPageState extends State<SeriesListPage> {
     });
 
     try {
-      final result = await api.seriesList(page: targetPage, pageSize: 24, search: _search);
+      final result = await api.seriesList(
+        page: targetPage,
+        pageSize: 24,
+        search: _search,
+      );
       final headers = await api.cookieHeaders();
       if (!mounted || seq != _seq) return;
       setState(() {
@@ -149,7 +153,10 @@ class _SeriesListPageState extends State<SeriesListPage> {
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
-            const Text('系列', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600)),
+            const Text(
+              '系列',
+              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
+            ),
             const SizedBox(height: 2),
             Text(
               _loading ? '正在加载' : '共 $_total 个系列',
@@ -208,7 +215,9 @@ class _SeriesListPageState extends State<SeriesListPage> {
 
   Widget _buildBody(AppColors c) {
     if (_loading) {
-      return Center(child: CircularProgressIndicator(strokeWidth: 2.4, color: c.accent));
+      return Center(
+        child: CircularProgressIndicator(strokeWidth: 2.4, color: c.accent),
+      );
     }
     if (_error != null) {
       return ListView(
@@ -261,17 +270,15 @@ class _SeriesListPageState extends State<SeriesListPage> {
                 crossAxisSpacing: 12,
                 childAspectRatio: 0.54,
               ),
-              delegate: SliverChildBuilderDelegate(
-                (context, index) {
-                  final s = _items[index];
-                  return _SeriesTile(
-                    series: s,
-                    headers: _headers,
-                    onTap: () => context.push('/series/${Uri.encodeComponent(s.id)}'),
-                  );
-                },
-                childCount: _items.length,
-              ),
+              delegate: SliverChildBuilderDelegate((context, index) {
+                final s = _items[index];
+                return _SeriesTile(
+                  series: s,
+                  headers: _headers,
+                  onTap: () =>
+                      context.push('/series/${Uri.encodeComponent(s.id)}'),
+                );
+              }, childCount: _items.length),
             ),
           ),
           SliverToBoxAdapter(
@@ -282,7 +289,10 @@ class _SeriesListPageState extends State<SeriesListPage> {
                     ? SizedBox(
                         width: 18,
                         height: 18,
-                        child: CircularProgressIndicator(strokeWidth: 2, color: c.accent),
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: c.accent,
+                        ),
                       )
                     : Text(
                         _hasMore ? '上拉加载更多' : '共 $_total 个系列',
@@ -298,7 +308,11 @@ class _SeriesListPageState extends State<SeriesListPage> {
 }
 
 class _SeriesTile extends StatelessWidget {
-  const _SeriesTile({required this.series, required this.headers, required this.onTap});
+  const _SeriesTile({
+    required this.series,
+    required this.headers,
+    required this.onTap,
+  });
 
   final SeriesSummary series;
   final Map<String, String> headers;
@@ -325,7 +339,7 @@ class _SeriesTile extends StatelessWidget {
                   Container(
                     decoration: BoxDecoration(
                       color: c.line.withValues(alpha: 0.55),
-                      borderRadius: BorderRadius.circular(10),
+                      borderRadius: BorderRadius.circular(8),
                     ),
                   )
                 else
@@ -334,14 +348,21 @@ class _SeriesTile extends StatelessWidget {
                   left: 5,
                   top: 5,
                   child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 6,
+                      vertical: 4,
+                    ),
                     decoration: BoxDecoration(
                       color: const Color(0x85171115),
                       borderRadius: BorderRadius.circular(6),
                     ),
                     child: Text(
                       '${series.itemCount} 卷',
-                      style: const TextStyle(fontSize: 10, height: 1, color: Colors.white),
+                      style: const TextStyle(
+                        fontSize: 10,
+                        height: 1,
+                        color: Colors.white,
+                      ),
                     ),
                   ),
                 ),
@@ -349,7 +370,11 @@ class _SeriesTile extends StatelessWidget {
                   const Positioned(
                     left: 5,
                     bottom: 5,
-                    child: Icon(Icons.favorite, size: 12, color: Color(0xFFF43F5E)),
+                    child: Icon(
+                      Icons.favorite,
+                      size: 12,
+                      color: Color(0xFFF43F5E),
+                    ),
                   ),
               ],
             ),

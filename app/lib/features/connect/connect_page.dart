@@ -81,7 +81,10 @@ class _ConnectPageState extends State<ConnectPage> {
                 autocorrect: false,
                 enableSuggestions: false,
                 style: TextStyle(fontSize: 15, color: c.ink),
-                decoration: appInputDecoration(context, hint: '192.168.1.10:6681'),
+                decoration: appInputDecoration(
+                  context,
+                  hint: '192.168.1.10:6681',
+                ),
                 onSubmitted: (_) => _connect(),
               ),
               const SizedBox(height: 10),

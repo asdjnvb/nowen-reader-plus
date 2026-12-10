@@ -11,14 +11,20 @@ class UiPrefs {
   UiPrefs._();
 
   static const String _kCoverProgress = 'ui.showCoverProgress';
+  static const String _kOnlineEnabled = 'ui.onlineEnabled';
 
   /// 封面上那条紫色阅读进度是否显示
   static final ValueNotifier<bool> coverProgress = ValueNotifier<bool>(true);
 
-  /// 启动时读一次。没存过就是默认显示（老用户升级后行为不变）
+  /// 在线小说 / 书源总开关。关掉之后首页书架的「在线小说」芯片、
+  /// 设置里的在线书源入口、发现页都收起来，当作纯本地阅读器用。
+  static final ValueNotifier<bool> onlineEnabled = ValueNotifier<bool>(true);
+
+  /// 启动时读一次。没存过就是默认开启（老用户升级后行为不变）
   static Future<void> load() async {
     final sp = await SharedPreferences.getInstance();
     coverProgress.value = sp.getBool(_kCoverProgress) ?? true;
+    onlineEnabled.value = sp.getBool(_kOnlineEnabled) ?? true;
   }
 
   static Future<void> setCoverProgress(bool value) async {
@@ -26,5 +32,11 @@ class UiPrefs {
     coverProgress.value = value;
     final sp = await SharedPreferences.getInstance();
     await sp.setBool(_kCoverProgress, value);
+  }
+
+  static Future<void> setOnlineEnabled(bool value) async {
+    onlineEnabled.value = value;
+    final sp = await SharedPreferences.getInstance();
+    await sp.setBool(_kOnlineEnabled, value);
   }
 }

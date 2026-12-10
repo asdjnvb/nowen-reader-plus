@@ -4,11 +4,13 @@ import 'package:go_router/go_router.dart';
 import '../../core/download_service.dart';
 import '../../core/offline_library.dart';
 import '../../core/theme.dart';
+import '../../widgets/ui.dart';
 
 String _formatSize(int n) {
   if (n < 1024) return '$n B';
   if (n < 1024 * 1024) return '${(n / 1024).toStringAsFixed(1)} KB';
-  if (n < 1024 * 1024 * 1024) return '${(n / 1024 / 1024).toStringAsFixed(1)} MB';
+  if (n < 1024 * 1024 * 1024)
+    return '${(n / 1024 / 1024).toStringAsFixed(1)} MB';
   return '${(n / 1024 / 1024 / 1024).toStringAsFixed(2)} GB';
 }
 
@@ -46,22 +48,35 @@ class _DownloadsPageState extends State<DownloadsPage> {
           icon: Icon(Icons.arrow_back_ios_new_rounded, color: c.ink, size: 19),
           onPressed: () => context.pop(),
         ),
-        title: Text('下载管理', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: c.ink)),
+        title: Text(
+          '下载管理',
+          style: TextStyle(
+            fontSize: 17,
+            fontWeight: FontWeight.w700,
+            color: c.ink,
+          ),
+        ),
       ),
       body: ValueListenableBuilder<List<DownloadTask>>(
         valueListenable: _svc.tasks,
         builder: (context, tasks, _) {
           final active = tasks
-              .where((t) => t.status == DownloadStatus.queued ||
-                  t.status == DownloadStatus.downloading ||
-                  t.status == DownloadStatus.paused)
+              .where(
+                (t) =>
+                    t.status == DownloadStatus.queued ||
+                    t.status == DownloadStatus.downloading ||
+                    t.status == DownloadStatus.paused,
+              )
               .toList();
           final done = tasks
               .where((t) => t.status == DownloadStatus.done)
               .toList();
           final others = tasks
-              .where((t) => t.status == DownloadStatus.failed ||
-                  t.status == DownloadStatus.canceled)
+              .where(
+                (t) =>
+                    t.status == DownloadStatus.failed ||
+                    t.status == DownloadStatus.canceled,
+              )
               .toList();
           return RefreshIndicator(
             color: c.accent,
@@ -102,7 +117,10 @@ class _DownloadsPageState extends State<DownloadsPage> {
                   _GroupCard(
                     children: <Widget>[
                       for (var i = 0; i < others.length; i++)
-                        _OtherRow(task: others[i], divider: i != others.length - 1),
+                        _OtherRow(
+                          task: others[i],
+                          divider: i != others.length - 1,
+                        ),
                     ],
                   ),
                 ],
@@ -124,7 +142,6 @@ class _DownloadsPageState extends State<DownloadsPage> {
     }
     return _formatSize(n);
   }
-
 }
 
 class _SectionHeader extends StatelessWidget {
@@ -140,9 +157,14 @@ class _SectionHeader extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(2, 12, 2, 9),
       child: Row(
         children: <Widget>[
-          Text(title,
-              style: TextStyle(
-                  fontSize: 13, fontWeight: FontWeight.w700, color: c.sub)),
+          Text(
+            title,
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w700,
+              color: c.sub,
+            ),
+          ),
           const Spacer(),
           if (trailing != null)
             Text(trailing!, style: TextStyle(fontSize: 11.5, color: c.muted)),
@@ -164,8 +186,9 @@ class _EmptyCard extends StatelessWidget {
       padding: const EdgeInsets.symmetric(vertical: 22),
       decoration: BoxDecoration(
         color: c.card,
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(12),
         border: Border.all(color: c.line),
+        boxShadow: c.cardShadow,
       ),
       child: Center(
         child: Text(text, style: TextStyle(fontSize: 12.5, color: c.muted)),
@@ -185,8 +208,9 @@ class _GroupCard extends StatelessWidget {
     return Container(
       decoration: BoxDecoration(
         color: c.card,
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(12),
         border: Border.all(color: c.line),
+        boxShadow: c.cardShadow,
       ),
       clipBehavior: Clip.antiAlias,
       child: Column(children: children),
@@ -210,8 +234,9 @@ class _ActiveCard extends StatelessWidget {
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
         color: c.card,
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(12),
         border: Border.all(color: c.line),
+        boxShadow: c.cardShadow,
       ),
       child: Column(
         children: <Widget>[
@@ -223,20 +248,23 @@ class _ActiveCard extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: <Widget>[
-                    Text(task.title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                            fontSize: 13.5,
-                            fontWeight: FontWeight.w600,
-                            color: c.ink)),
+                    Text(
+                      task.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w600,
+                        color: c.ink,
+                      ),
+                    ),
                     const SizedBox(height: 4),
                     Text(
                       task.status == DownloadStatus.paused
                           ? '已暂停 · $pct% · ${_formatSize(task.downloaded)}'
                           : task.status == DownloadStatus.queued
-                              ? '排队中 · 等待开始'
-                              : '$pct% · ${_speed(task.speed)} · 已下载 ${_formatSize(task.downloaded)}',
+                          ? '排队中 · 等待开始'
+                          : '$pct% · ${_speed(task.speed)} · 已下载 ${_formatSize(task.downloaded)}',
                       style: TextStyle(fontSize: 11.5, color: c.muted),
                     ),
                   ],
@@ -246,7 +274,7 @@ class _ActiveCard extends StatelessWidget {
           ),
           const SizedBox(height: 11),
           ClipRRect(
-            borderRadius: BorderRadius.circular(3),
+            borderRadius: BorderRadius.circular(4),
             child: LinearProgressIndicator(
               value: task.total > 0 ? task.progress : null,
               minHeight: 5,
@@ -323,14 +351,21 @@ class _DoneRow extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
-                Text(task.title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                        fontSize: 13, fontWeight: FontWeight.w600, color: c.ink)),
+                Text(
+                  task.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: c.ink,
+                  ),
+                ),
                 const SizedBox(height: 3),
-                Text('${_formatSize(task.total > 0 ? task.total : task.downloaded)} · 离线可读',
-                    style: TextStyle(fontSize: 11.5, color: c.muted)),
+                Text(
+                  '${_formatSize(task.total > 0 ? task.total : task.downloaded)} · 离线可读',
+                  style: TextStyle(fontSize: 11.5, color: c.muted),
+                ),
               ],
             ),
           ),
@@ -348,8 +383,10 @@ class _DoneRow extends StatelessWidget {
                 color: c.accentWash,
                 borderRadius: BorderRadius.circular(12),
               ),
-              child: Text('打开',
-                  style: TextStyle(fontSize: 11.5, color: c.accentDeep)),
+              child: Text(
+                '打开',
+                style: TextStyle(fontSize: 11.5, color: c.accentDeep),
+              ),
             ),
           ),
           const SizedBox(width: 4),
@@ -376,15 +413,19 @@ class _DoneRow extends StatelessWidget {
           return AlertDialog(
             backgroundColor: c.card,
             title: Text('删除离线书', style: TextStyle(color: c.ink, fontSize: 16)),
-            content: Text('「$title」的本地缓存会被删除，之后需要重新下载才能离线阅读。',
-                style: TextStyle(color: c.sub, fontSize: 13, height: 1.6)),
+            content: Text(
+              '「$title」的本地缓存会被删除，之后需要重新下载才能离线阅读。',
+              style: TextStyle(color: c.sub, fontSize: 13, height: 1.6),
+            ),
             actions: <Widget>[
               TextButton(
-                  onPressed: () => Navigator.pop(ctx, false),
-                  child: Text('取消', style: TextStyle(color: c.muted))),
+                onPressed: () => Navigator.pop(ctx, false),
+                child: Text('取消', style: TextStyle(color: c.muted)),
+              ),
               TextButton(
-                  onPressed: () => Navigator.pop(ctx, true),
-                  child: Text('删除', style: TextStyle(color: c.ink))),
+                onPressed: () => Navigator.pop(ctx, true),
+                child: Text('删除', style: TextStyle(color: c.ink)),
+              ),
             ],
           );
         },
@@ -408,29 +449,39 @@ class _OtherRow extends StatelessWidget {
       ),
       child: Row(
         children: <Widget>[
-          Icon(failed ? Icons.error_outline : Icons.cancel_outlined,
-              size: 20, color: c.muted),
+          Icon(
+            failed ? Icons.error_outline : Icons.cancel_outlined,
+            size: 20,
+            color: c.muted,
+          ),
           const SizedBox(width: 10),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
-                Text(task.title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 13, color: c.ink)),
+                Text(
+                  task.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 13, color: c.ink),
+                ),
                 const SizedBox(height: 3),
-                Text(task.error ?? (failed ? '下载失败' : '已取消'),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 11.5, color: c.muted)),
+                Text(
+                  task.error ?? (failed ? '下载失败' : '已取消'),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 11.5, color: c.muted),
+                ),
               ],
             ),
           ),
           if (failed)
             TextButton(
               onPressed: () => DownloadService.instance.retry(task.comicId),
-              child: Text('重试', style: TextStyle(fontSize: 12, color: c.accent)),
+              child: Text(
+                '重试',
+                style: TextStyle(fontSize: 12, color: c.accent),
+              ),
             ),
           IconButton(
             icon: Icon(Icons.delete_outline, size: 18, color: c.muted),
@@ -451,22 +502,29 @@ class _SettingsCard extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(14, 6, 14, 6),
       decoration: BoxDecoration(
         color: c.card,
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(12),
         border: Border.all(color: c.line),
+        boxShadow: c.cardShadow,
       ),
       child: Column(
         children: <Widget>[
           ValueListenableBuilder<bool>(
             valueListenable: svc.wifiOnly,
-            builder: (context, on, _) => SwitchListTile(
-              value: on,
-              onChanged: (v) => svc.setWifiOnly(v),
-              activeThumbColor: c.accent,
+            builder: (context, on, _) => ListTile(
+              onTap: () => svc.setWifiOnly(!on),
               contentPadding: EdgeInsets.zero,
-              title: Text('仅 Wi-Fi 下载',
-                  style: TextStyle(fontSize: 13.5, color: c.ink)),
-              subtitle: Text('开启后移动网络不会开始新任务',
-                  style: TextStyle(fontSize: 11, color: c.muted)),
+              title: Text(
+                '仅 Wi-Fi 下载',
+                style: TextStyle(fontSize: 13.5, color: c.ink),
+              ),
+              subtitle: Text(
+                '开启后移动网络不会开始新任务',
+                style: TextStyle(fontSize: 11, color: c.muted),
+              ),
+              trailing: UiSwitch(
+                value: on,
+                onChanged: (v) => svc.setWifiOnly(v),
+              ),
             ),
           ),
           Divider(height: 1, color: c.line),
@@ -474,9 +532,14 @@ class _SettingsCard extends StatelessWidget {
             valueListenable: svc.maxBytes,
             builder: (context, limit, _) => ListTile(
               contentPadding: EdgeInsets.zero,
-              title: Text('缓存上限', style: TextStyle(fontSize: 13.5, color: c.ink)),
-              trailing: Text('${_formatSize(limit)} ›',
-                  style: TextStyle(fontSize: 12, color: c.muted)),
+              title: Text(
+                '缓存上限',
+                style: TextStyle(fontSize: 13.5, color: c.ink),
+              ),
+              trailing: Text(
+                '${_formatSize(limit)} ›',
+                style: TextStyle(fontSize: 12, color: c.muted),
+              ),
               onTap: () => _pickLimit(context, limit),
             ),
           ),
@@ -498,7 +561,10 @@ class _SettingsCard extends StatelessWidget {
               onPressed: () => Navigator.pop(ctx, gb * 1024 * 1024 * 1024),
               child: Row(
                 children: <Widget>[
-                  Text('$gb GB', style: TextStyle(fontSize: 13.5, color: c.ink)),
+                  Text(
+                    '$gb GB',
+                    style: TextStyle(fontSize: 13.5, color: c.ink),
+                  ),
                   if (gb * 1024 * 1024 * 1024 == current) ...<Widget>[
                     const Spacer(),
                     Icon(Icons.check, size: 17, color: c.accent),
@@ -528,17 +594,21 @@ class _Cover extends StatelessWidget {
       width: size,
       height: size,
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(7),
+        borderRadius: BorderRadius.circular(6),
         gradient: LinearGradient(
-          colors: [HSLColor.fromAHSL(1, hue / 360, .38, .68).toColor(), c.accentDeep],
+          colors: [
+            HSLColor.fromAHSL(1, hue / 360, .38, .68).toColor(),
+            c.accentDeep,
+          ],
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
         ),
       ),
     );
-    if (url.isEmpty || OfflineLibrary.instance.isLocalUri(url)) return placeholder;
+    if (url.isEmpty || OfflineLibrary.instance.isLocalUri(url))
+      return placeholder;
     return ClipRRect(
-      borderRadius: BorderRadius.circular(7),
+      borderRadius: BorderRadius.circular(6),
       child: Image.network(
         url,
         width: size,

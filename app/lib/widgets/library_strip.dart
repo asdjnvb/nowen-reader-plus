@@ -68,7 +68,8 @@ class LibraryStrip extends StatelessWidget {
               label: lib.name,
               count: counts[lib.id] ?? lib.comicCount,
               active: selectedIds.contains(lib.id),
-              onTap: () => onToggle != null ? onToggle!(lib.id) : onPick(lib.id),
+              onTap: () =>
+                  onToggle != null ? onToggle!(lib.id) : onPick(lib.id),
               colors: c,
             ),
           if (onToggleOnline != null)
@@ -119,7 +120,7 @@ class _LibChip extends StatelessWidget {
           alignment: Alignment.center,
           decoration: BoxDecoration(
             color: active ? c.accent : c.card,
-            borderRadius: BorderRadius.circular(20),
+            borderRadius: BorderRadius.circular(24),
             border: Border.all(color: active ? c.accent : c.line),
           ),
           child: Row(
@@ -136,7 +137,10 @@ class _LibChip extends StatelessWidget {
               if (online) ...<Widget>[
                 const SizedBox(width: 4),
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 4,
+                    vertical: 1,
+                  ),
                   decoration: BoxDecoration(
                     color: active ? const Color(0x44FFFFFF) : c.accentWash,
                     borderRadius: BorderRadius.circular(4),
@@ -256,98 +260,106 @@ class _LibraryPickerState extends State<_LibraryPicker> {
     final libraries = widget.libraries;
     final total = libraries.isEmpty
         ? null
-        : libraries.fold<int>(0, (sum, l) => sum + (widget.counts[l.id] ?? l.comicCount ?? 0));
+        : libraries.fold<int>(
+            0,
+            (sum, l) => sum + (widget.counts[l.id] ?? l.comicCount ?? 0),
+          );
 
     return Column(
-        mainAxisSize: MainAxisSize.min,
-        children: <Widget>[
-          Padding(
-            padding: const EdgeInsets.fromLTRB(14, 10, 14, 6),
-            child: Row(
-              children: <Widget>[
-                Text(
-                  '选择书库',
-                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: c.sub),
-                ),
-                const Spacer(),
-                Text(
-                  '${libraries.length + 1} 个',
-                  style: TextStyle(fontSize: 11, color: c.muted),
-                ),
-              ],
-            ),
-          ),
-          ConstrainedBox(
-            constraints: BoxConstraints(maxHeight: widget.maxHeight - 90),
-            child: ListView(
-              shrinkWrap: true,
-              padding: const EdgeInsets.only(bottom: 6),
-              children: <Widget>[
-                PopoverRow(
-                  label: '全部书库',
-                  count: total,
-                  selected: _picked.isEmpty,
-                  height: 42,
-                  onTap: () {
-                    setState(_picked.clear);
-                    widget.onChanged(const <String>[]);
-                  },
-                ),
-                for (final lib in libraries)
-                  PopoverRow(
-                    label: lib.name,
-                    count: widget.counts[lib.id] ?? lib.comicCount,
-                    selected: _picked.contains(lib.id),
-                    height: 42,
-                    onTap: () => _toggle(lib.id),
-                  ),
-                if (widget.onToggleOnline != null) ...<Widget>[
-                  PopoverRow(
-                    label: '在线小说',
-                    sub: '来自在线书源 · 仅小说',
-                    count: widget.onlineCount,
-                    selected: widget.onlineSelected,
-                    height: 50,
-                    // 在线与本地互斥，切过去就收起浮层，下次打开时选中态是新的
-                    onTap: () {
-                      widget.onToggleOnline!();
-                      widget.close(null);
-                    },
-                    leading: Icon(Icons.cloud_outlined, size: 15, color: c.accent),
-                  ),
-                ],
-              ],
-            ),
-          ),
-          if (widget.onManage != null) ...<Widget>[
-            Container(
-              height: 0.8,
-              margin: const EdgeInsets.symmetric(horizontal: 12),
-              color: c.line,
-            ),
-            InkWell(
-              onTap: () {
-                widget.close(null);
-                widget.onManage!();
-              },
-              child: Container(
-                height: 42,
-                padding: const EdgeInsets.symmetric(horizontal: 14),
-                child: Row(
-                  children: <Widget>[
-                    Icon(Icons.tune_rounded, size: 15, color: c.sub),
-                    const SizedBox(width: 8),
-                    Text(
-                      '管理书库',
-                      style: TextStyle(fontSize: 13, color: c.sub),
-                    ),
-                  ],
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        Padding(
+          padding: const EdgeInsets.fromLTRB(14, 10, 14, 6),
+          child: Row(
+            children: <Widget>[
+              Text(
+                '选择书库',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: c.sub,
                 ),
               ),
+              const Spacer(),
+              Text(
+                '${libraries.length + 1} 个',
+                style: TextStyle(fontSize: 11, color: c.muted),
+              ),
+            ],
+          ),
+        ),
+        ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: widget.maxHeight - 90),
+          child: ListView(
+            shrinkWrap: true,
+            padding: const EdgeInsets.only(bottom: 6),
+            children: <Widget>[
+              PopoverRow(
+                label: '全部书库',
+                count: total,
+                selected: _picked.isEmpty,
+                height: 42,
+                onTap: () {
+                  setState(_picked.clear);
+                  widget.onChanged(const <String>[]);
+                },
+              ),
+              for (final lib in libraries)
+                PopoverRow(
+                  label: lib.name,
+                  count: widget.counts[lib.id] ?? lib.comicCount,
+                  selected: _picked.contains(lib.id),
+                  height: 42,
+                  onTap: () => _toggle(lib.id),
+                ),
+              if (widget.onToggleOnline != null) ...<Widget>[
+                PopoverRow(
+                  label: '在线小说',
+                  sub: '来自在线书源 · 仅小说',
+                  count: widget.onlineCount,
+                  selected: widget.onlineSelected,
+                  height: 50,
+                  // 在线与本地互斥，切过去就收起浮层，下次打开时选中态是新的
+                  onTap: () {
+                    widget.onToggleOnline!();
+                    widget.close(null);
+                  },
+                  leading: Icon(
+                    Icons.cloud_outlined,
+                    size: 15,
+                    color: c.accent,
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+        if (widget.onManage != null) ...<Widget>[
+          Container(
+            height: 0.8,
+            margin: const EdgeInsets.symmetric(horizontal: 12),
+            color: c.line,
+          ),
+          InkWell(
+            onTap: () {
+              widget.close(null);
+              widget.onManage!();
+            },
+            child: Container(
+              height: 42,
+              padding: const EdgeInsets.symmetric(horizontal: 14),
+              child: Row(
+                children: <Widget>[
+                  Icon(Icons.tune_rounded, size: 15, color: c.sub),
+                  const SizedBox(width: 8),
+                  Text('管理书库', style: TextStyle(fontSize: 13, color: c.sub)),
+                ],
+              ),
             ),
-            const SizedBox(height: 4),
-          ],
+          ),
+          const SizedBox(height: 4),
         ],
+      ],
     );
   }
 }

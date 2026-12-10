@@ -150,7 +150,7 @@ String? normalizeBaseUrl(String raw) {
 
 /// 0 = 跟随系统，1 = 浅色，2 = 深色（对应 ThemeMode 的声明顺序）
 ThemeMode _parseThemeMode(int? raw) => switch (raw) {
-      1 => ThemeMode.light,
-      2 => ThemeMode.dark,
-      _ => ThemeMode.system,
-    };
+  1 => ThemeMode.light,
+  2 => ThemeMode.dark,
+  _ => ThemeMode.system,
+};

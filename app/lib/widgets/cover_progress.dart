@@ -89,13 +89,6 @@ class CoverProgressBar extends StatelessWidget {
                               gradient: LinearGradient(
                                 colors: <Color>[c.accentLight, c.accent],
                               ),
-                              // 紫条自己发一点光，压在花哨封面上也分得出来
-                              boxShadow: <BoxShadow>[
-                                BoxShadow(
-                                  color: c.accent.withValues(alpha: 0.75),
-                                  blurRadius: 12,
-                                ),
-                              ],
                             ),
                           ),
                   ),
@@ -113,13 +106,6 @@ class CoverProgressBar extends StatelessWidget {
                       color: const Color(0xFFFFFFFF),
                       shape: BoxShape.circle,
                       border: Border.all(color: c.accent, width: 1.6),
-                      boxShadow: const <BoxShadow>[
-                        BoxShadow(
-                          color: Color(0x99000000),
-                          blurRadius: 6,
-                          offset: Offset(0, 1),
-                        ),
-                      ],
                     ),
                   ),
                 ),

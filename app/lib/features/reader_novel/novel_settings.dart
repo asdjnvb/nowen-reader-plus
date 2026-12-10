@@ -185,9 +185,9 @@ enum NovelFont {
   final String? family;
 
   static NovelFont fromName(String? name) => NovelFont.values.firstWhere(
-        (e) => e.name == name,
-        orElse: () => NovelFont.system,
-      );
+    (e) => e.name == name,
+    orElse: () => NovelFont.system,
+  );
 }
 
 /// 翻页动效。`none` 直接跳（省电），`cover` 覆盖，`slide` 联动滑动，
@@ -269,26 +269,26 @@ class NovelSettings {
   /// 只影响排版的指纹。主题变了不用重排（只是换颜色），
   /// 但 TextPainter 里烘进了颜色，所以实际仍按 [signature] 重排。
   String get layoutSignature => [
-        fontSize.toStringAsFixed(1),
-        lineHeight.toStringAsFixed(2),
-        paraSpacing.toStringAsFixed(2),
-        marginH.toStringAsFixed(1),
-        indent ? 1 : 0,
-        align.index,
-        font.index,
-      ].join('|');
+    fontSize.toStringAsFixed(1),
+    lineHeight.toStringAsFixed(2),
+    paraSpacing.toStringAsFixed(2),
+    marginH.toStringAsFixed(1),
+    indent ? 1 : 0,
+    align.index,
+    font.index,
+  ].join('|');
 
   /// 排版指纹：变了就要重新分页
   String get signature => [
-        theme,
-        fontSize.toStringAsFixed(1),
-        lineHeight.toStringAsFixed(2),
-        paraSpacing.toStringAsFixed(2),
-        marginH.toStringAsFixed(1),
-        indent ? 1 : 0,
-        align.index,
-        font.index,
-      ].join('|');
+    theme,
+    fontSize.toStringAsFixed(1),
+    lineHeight.toStringAsFixed(2),
+    paraSpacing.toStringAsFixed(2),
+    marginH.toStringAsFixed(1),
+    indent ? 1 : 0,
+    align.index,
+    font.index,
+  ].join('|');
 
   NovelSettings copyWith({
     int? theme,
@@ -305,23 +305,22 @@ class NovelSettings {
     bool? showBattery,
     int? dayTheme,
     int? nightTheme,
-  }) =>
-      NovelSettings(
-        theme: theme ?? this.theme,
-        fontSize: fontSize ?? this.fontSize,
-        lineHeight: lineHeight ?? this.lineHeight,
-        paraSpacing: paraSpacing ?? this.paraSpacing,
-        marginH: marginH ?? this.marginH,
-        indent: indent ?? this.indent,
-        align: align ?? this.align,
-        font: font ?? this.font,
-        effect: effect ?? this.effect,
-        volumeKeys: volumeKeys ?? this.volumeKeys,
-        autoSeconds: autoSeconds ?? this.autoSeconds,
-        showBattery: showBattery ?? this.showBattery,
-        dayTheme: dayTheme ?? this.dayTheme,
-        nightTheme: nightTheme ?? this.nightTheme,
-      );
+  }) => NovelSettings(
+    theme: theme ?? this.theme,
+    fontSize: fontSize ?? this.fontSize,
+    lineHeight: lineHeight ?? this.lineHeight,
+    paraSpacing: paraSpacing ?? this.paraSpacing,
+    marginH: marginH ?? this.marginH,
+    indent: indent ?? this.indent,
+    align: align ?? this.align,
+    font: font ?? this.font,
+    effect: effect ?? this.effect,
+    volumeKeys: volumeKeys ?? this.volumeKeys,
+    autoSeconds: autoSeconds ?? this.autoSeconds,
+    showBattery: showBattery ?? this.showBattery,
+    dayTheme: dayTheme ?? this.dayTheme,
+    nightTheme: nightTheme ?? this.nightTheme,
+  );
 
   /// 下一次点「夜间」会切到的主题下标。
   ///
@@ -375,8 +374,11 @@ class NovelSettings {
       paraSpacing: sp.getDouble(_kParaSpacing) ?? def.paraSpacing,
       marginH: sp.getDouble(_kMarginH) ?? def.marginH,
       indent: sp.getBool(_kIndent) ?? def.indent,
-      align: TextAlign.values[(sp.getInt(_kAlign) ?? def.align.index)
-          .clamp(0, TextAlign.values.length - 1)],
+      align:
+          TextAlign.values[(sp.getInt(_kAlign) ?? def.align.index).clamp(
+            0,
+            TextAlign.values.length - 1,
+          )],
       font: NovelFont.fromName(sp.getString(_kFont)),
       effect: NovelPageEffect.fromName(sp.getString(_kEffect)),
       volumeKeys: sp.getBool(_kVolumeKeys) ?? def.volumeKeys,

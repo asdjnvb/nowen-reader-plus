@@ -89,9 +89,9 @@ class _CollectionsPageState extends State<CollectionsPage> {
 
   /// 两个类型芯片的数字：按内容类型分别数，混装的（contentType 为空）只算进「全部」
   int _countOf(String kind) => switch (kind) {
-        '' => _all.length,
-        _ => _all.where((g) => g.contentType == kind).length,
-      };
+    '' => _all.length,
+    _ => _all.where((g) => g.contentType == kind).length,
+  };
 
   @override
   Widget build(BuildContext context) {
@@ -110,14 +110,17 @@ class _CollectionsPageState extends State<CollectionsPage> {
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
-            const Text('合集', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600)),
+            const Text(
+              '合集',
+              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
+            ),
             const SizedBox(height: 2),
             Text(
               _loading
                   ? '正在加载'
                   : (_all.isEmpty
-                      ? '还没有合集'
-                      : '${_visible.length} 个合集 · $_bookTotal 本'),
+                        ? '还没有合集'
+                        : '${_visible.length} 个合集 · $_bookTotal 本'),
               style: TextStyle(fontSize: 12, color: c.sub),
             ),
           ],
@@ -136,7 +139,9 @@ class _CollectionsPageState extends State<CollectionsPage> {
 
   Widget _buildBody(AppColors c) {
     if (_loading) {
-      return Center(child: CircularProgressIndicator(strokeWidth: 2.4, color: c.accent));
+      return Center(
+        child: CircularProgressIndicator(strokeWidth: 2.4, color: c.accent),
+      );
     }
     if (_error != null) {
       return ListView(
@@ -146,7 +151,9 @@ class _CollectionsPageState extends State<CollectionsPage> {
           const SizedBox(height: 14),
           Text('合集没拉到：$_error', style: TextStyle(fontSize: 14, color: c.ink)),
           const SizedBox(height: 14),
-          Center(child: TextButton(onPressed: _load, child: const Text('重试'))),
+          Center(
+            child: TextButton(onPressed: _load, child: const Text('重试')),
+          ),
         ],
       );
     }
@@ -213,7 +220,11 @@ class _CollectionsPageState extends State<CollectionsPage> {
   }
 
   Widget _kindChips(AppColors c) {
-    const kinds = <(String, String)>[('', '全部'), ('comic', '漫画'), ('novel', '小说')];
+    const kinds = <(String, String)>[
+      ('', '全部'),
+      ('comic', '漫画'),
+      ('novel', '小说'),
+    ];
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
       child: Row(
@@ -224,17 +235,24 @@ class _CollectionsPageState extends State<CollectionsPage> {
               onTap: () => setState(() => _kind = value),
               child: Container(
                 margin: const EdgeInsets.only(right: 8),
-                padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 7),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 13,
+                  vertical: 7,
+                ),
                 decoration: BoxDecoration(
                   color: _kind == value ? c.accent : c.fill,
-                  borderRadius: BorderRadius.circular(20),
-                  border: Border.all(color: _kind == value ? c.accent : c.outer),
+                  borderRadius: BorderRadius.circular(24),
+                  border: Border.all(
+                    color: _kind == value ? c.accent : c.outer,
+                  ),
                 ),
                 child: Text(
                   '$label ${_countOf(value)}',
                   style: TextStyle(
                     fontSize: 12.5,
-                    fontWeight: _kind == value ? FontWeight.w600 : FontWeight.w400,
+                    fontWeight: _kind == value
+                        ? FontWeight.w600
+                        : FontWeight.w400,
                     color: _kind == value ? Colors.white : c.ink,
                   ),
                 ),
@@ -249,7 +267,11 @@ class _CollectionsPageState extends State<CollectionsPage> {
 
 /// 合集卡：竖封面 + 名字 + 「3 本 · 漫画」
 class _GroupCard extends StatelessWidget {
-  const _GroupCard({required this.group, required this.headers, required this.onTap});
+  const _GroupCard({
+    required this.group,
+    required this.headers,
+    required this.onTap,
+  });
 
   final ComicGroup group;
   final Map<String, String> headers;
@@ -259,7 +281,9 @@ class _GroupCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = context.colors;
     final api = SessionScope.of(context).apiOrNull;
-    final coverUrl = (api == null || !group.hasCover) ? '' : api.absolute(group.coverUrl);
+    final coverUrl = (api == null || !group.hasCover)
+        ? ''
+        : api.absolute(group.coverUrl);
 
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
@@ -298,14 +322,21 @@ class _GroupCard extends StatelessWidget {
                     left: 8,
                     top: 8,
                     child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 3,
+                      ),
                       decoration: BoxDecoration(
                         color: const Color(0x8C0F1115),
                         borderRadius: BorderRadius.circular(6),
                       ),
                       child: Text(
                         '${group.comicCount} 本',
-                        style: const TextStyle(fontSize: 10, height: 1.1, color: Colors.white),
+                        style: const TextStyle(
+                          fontSize: 10,
+                          height: 1.1,
+                          color: Colors.white,
+                        ),
                       ),
                     ),
                   ),

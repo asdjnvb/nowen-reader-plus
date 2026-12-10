@@ -22,6 +22,7 @@ class OfflineManifest {
 
   final String comicId;
   final String title;
+
   /// 'comic'（图片页）或 'novel'（EPUB 章节）
   final String kind;
   final String createdAt;
@@ -32,14 +33,14 @@ class OfflineManifest {
   bool get isNovel => kind == 'novel';
 
   Map<String, dynamic> toJson() => <String, dynamic>{
-        'comicId': comicId,
-        'title': title,
-        'kind': kind,
-        'createdAt': createdAt,
-        'totalBytes': totalBytes,
-        'pages': pages,
-        'chapters': chapters.map((c) => c.toJson()).toList(),
-      };
+    'comicId': comicId,
+    'title': title,
+    'kind': kind,
+    'createdAt': createdAt,
+    'totalBytes': totalBytes,
+    'pages': pages,
+    'chapters': chapters.map((c) => c.toJson()).toList(),
+  };
 
   factory OfflineManifest.fromJson(Map<String, dynamic> j) {
     final chapters = <OfflineChapter>[];
@@ -72,15 +73,19 @@ class OfflineChapter {
   const OfflineChapter({required this.title, required this.file});
 
   final String title;
+
   /// 相对于书目录的路径
   final String file;
 
-  Map<String, dynamic> toJson() => <String, dynamic>{'title': title, 'file': file};
+  Map<String, dynamic> toJson() => <String, dynamic>{
+    'title': title,
+    'file': file,
+  };
 
   factory OfflineChapter.fromJson(Map<String, dynamic> j) => OfflineChapter(
-        title: (j['title'] ?? '').toString(),
-        file: (j['file'] ?? '').toString(),
-      );
+    title: (j['title'] ?? '').toString(),
+    file: (j['file'] ?? '').toString(),
+  );
 }
 
 /// 手机本地书仓库。
@@ -114,13 +119,16 @@ class OfflineLibrary {
     return utf8.decode(base64Url.decode(s));
   }
 
-  Future<Directory> dirOf(String comicId) async =>
-      Directory('${(await root).path}${Platform.pathSeparator}${idSegment(comicId)}');
+  Future<Directory> dirOf(String comicId) async => Directory(
+    '${(await root).path}${Platform.pathSeparator}${idSegment(comicId)}',
+  );
 
-  Future<File> manifestFile(String comicId) async =>
-      File('${(await dirOf(comicId)).path}${Platform.pathSeparator}$_manifestName');
+  Future<File> manifestFile(String comicId) async => File(
+    '${(await dirOf(comicId)).path}${Platform.pathSeparator}$_manifestName',
+  );
 
-  Future<bool> has(String comicId) async => (await manifestFile(comicId)).existsSync();
+  Future<bool> has(String comicId) async =>
+      (await manifestFile(comicId)).existsSync();
 
   Future<OfflineManifest?> manifest(String comicId) async {
     try {
@@ -212,9 +220,7 @@ class OfflineLibrary {
           ),
         );
       }
-      final pages = files.keys
-          .where(_isImageName)
-          .toList()
+      final pages = files.keys.where(_isImageName).toList()
         ..sort(_naturalCompare);
       return _write(
         dir,
@@ -231,7 +237,8 @@ class OfflineLibrary {
 
     // 非压缩包：txt 单文件，仍给它一页「文本」
     final name = ext.isEmpty ? 'book.txt' : 'book.$ext';
-    await File('${dir.path}${Platform.pathSeparator}$name').writeAsBytes(raw, flush: true);
+    await File('${dir.path}${Platform.pathSeparator}$name')
+        .writeAsBytes(raw, flush: true);
     return _write(
       dir,
       OfflineManifest(
@@ -268,7 +275,11 @@ class OfflineLibrary {
         isNovel: true,
         entries: <PageEntry>[
           for (var i = 0; i < m.chapters.length; i++)
-            PageEntry(index: i, name: m.chapters[i].file, title: m.chapters[i].title),
+            PageEntry(
+              index: i,
+              name: m.chapters[i].file,
+              title: m.chapters[i].title,
+            ),
         ],
       );
     }
@@ -339,7 +350,8 @@ class OfflineLibrary {
           seg += '=';
         }
         final rel = utf8.decode(base64Url.decode(seg));
-        return await File('${dir.path}${Platform.pathSeparator}$rel').readAsBytes();
+        return await File('${dir.path}${Platform.pathSeparator}$rel')
+            .readAsBytes();
       }
     } catch (_) {}
     return null;
@@ -350,8 +362,10 @@ class OfflineLibrary {
   String _rewriteImages(String html, String comicId, String chapterFile) {
     final base = _dirname(chapterFile);
     return html.replaceAllMapped(
-      RegExp(r'''(<img\b[^>]*\bsrc\s*=\s*)(["'])([^"']+)\2''',
-          caseSensitive: false),
+      RegExp(
+        r'''(<img\b[^>]*\bsrc\s*=\s*)(["'])([^"']+)\2''',
+        caseSensitive: false,
+      ),
       (m) {
         var src = m.group(3)!.trim();
         if (isLocalUri(src)) return m.group(0)!;
@@ -385,7 +399,10 @@ class OfflineLibrary {
     final opf = utf8.decode(opfBytes, allowMalformed: true);
 
     final hrefById = <String, String>{};
-    for (final m in RegExp(r'<item\b[^>]*>', caseSensitive: false).allMatches(opf)) {
+    for (final m in RegExp(
+      r'<item\b[^>]*>',
+      caseSensitive: false,
+    ).allMatches(opf)) {
       final tag = m.group(0)!;
       final id = _attr(tag, 'id');
       final href = _attr(tag, 'href');
@@ -396,28 +413,35 @@ class OfflineLibrary {
       }
     }
     final base = _dirname(opfPath);
-    for (final m in RegExp(r'<itemref\b[^>]*>', caseSensitive: false).allMatches(opf)) {
+    for (final m in RegExp(
+      r'<itemref\b[^>]*>',
+      caseSensitive: false,
+    ).allMatches(opf)) {
       final idref = _attr(m.group(0)!, 'idref');
       final href = hrefById[idref];
       if (href == null || href.isEmpty) continue;
       final file = _joinPath(base, href);
       if (!files.containsKey(file)) continue;
       final html = utf8.decode(files[file]!, allowMalformed: true);
-      chapters.add(OfflineChapter(
-        title: _chapterTitle(html, chapters.length),
-        file: file,
-      ));
+      chapters.add(
+        OfflineChapter(title: _chapterTitle(html, chapters.length), file: file),
+      );
     }
     // 有些 EPUB 的 spine 缺 itemref，兜底按文件名字序
     if (chapters.isEmpty) {
-      final htmls = files.keys.where((k) => k.toLowerCase().endsWith('.xhtml')).toList()
-        ..sort(_naturalCompare);
+      final htmls =
+          files.keys.where((k) => k.toLowerCase().endsWith('.xhtml')).toList()
+            ..sort(_naturalCompare);
       for (var i = 0; i < htmls.length; i++) {
-        chapters.add(OfflineChapter(
-          title: _chapterTitle(
-              utf8.decode(files[htmls[i]]!, allowMalformed: true), i),
-          file: htmls[i],
-        ));
+        chapters.add(
+          OfflineChapter(
+            title: _chapterTitle(
+              utf8.decode(files[htmls[i]]!, allowMalformed: true),
+              i,
+            ),
+            file: htmls[i],
+          ),
+        );
       }
     }
     return _EpubInfo(chapters);
@@ -430,7 +454,8 @@ class OfflineLibrary {
     ]) {
       final m = pattern.firstMatch(html);
       if (m == null) continue;
-      final t = m.group(1)!
+      final t = m
+          .group(1)!
           .replaceAll(RegExp(r'<[^>]+>'), '')
           .replaceAll(RegExp(r'\s+'), ' ')
           .trim();

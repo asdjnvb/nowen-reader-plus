@@ -34,7 +34,11 @@ class ProgressRing extends StatelessWidget {
           shape: BoxShape.circle,
           color: Color(0xFF202329),
           boxShadow: <BoxShadow>[
-            BoxShadow(color: Color(0x55000000), blurRadius: 6, offset: Offset(0, 2)),
+            BoxShadow(
+              color: Color(0x55000000),
+              blurRadius: 6,
+              offset: Offset(0, 2),
+            ),
           ],
         ),
         child: Stack(
@@ -42,7 +46,11 @@ class ProgressRing extends StatelessWidget {
           children: <Widget>[
             Positioned.fill(
               child: CustomPaint(
-                painter: _RingPainter(progress: value, color: color, stroke: stroke),
+                painter: _RingPainter(
+                  progress: value,
+                  color: color,
+                  stroke: stroke,
+                ),
               ),
             ),
             Text(
@@ -63,7 +71,11 @@ class ProgressRing extends StatelessWidget {
 }
 
 class _RingPainter extends CustomPainter {
-  const _RingPainter({required this.progress, required this.color, required this.stroke});
+  const _RingPainter({
+    required this.progress,
+    required this.color,
+    required this.stroke,
+  });
 
   final double progress;
   final Color color;
@@ -104,8 +116,13 @@ class _RingPainter extends CustomPainter {
 
 /// 书架卡进度环的配色规则（对齐网页版 `library-card.ts`）：
 /// 读完 → 金色，小说 → 紫色，漫画 → 绿色。
-Color ringColorFor({required bool isNovel, required double progress, required String readingStatus}) {
-  if (readingStatus == 'finished' || progress >= 0.999) return const Color(0xFFD6B56D);
+Color ringColorFor({
+  required bool isNovel,
+  required double progress,
+  required String readingStatus,
+}) {
+  if (readingStatus == 'finished' || progress >= 0.999)
+    return const Color(0xFFD6B56D);
   if (isNovel) return const Color(0xFFB98FE1);
   return const Color(0xFF8CC6AD);
 }

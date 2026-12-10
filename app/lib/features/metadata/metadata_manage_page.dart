@@ -63,11 +63,13 @@ class _MetadataManagePageState extends State<MetadataManagePage> {
     });
     final api = SessionScope.of(context).api;
     try {
-      final results = await Future.wait<List<FacetItem>>(<Future<List<FacetItem>>>[
-        api.categories(),
-        api.tags(),
-        api.publishers(),
-      ]);
+      final results = await Future.wait<List<FacetItem>>(
+        <Future<List<FacetItem>>>[
+          api.categories(),
+          api.tags(),
+          api.publishers(),
+        ],
+      );
       if (!mounted) return;
       setState(() {
         _categories = results[0];
@@ -89,17 +91,19 @@ class _MetadataManagePageState extends State<MetadataManagePage> {
   }
 
   List<FacetItem> get _current => switch (_kind) {
-        _Kind.category => _categories,
-        _Kind.tag => _tags,
-        _Kind.publisher => _publishers,
-      };
+    _Kind.category => _categories,
+    _Kind.tag => _tags,
+    _Kind.publisher => _publishers,
+  };
 
   List<FacetItem> get _visible {
     final q = _query.toLowerCase();
     final items = _current
         .where((f) => q.isEmpty || f.name.toLowerCase().contains(q))
         .toList(growable: false);
-    items.sort((a, b) => _desc ? b.count.compareTo(a.count) : a.count.compareTo(b.count));
+    items.sort(
+      (a, b) => _desc ? b.count.compareTo(a.count) : a.count.compareTo(b.count),
+    );
     return items;
   }
 
@@ -109,8 +113,10 @@ class _MetadataManagePageState extends State<MetadataManagePage> {
     return Scaffold(
       appBar: AppBar(
         titleSpacing: 4,
-        title: const Text('标签 / 分类 / 原作',
-            style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
+        title: const Text(
+          '标签 / 分类 / 原作',
+          style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
+        ),
         actions: <Widget>[
           TextButton.icon(
             onPressed: _admin ? () => _create() : null,
@@ -125,15 +131,15 @@ class _MetadataManagePageState extends State<MetadataManagePage> {
         child: _loading
             ? const Center(child: CircularProgressIndicator(strokeWidth: 2))
             : _error != null
-                ? ListView(
-                    padding: const EdgeInsets.fromLTRB(24, 48, 24, 24),
-                    children: <Widget>[
-                      ErrorBanner(_error!),
-                      const SizedBox(height: 16),
-                      PrimaryButton(label: '重试', onPressed: _load),
-                    ],
-                  )
-                : _buildBody(c),
+            ? ListView(
+                padding: const EdgeInsets.fromLTRB(24, 48, 24, 24),
+                children: <Widget>[
+                  ErrorBanner(_error!),
+                  const SizedBox(height: 16),
+                  PrimaryButton(label: '重试', onPressed: _load),
+                ],
+              )
+            : _buildBody(c),
       ),
     );
   }
@@ -167,13 +173,18 @@ class _MetadataManagePageState extends State<MetadataManagePage> {
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: <Widget>[
-            Text('${_visible.length} 项', style: TextStyle(fontSize: 12, color: c.sub)),
+            Text(
+              '${_visible.length} 项',
+              style: TextStyle(fontSize: 12, color: c.sub),
+            ),
             InkWell(
               onTap: () => setState(() => _desc = !_desc),
               child: Row(
                 children: <Widget>[
-                  Text(_desc ? '按数量倒序' : '按数量正序',
-                      style: TextStyle(fontSize: 12, color: c.accent)),
+                  Text(
+                    _desc ? '按数量倒序' : '按数量正序',
+                    style: TextStyle(fontSize: 12, color: c.accent),
+                  ),
                   const Icon(Icons.swap_vert, size: 16),
                 ],
               ),
@@ -186,16 +197,19 @@ class _MetadataManagePageState extends State<MetadataManagePage> {
             padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(
               color: c.fill,
-              borderRadius: BorderRadius.circular(10),
+              borderRadius: BorderRadius.circular(8),
             ),
-            child: Text('当前账号不是管理员，只能查看词条；新建 / 改名 / 合并 / 删除需要管理员权限。',
-                style: TextStyle(fontSize: 12, color: c.sub, height: 1.6)),
+            child: Text(
+              '当前账号不是管理员，只能查看词条；新建 / 改名 / 合并 / 删除需要管理员权限。',
+              style: TextStyle(fontSize: 12, color: c.sub, height: 1.6),
+            ),
           ),
         Container(
           decoration: BoxDecoration(
             color: c.card,
             borderRadius: BorderRadius.circular(12),
             border: Border.all(color: c.line),
+            boxShadow: c.cardShadow,
           ),
           child: _visible.isEmpty
               ? Padding(
@@ -223,15 +237,24 @@ class _MetadataManagePageState extends State<MetadataManagePage> {
         if (_visible.length > 300)
           Padding(
             padding: const EdgeInsets.only(top: 8),
-            child: Text('仅显示前 300 项，用上方搜索框定位',
-                textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 11.5, color: c.muted)),
+            child: Text(
+              '仅显示前 300 项，用上方搜索框定位',
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 11.5, color: c.muted),
+            ),
           ),
         const SizedBox(height: 20),
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: <Widget>[
-            Text('批量工具', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: c.ink)),
+            Text(
+              '批量工具',
+              style: TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w600,
+                color: c.ink,
+              ),
+            ),
             Text('仅管理员', style: TextStyle(fontSize: 11.5, color: c.muted)),
           ],
         ),
@@ -241,6 +264,7 @@ class _MetadataManagePageState extends State<MetadataManagePage> {
             color: c.card,
             borderRadius: BorderRadius.circular(12),
             border: Border.all(color: c.line),
+            boxShadow: c.cardShadow,
           ),
           child: Column(
             children: <Widget>[
@@ -261,7 +285,8 @@ class _MetadataManagePageState extends State<MetadataManagePage> {
               _ToolRow(
                 icon: Icons.cleaning_services_outlined,
                 title: '清理未使用项',
-                hint: '删除 ${_current.where((f) => f.count == 0).length} 个 0 引用的词条',
+                hint:
+                    '删除 ${_current.where((f) => f.count == 0).length} 个 0 引用的词条',
                 colors: c,
                 onTap: _admin ? _cleanUnused : null,
               ),
@@ -297,43 +322,44 @@ class _MetadataManagePageState extends State<MetadataManagePage> {
   }
 
   Widget _infoCard(AppColors c) => Container(
-        padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
-        decoration: BoxDecoration(
-          color: c.card,
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: c.accent.withValues(alpha: 0.25)),
-          gradient: LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: <Color>[
-              c.accent.withValues(alpha: c.dark ? 0.07 : 0.045),
-              c.card,
-            ],
-            stops: const <double>[0, 0.72],
+    padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
+    decoration: BoxDecoration(
+      color: c.card,
+      borderRadius: BorderRadius.circular(12),
+      border: Border.all(color: c.accent.withValues(alpha: 0.25)),
+      boxShadow: c.cardShadow,
+      gradient: LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        colors: <Color>[
+          c.accent.withValues(alpha: c.dark ? 0.07 : 0.045),
+          c.card,
+        ],
+        stops: const <double>[0, 0.72],
+      ),
+    ),
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        Container(
+          width: 30,
+          height: 30,
+          decoration: BoxDecoration(
+            color: c.accentWash,
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: Icon(Icons.sell_outlined, size: 18, color: c.accent),
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Text(
+            '三类实体都在这里管理：分类（Comic.genre）· 标签（Tag 表）· 原作（Comic.publisher）。改名 / 合并会批量刷新已引用书籍，全部在 App 内完成。',
+            style: TextStyle(fontSize: 11.5, color: c.text2, height: 1.65),
           ),
         ),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: <Widget>[
-            Container(
-              width: 30,
-              height: 30,
-              decoration: BoxDecoration(
-                color: c.accentWash,
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: Icon(Icons.sell_outlined, size: 18, color: c.accent),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Text(
-                '三类实体都在这里管理：分类（Comic.genre）· 标签（Tag 表）· 原作（Comic.publisher）。改名 / 合并会批量刷新已引用书籍，全部在 App 内完成。',
-                style: TextStyle(fontSize: 11.5, color: c.text2, height: 1.65),
-              ),
-            ),
-          ],
-        ),
-      );
+      ],
+    ),
+  );
 
   Widget _kindChip(_Kind k, AppColors c) {
     final active = k == _kind;
@@ -349,25 +375,35 @@ class _MetadataManagePageState extends State<MetadataManagePage> {
     };
     return InkWell(
       onTap: () => setState(() => _kind = k),
-      borderRadius: BorderRadius.circular(9),
+      borderRadius: BorderRadius.circular(8),
       child: Container(
         height: 38,
         alignment: Alignment.center,
         decoration: BoxDecoration(
           color: active ? c.accentWash : c.fill,
-          borderRadius: BorderRadius.circular(9),
-          border: Border.all(color: active ? c.accent.withValues(alpha: 0.35) : c.line),
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(
+            color: active ? c.accent.withValues(alpha: 0.35) : c.line,
+          ),
         ),
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: <Widget>[
-            Text(label,
-                style: TextStyle(
-                    fontSize: 12.5,
-                    fontWeight: active ? FontWeight.w600 : FontWeight.w400,
-                    color: active ? c.accentDeep : c.text2)),
-            Text('${items.length}',
-                style: TextStyle(fontSize: 9.5, color: active ? c.accent : c.muted)),
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: active ? FontWeight.w600 : FontWeight.w400,
+                color: active ? c.accentDeep : c.text2,
+              ),
+            ),
+            Text(
+              '${items.length}',
+              style: TextStyle(
+                fontSize: 9.5,
+                color: active ? c.accent : c.muted,
+              ),
+            ),
           ],
         ),
       ),
@@ -383,7 +419,7 @@ class _MetadataManagePageState extends State<MetadataManagePage> {
       isScrollControlled: true,
       backgroundColor: c.card,
       shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
       ),
       builder: (sheetContext) => SafeArea(
         child: Padding(
@@ -398,21 +434,31 @@ class _MetadataManagePageState extends State<MetadataManagePage> {
                   height: 4,
                   decoration: BoxDecoration(
                     color: c.line,
-                    borderRadius: BorderRadius.circular(2),
+                    borderRadius: BorderRadius.circular(4),
                   ),
                 ),
               ),
               const SizedBox(height: 14),
-              Text(item.name,
-                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: c.ink)),
+              Text(
+                item.name,
+                style: TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w600,
+                  color: c.ink,
+                ),
+              ),
               const SizedBox(height: 4),
-              Text('$_kindLabel · ${item.count} 本引用',
-                  style: TextStyle(fontSize: 11.5, color: c.sub)),
+              Text(
+                '$_kindLabel · ${item.count} 本引用',
+                style: TextStyle(fontSize: 11.5, color: c.sub),
+              ),
               const SizedBox(height: 12),
               _SheetAction(
                 icon: Icons.edit_outlined,
                 label: '重命名',
-                hint: _kind == _Kind.category ? '批量同步已引用书籍的分类' : '批量同步已引用书籍的对应字段',
+                hint: _kind == _Kind.category
+                    ? '批量同步已引用书籍的分类'
+                    : '批量同步已引用书籍的对应字段',
                 colors: c,
                 onTap: () {
                   Navigator.pop(sheetContext);
@@ -465,10 +511,10 @@ class _MetadataManagePageState extends State<MetadataManagePage> {
   }
 
   String get _kindLabel => switch (_kind) {
-        _Kind.category => '分类',
-        _Kind.tag => '标签',
-        _Kind.publisher => '原作',
-      };
+    _Kind.category => '分类',
+    _Kind.tag => '标签',
+    _Kind.publisher => '原作',
+  };
 
   Future<void> _rename(FacetItem item) async {
     final value = await _askText(
@@ -492,7 +538,14 @@ class _MetadataManagePageState extends State<MetadataManagePage> {
   }
 
   Future<void> _pickColor(FacetItem item) async {
-    const colors = <String>['default', '#4F46E5', '#0E9F6E', '#F59E0B', '#EF4444', '#8B5CF6'];
+    const colors = <String>[
+      'default',
+      '#4F46E5',
+      '#0E9F6E',
+      '#F59E0B',
+      '#EF4444',
+      '#8B5CF6',
+    ];
     final value = await showDialog<String>(
       context: context,
       builder: (dialogContext) => SimpleDialog(
@@ -507,7 +560,9 @@ class _MetadataManagePageState extends State<MetadataManagePage> {
                     width: 16,
                     height: 16,
                     decoration: BoxDecoration(
-                      color: color == 'default' ? Colors.grey : _hexColor(color),
+                      color: color == 'default'
+                          ? Colors.grey
+                          : _hexColor(color),
                       shape: BoxShape.circle,
                     ),
                   ),
@@ -612,13 +667,14 @@ class _MetadataManagePageState extends State<MetadataManagePage> {
             Future<void> search() async {
               try {
                 final page = await SessionScope.of(context).api.comics(
-                      page: 1,
-                      pageSize: 30,
-                      search: controller.text.trim(),
-                    );
+                  page: 1,
+                  pageSize: 30,
+                  search: controller.text.trim(),
+                );
                 if (context.mounted) setState(() => results = page.items);
               } on ApiException {
-                if (context.mounted) setState(() => results = const <ComicBrief>[]);
+                if (context.mounted)
+                  setState(() => results = const <ComicBrief>[]);
               }
             }
 
@@ -630,8 +686,14 @@ class _MetadataManagePageState extends State<MetadataManagePage> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: <Widget>[
-                      Text('选择一本书来关联',
-                          style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: c.ink)),
+                      Text(
+                        '选择一本书来关联',
+                        style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w600,
+                          color: c.ink,
+                        ),
+                      ),
                       const SizedBox(height: 10),
                       TextField(
                         controller: controller,
@@ -679,10 +741,15 @@ class _MetadataManagePageState extends State<MetadataManagePage> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: <Widget>[
-              const Text('按站点配置批量刷标签名，目标已存在时会自动合并：',
-                  style: TextStyle(fontSize: 12.5)),
+              const Text(
+                '按站点配置批量刷标签名，目标已存在时会自动合并：',
+                style: TextStyle(fontSize: 12.5),
+              ),
               const SizedBox(height: 12),
-              for (final option in <String, String>{'t2s': '繁 → 简', 's2t': '简 → 繁'}.entries)
+              for (final option in <String, String>{
+                't2s': '繁 → 简',
+                's2t': '简 → 繁',
+              }.entries)
                 RadioMenuable<String>(
                   value: option.key,
                   groupValue: mode,
@@ -693,18 +760,22 @@ class _MetadataManagePageState extends State<MetadataManagePage> {
           ),
           actions: <Widget>[
             TextButton(
-                onPressed: () => Navigator.pop(dialogContext, false),
-                child: const Text('取消')),
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('取消'),
+            ),
             FilledButton(
-                onPressed: () => Navigator.pop(dialogContext, true),
-                child: const Text('开始')),
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text('开始'),
+            ),
           ],
         ),
       ),
     );
     if (ok != true) return;
-    await _run(() => SessionScope.of(context).api.convertTagScript(mode),
-        success: '繁简统一完成，统计已刷新');
+    await _run(
+      () => SessionScope.of(context).api.convertTagScript(mode),
+      success: '繁简统一完成，统计已刷新',
+    );
   }
 
   Future<void> _mergeDuplicate() async {
@@ -762,9 +833,14 @@ class _MetadataManagePageState extends State<MetadataManagePage> {
           content: Column(
             mainAxisSize: MainAxisSize.min,
             children: <Widget>[
-              LinearProgressIndicator(value: unused.isEmpty ? 1 : value / unused.length),
+              LinearProgressIndicator(
+                value: unused.isEmpty ? 1 : value / unused.length,
+              ),
               const SizedBox(height: 10),
-              Text('$value / ${unused.length}', style: const TextStyle(fontSize: 12)),
+              Text(
+                '$value / ${unused.length}',
+                style: const TextStyle(fontSize: 12),
+              ),
             ],
           ),
           actions: <Widget>[
@@ -804,9 +880,11 @@ class _MetadataManagePageState extends State<MetadataManagePage> {
     progress.dispose();
     cancelled.dispose();
     if (mounted) {
-      _toast(wasCancelled
-          ? '已停止，完成 $done 项'
-          : '清理完成：${done - failed} 项，失败 $failed 项');
+      _toast(
+        wasCancelled
+            ? '已停止，完成 $done 项'
+            : '清理完成：${done - failed} 项，失败 $failed 项',
+      );
       _load();
     }
   }
@@ -821,44 +899,52 @@ class _MetadataManagePageState extends State<MetadataManagePage> {
           builder: (context, setState) {
             final candidates = _current
                 .where((f) => f.name != exclude)
-                .where((f) => f.name.toLowerCase().contains(controller.text.toLowerCase()))
+                .where(
+                  (f) => f.name.toLowerCase().contains(
+                    controller.text.toLowerCase(),
+                  ),
+                )
                 .take(50)
                 .toList();
             return AlertDialog(
-            title: const Text('选择主项'),
-            content: SizedBox(
-              height: 360,
-              child: Column(
-                children: <Widget>[
-                  TextField(
-                    controller: controller,
-                    decoration: appInputDecoration(context, hint: '搜索目标词条'),
-                    onChanged: (_) => setState(() {}),
-                  ),
-                  const SizedBox(height: 8),
-                  Expanded(
-                    child: ListView.builder(
-                      itemCount: candidates.length,
-                      itemBuilder: (_, i) => ListTile(
-                        dense: true,
-                        title: Text(candidates[i].name, maxLines: 1),
-                        subtitle: Text('${candidates[i].count} 本',
-                            style: TextStyle(fontSize: 11, color: c.sub)),
-                        onTap: () => Navigator.pop(dialogContext, candidates[i].name),
+              title: const Text('选择主项'),
+              content: SizedBox(
+                height: 360,
+                child: Column(
+                  children: <Widget>[
+                    TextField(
+                      controller: controller,
+                      decoration: appInputDecoration(context, hint: '搜索目标词条'),
+                      onChanged: (_) => setState(() {}),
+                    ),
+                    const SizedBox(height: 8),
+                    Expanded(
+                      child: ListView.builder(
+                        itemCount: candidates.length,
+                        itemBuilder: (_, i) => ListTile(
+                          dense: true,
+                          title: Text(candidates[i].name, maxLines: 1),
+                          subtitle: Text(
+                            '${candidates[i].count} 本',
+                            style: TextStyle(fontSize: 11, color: c.sub),
+                          ),
+                          onTap: () =>
+                              Navigator.pop(dialogContext, candidates[i].name),
+                        ),
                       ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
-            ),
-            actions: <Widget>[
-              TextButton(
+              actions: <Widget>[
+                TextButton(
                   onPressed: () => Navigator.pop(dialogContext),
-                  child: const Text('取消')),
-            ],
-          );
-        },
-      );
+                  child: const Text('取消'),
+                ),
+              ],
+            );
+          },
+        );
       },
     );
   }
@@ -878,14 +964,17 @@ class _MetadataManagePageState extends State<MetadataManagePage> {
           controller: controller,
           autofocus: true,
           decoration: appInputDecoration(context, hint: hint),
-          onSubmitted: (_) => Navigator.pop(dialogContext, controller.text.trim()),
+          onSubmitted: (_) =>
+              Navigator.pop(dialogContext, controller.text.trim()),
         ),
         actions: <Widget>[
           TextButton(
-              onPressed: () => Navigator.pop(dialogContext),
-              child: const Text('取消')),
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('取消'),
+          ),
           FilledButton(
-            onPressed: () => Navigator.pop(dialogContext, controller.text.trim()),
+            onPressed: () =>
+                Navigator.pop(dialogContext, controller.text.trim()),
             child: Text(action),
           ),
         ],
@@ -893,18 +982,26 @@ class _MetadataManagePageState extends State<MetadataManagePage> {
     );
   }
 
-  Future<bool> _confirm(String title, String body,
-      {required String action, bool danger = false}) async {
+  Future<bool> _confirm(
+    String title,
+    String body, {
+    required String action,
+    bool danger = false,
+  }) async {
     final c = context.colors;
     return await showDialog<bool>(
           context: context,
           builder: (dialogContext) => AlertDialog(
             title: Text(title, style: TextStyle(fontSize: 15, color: c.ink)),
-            content: Text(body, style: TextStyle(fontSize: 12.5, color: c.sub, height: 1.6)),
+            content: Text(
+              body,
+              style: TextStyle(fontSize: 12.5, color: c.sub, height: 1.6),
+            ),
             actions: <Widget>[
               TextButton(
-                  onPressed: () => Navigator.pop(dialogContext, false),
-                  child: const Text('取消')),
+                onPressed: () => Navigator.pop(dialogContext, false),
+                child: const Text('取消'),
+              ),
               FilledButton(
                 style: FilledButton.styleFrom(
                   backgroundColor: danger ? const Color(0xFFD9455F) : c.accent,
@@ -918,7 +1015,10 @@ class _MetadataManagePageState extends State<MetadataManagePage> {
         false;
   }
 
-  Future<void> _run(Future<void> Function() action, {required String success}) async {
+  Future<void> _run(
+    Future<void> Function() action, {
+    required String success,
+  }) async {
     try {
       await action();
       if (!mounted) return;
@@ -938,11 +1038,13 @@ class _MetadataManagePageState extends State<MetadataManagePage> {
     if (!mounted) return;
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(
-        content: Text(msg),
-        behavior: SnackBarBehavior.floating,
-        duration: const Duration(milliseconds: 2000),
-      ));
+      ..showSnackBar(
+        SnackBar(
+          content: Text(msg),
+          behavior: SnackBarBehavior.floating,
+          duration: const Duration(milliseconds: 2000),
+        ),
+      );
   }
 
   static Color _hexColor(String value) {
@@ -977,7 +1079,9 @@ class _FacetRow extends StatelessWidget {
         decoration: BoxDecoration(
           border: last
               ? null
-              : Border(bottom: BorderSide(color: c.line.withValues(alpha: 0.7))),
+              : Border(
+                  bottom: BorderSide(color: c.line.withValues(alpha: 0.7)),
+                ),
         ),
         child: Row(
           children: <Widget>[
@@ -993,7 +1097,8 @@ class _FacetRow extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 10),
-            ] else if (kind == _Kind.category && item.icon.isNotEmpty) ...<Widget>[
+            ] else if (kind == _Kind.category &&
+                item.icon.isNotEmpty) ...<Widget>[
               Text(item.icon, style: const TextStyle(fontSize: 15)),
               const SizedBox(width: 10),
             ],
@@ -1006,7 +1111,10 @@ class _FacetRow extends StatelessWidget {
               ),
             ),
             const SizedBox(width: 8),
-            Text('${item.count} 本', style: TextStyle(fontSize: 11.5, color: c.sub)),
+            Text(
+              '${item.count} 本',
+              style: TextStyle(fontSize: 11.5, color: c.sub),
+            ),
             const SizedBox(width: 4),
             Icon(Icons.more_vert, size: 16, color: c.muted),
           ],
@@ -1046,10 +1154,13 @@ class _ToolRow extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: <Widget>[
-                  Text(title,
-                      style: TextStyle(
-                          fontSize: 13,
-                          color: onTap == null ? c.muted : c.ink)),
+                  Text(
+                    title,
+                    style: TextStyle(
+                      fontSize: 13,
+                      color: onTap == null ? c.muted : c.ink,
+                    ),
+                  ),
                   const SizedBox(height: 3),
                   Text(hint, style: TextStyle(fontSize: 11, color: c.sub)),
                 ],
@@ -1098,10 +1209,13 @@ class _SheetAction extends StatelessWidget {
                 children: <Widget>[
                   Text(label, style: TextStyle(fontSize: 13, color: color)),
                   const SizedBox(height: 2),
-                  Text(hint,
-                      style: TextStyle(
-                          fontSize: 10.5,
-                          color: danger ? color.withValues(alpha: 0.75) : c.sub)),
+                  Text(
+                    hint,
+                    style: TextStyle(
+                      fontSize: 10.5,
+                      color: danger ? color.withValues(alpha: 0.75) : c.sub,
+                    ),
+                  ),
                 ],
               ),
             ),
@@ -1129,38 +1243,38 @@ class RadioMenuable<T> extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => InkWell(
-        onTap: () => onChanged(value),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 6),
-          child: Row(
-            children: <Widget>[
-              Container(
-                width: 18,
-                height: 18,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  border: Border.all(
-                    color: value == groupValue ? Colors.indigo : Colors.grey,
-                    width: 2,
-                  ),
-                ),
-                child: value == groupValue
-                    ? Center(
-                        child: Container(
-                          width: 8,
-                          height: 8,
-                          decoration: const BoxDecoration(
-                            color: Colors.indigo,
-                            shape: BoxShape.circle,
-                          ),
-                        ),
-                      )
-                    : null,
+    onTap: () => onChanged(value),
+    child: Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Row(
+        children: <Widget>[
+          Container(
+            width: 18,
+            height: 18,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              border: Border.all(
+                color: value == groupValue ? Colors.indigo : Colors.grey,
+                width: 2,
               ),
-              const SizedBox(width: 10),
-              Text(label, style: const TextStyle(fontSize: 13)),
-            ],
+            ),
+            child: value == groupValue
+                ? Center(
+                    child: Container(
+                      width: 8,
+                      height: 8,
+                      decoration: const BoxDecoration(
+                        color: Colors.indigo,
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                  )
+                : null,
           ),
-        ),
-      );
+          const SizedBox(width: 10),
+          Text(label, style: const TextStyle(fontSize: 13)),
+        ],
+      ),
+    ),
+  );
 }

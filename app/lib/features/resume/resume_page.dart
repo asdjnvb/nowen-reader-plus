@@ -62,9 +62,13 @@ class _ResumePageState extends State<ResumePage> {
     if (book.isNovel) {
       final chapter = book.lastReadPage ?? 0;
       final ratio = (book.positionRatio ?? 0).clamp(0.0, 1.0);
-      context.pushReplacement('/read-novel/$id?title=$title&chapter=$chapter&ratio=$ratio');
+      context.pushReplacement(
+        '/read-novel/$id?title=$title&chapter=$chapter&ratio=$ratio',
+      );
     } else {
-      context.pushReplacement('/read/$id?title=$title&page=${book.lastReadPage ?? 0}');
+      context.pushReplacement(
+        '/read/$id?title=$title&page=${book.lastReadPage ?? 0}',
+      );
     }
   }
 
@@ -81,10 +85,16 @@ class _ResumePageState extends State<ResumePage> {
               SizedBox(
                 width: 22,
                 height: 22,
-                child: CircularProgressIndicator(strokeWidth: 2, color: scheme.primary),
+                child: CircularProgressIndicator(
+                  strokeWidth: 2,
+                  color: scheme.primary,
+                ),
               )
             else
-              Text(_error!, style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant)),
+              Text(
+                _error!,
+                style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant),
+              ),
             const SizedBox(height: 16),
             GestureDetector(
               onTap: () => context.go('/library'),

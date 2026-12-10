@@ -118,8 +118,14 @@ class _SourcesPageState extends State<SourcesPage> {
         title: const Text('删除书源'),
         content: Text('确定删除「${s.name}」？此操作不可撤销。'),
         actions: <Widget>[
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('取消')),
-          TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('删除')),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('取消'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('删除'),
+          ),
         ],
       ),
     );
@@ -139,9 +145,7 @@ class _SourcesPageState extends State<SourcesPage> {
   Future<void> _import() async {
     final text = await Navigator.push<String>(
       context,
-      MaterialPageRoute<String>(
-        builder: (_) => const _ImportPage(),
-      ),
+      MaterialPageRoute<String>(builder: (_) => const _ImportPage()),
     );
     if (text == null || text.trim().isEmpty) return;
     setState(() => _busy = true);
@@ -163,8 +167,14 @@ class _SourcesPageState extends State<SourcesPage> {
         title: const Text('清空在线缓存'),
         content: const Text('清除已缓存的在线章节、目录和图片，下次阅读会重新从书源抓取。'),
         actions: <Widget>[
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('取消')),
-          TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('清空')),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('取消'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('清空'),
+          ),
         ],
       ),
     );
@@ -202,10 +212,12 @@ class _SourcesPageState extends State<SourcesPage> {
     final q = _query.trim().toLowerCase();
     if (q.isNotEmpty) {
       list = list
-          .where((s) =>
-              s.name.toLowerCase().contains(q) ||
-              s.baseUrl.toLowerCase().contains(q) ||
-              s.group.toLowerCase().contains(q))
+          .where(
+            (s) =>
+                s.name.toLowerCase().contains(q) ||
+                s.baseUrl.toLowerCase().contains(q) ||
+                s.group.toLowerCase().contains(q),
+          )
           .toList(growable: false);
     }
     return list;
@@ -239,7 +251,14 @@ class _SourcesPageState extends State<SourcesPage> {
                   icon: Icon(Icons.arrow_back_ios_new, size: 19, color: c.ink),
                   onPressed: () => context.pop(),
                 ),
-                title: Text('在线书源', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600, color: c.ink)),
+                title: Text(
+                  '在线书源',
+                  style: TextStyle(
+                    fontSize: 17,
+                    fontWeight: FontWeight.w600,
+                    color: c.ink,
+                  ),
+                ),
                 actions: <Widget>[
                   IconButton(
                     icon: Icon(Icons.add, color: c.accent),
@@ -252,11 +271,32 @@ class _SourcesPageState extends State<SourcesPage> {
                     padding: const EdgeInsets.fromLTRB(20, 78, 20, 0),
                     child: Row(
                       children: <Widget>[
-                        Expanded(child: _StatTile(label: '书源总数', value: '${_all.length}', color: c.accent, c: c)),
+                        Expanded(
+                          child: _StatTile(
+                            label: '书源总数',
+                            value: '${_all.length}',
+                            color: c.accent,
+                            c: c,
+                          ),
+                        ),
                         const SizedBox(width: 10),
-                        Expanded(child: _StatTile(label: '启用中', value: '$_enabledCount', color: const Color(0xFF10B981), c: c)),
+                        Expanded(
+                          child: _StatTile(
+                            label: '启用中',
+                            value: '$_enabledCount',
+                            color: const Color(0xFF10B981),
+                            c: c,
+                          ),
+                        ),
                         const SizedBox(width: 10),
-                        Expanded(child: _StatTile(label: '分组', value: '${_groups.length}', color: const Color(0xFFF59E0B), c: c)),
+                        Expanded(
+                          child: _StatTile(
+                            label: '分组',
+                            value: '${_groups.length}',
+                            color: const Color(0xFFF59E0B),
+                            c: c,
+                          ),
+                        ),
                       ],
                     ),
                   ),
@@ -265,7 +305,9 @@ class _SourcesPageState extends State<SourcesPage> {
               if (_loading)
                 const SliverFillRemaining(
                   hasScrollBody: false,
-                  child: Center(child: CircularProgressIndicator(strokeWidth: 2)),
+                  child: Center(
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
                 )
               else if (_error != null)
                 SliverFillRemaining(
@@ -291,10 +333,16 @@ class _SourcesPageState extends State<SourcesPage> {
                       decoration: InputDecoration(
                         hintText: '搜索书源名称 / 网址 / 分组',
                         hintStyle: TextStyle(fontSize: 13, color: c.muted),
-                        prefixIcon: Icon(Icons.search, size: 18, color: c.muted),
+                        prefixIcon: Icon(
+                          Icons.search,
+                          size: 18,
+                          color: c.muted,
+                        ),
                         filled: true,
                         fillColor: c.card,
-                        contentPadding: const EdgeInsets.symmetric(vertical: 10),
+                        contentPadding: const EdgeInsets.symmetric(
+                          vertical: 10,
+                        ),
                         border: OutlineInputBorder(
                           borderRadius: BorderRadius.circular(12),
                           borderSide: BorderSide(color: c.line),
@@ -315,12 +363,37 @@ class _SourcesPageState extends State<SourcesPage> {
                       scrollDirection: Axis.horizontal,
                       padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
                       children: <Widget>[
-                        _FilterChip(label: '全部 ${_all.length}', active: _filter == '', c: c, onTap: () => setState(() => _filter = '')),
-                        _FilterChip(label: '启用 $_enabledCount', active: _filter == '__enabled', c: c, onTap: () => setState(() => _filter = '__enabled')),
-                        _FilterChip(label: '停用 ${_all.length - _enabledCount}', active: _filter == '__disabled', c: c, onTap: () => setState(() => _filter = '__disabled')),
-                        _FilterChip(label: '异常', active: _filter == '__failed', c: c, onTap: () => setState(() => _filter = '__failed')),
+                        _FilterChip(
+                          label: '全部 ${_all.length}',
+                          active: _filter == '',
+                          c: c,
+                          onTap: () => setState(() => _filter = ''),
+                        ),
+                        _FilterChip(
+                          label: '启用 $_enabledCount',
+                          active: _filter == '__enabled',
+                          c: c,
+                          onTap: () => setState(() => _filter = '__enabled'),
+                        ),
+                        _FilterChip(
+                          label: '停用 ${_all.length - _enabledCount}',
+                          active: _filter == '__disabled',
+                          c: c,
+                          onTap: () => setState(() => _filter = '__disabled'),
+                        ),
+                        _FilterChip(
+                          label: '异常',
+                          active: _filter == '__failed',
+                          c: c,
+                          onTap: () => setState(() => _filter = '__failed'),
+                        ),
                         for (final g in _groups)
-                          _FilterChip(label: '${g.name} ${g.count}', active: _filter == g.name, c: c, onTap: () => setState(() => _filter = g.name)),
+                          _FilterChip(
+                            label: '${g.name} ${g.count}',
+                            active: _filter == g.name,
+                            c: c,
+                            onTap: () => setState(() => _filter = g.name),
+                          ),
                       ],
                     ),
                   ),
@@ -330,19 +403,27 @@ class _SourcesPageState extends State<SourcesPage> {
                     padding: const EdgeInsets.fromLTRB(20, 6, 20, 4),
                     child: Row(
                       children: <Widget>[
-                        Text('显示 ${_visible.length} 个书源', style: TextStyle(fontSize: 12, color: c.sub)),
+                        Text(
+                          '显示 ${_visible.length} 个书源',
+                          style: TextStyle(fontSize: 12, color: c.sub),
+                        ),
                         const Spacer(),
                         GestureDetector(
                           onTap: () => setState(() => _showAdult = !_showAdult),
                           child: Row(
                             children: <Widget>[
                               Icon(
-                                _showAdult ? Icons.visibility : Icons.visibility_off,
+                                _showAdult
+                                    ? Icons.visibility
+                                    : Icons.visibility_off,
                                 size: 14,
                                 color: c.sub,
                               ),
                               const SizedBox(width: 4),
-                              Text(_showAdult ? '含成人源' : '隐藏成人源', style: TextStyle(fontSize: 12, color: c.sub)),
+                              Text(
+                                _showAdult ? '含成人源' : '隐藏成人源',
+                                style: TextStyle(fontSize: 12, color: c.sub),
+                              ),
                             ],
                           ),
                         ),
@@ -354,7 +435,10 @@ class _SourcesPageState extends State<SourcesPage> {
                   SliverFillRemaining(
                     hasScrollBody: false,
                     child: Center(
-                      child: Text('没有符合条件的书源', style: TextStyle(fontSize: 13, color: c.muted)),
+                      child: Text(
+                        '没有符合条件的书源',
+                        style: TextStyle(fontSize: 13, color: c.muted),
+                      ),
                     ),
                   )
                 else
@@ -371,7 +455,10 @@ class _SourcesPageState extends State<SourcesPage> {
                           final g = await Navigator.push<String>(
                             context,
                             MaterialPageRoute<String>(
-                              builder: (_) => _GroupEditPage(current: _visible[i].group, groups: _groups.map((x) => x.name).toList()),
+                              builder: (_) => _GroupEditPage(
+                                current: _visible[i].group,
+                                groups: _groups.map((x) => x.name).toList(),
+                              ),
                             ),
                           );
                           if (g == null) return;
@@ -412,12 +499,18 @@ class _SourcesPageState extends State<SourcesPage> {
               bottom: 40,
               child: Center(
                 child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 18,
+                    vertical: 10,
+                  ),
                   decoration: BoxDecoration(
                     color: c.ink.withValues(alpha: 0.9),
-                    borderRadius: BorderRadius.circular(20),
+                    borderRadius: BorderRadius.circular(24),
                   ),
-                  child: Text(_toast, style: TextStyle(fontSize: 13, color: c.bg)),
+                  child: Text(
+                    _toast,
+                    style: TextStyle(fontSize: 13, color: c.bg),
+                  ),
                 ),
               ),
             ),
@@ -428,7 +521,12 @@ class _SourcesPageState extends State<SourcesPage> {
 }
 
 class _StatTile extends StatelessWidget {
-  const _StatTile({required this.label, required this.value, required this.color, required this.c});
+  const _StatTile({
+    required this.label,
+    required this.value,
+    required this.color,
+    required this.c,
+  });
 
   final String label;
   final String value;
@@ -437,24 +535,37 @@ class _StatTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Container(
-        padding: const EdgeInsets.symmetric(vertical: 12),
-        decoration: BoxDecoration(
-          color: c.card,
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: c.line),
+    padding: const EdgeInsets.symmetric(vertical: 12),
+    decoration: BoxDecoration(
+      color: c.card,
+      borderRadius: BorderRadius.circular(12),
+      border: Border.all(color: c.line),
+      boxShadow: c.cardShadow,
+    ),
+    child: Column(
+      children: <Widget>[
+        Text(
+          value,
+          style: TextStyle(
+            fontSize: 20,
+            fontWeight: FontWeight.w700,
+            color: color,
+          ),
         ),
-        child: Column(
-          children: <Widget>[
-            Text(value, style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700, color: color)),
-            const SizedBox(height: 2),
-            Text(label, style: TextStyle(fontSize: 11, color: c.sub)),
-          ],
-        ),
-      );
+        const SizedBox(height: 2),
+        Text(label, style: TextStyle(fontSize: 11, color: c.sub)),
+      ],
+    ),
+  );
 }
 
 class _FilterChip extends StatelessWidget {
-  const _FilterChip({required this.label, required this.active, required this.c, required this.onTap});
+  const _FilterChip({
+    required this.label,
+    required this.active,
+    required this.c,
+    required this.onTap,
+  });
 
   final String label;
   final bool active;
@@ -463,23 +574,26 @@ class _FilterChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.only(right: 8),
-        child: GestureDetector(
-          onTap: onTap,
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 6),
-            decoration: BoxDecoration(
-              color: active ? c.accent : c.card,
-              borderRadius: BorderRadius.circular(999),
-              border: Border.all(color: active ? c.accent : c.line),
-            ),
-            child: Text(
-              label,
-              style: TextStyle(fontSize: 12, color: active ? Colors.white : c.text2),
-            ),
+    padding: const EdgeInsets.only(right: 8),
+    child: GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 6),
+        decoration: BoxDecoration(
+          color: active ? c.accent : c.card,
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(color: active ? c.accent : c.line),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 12,
+            color: active ? Colors.white : c.text2,
           ),
         ),
-      );
+      ),
+    ),
+  );
 }
 
 class _SourceRow extends StatelessWidget {
@@ -503,110 +617,138 @@ class _SourceRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Container(
-        margin: const EdgeInsets.only(bottom: 8),
-        padding: const EdgeInsets.fromLTRB(14, 12, 12, 12),
-        decoration: BoxDecoration(
-          color: c.card,
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: c.line),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+    margin: const EdgeInsets.only(bottom: 8),
+    padding: const EdgeInsets.fromLTRB(14, 12, 12, 12),
+    decoration: BoxDecoration(
+      color: c.card,
+      borderRadius: BorderRadius.circular(12),
+      border: Border.all(color: c.line),
+      boxShadow: c.cardShadow,
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        Row(
           children: <Widget>[
-            Row(
-              children: <Widget>[
-                Container(
-                  width: 30,
-                  height: 30,
-                  decoration: BoxDecoration(
-                    color: source.enabled ? c.accentWash : c.fill,
-                    borderRadius: BorderRadius.circular(9),
-                  ),
-                  child: Icon(Icons.auto_stories_outlined,
-                      size: 16, color: source.enabled ? c.accent : c.muted),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: <Widget>[
-                      Text(
-                        source.name,
-                        style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: c.ink),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        '${source.baseUrl} · ${source.group.isEmpty ? '未分组' : source.group}',
-                        style: TextStyle(fontSize: 11, color: c.sub),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ],
-                  ),
-                ),
-                if (source.adult)
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFF43F5E).withValues(alpha: 0.12),
-                      borderRadius: BorderRadius.circular(4),
-                    ),
-                    child: Text('成人', style: TextStyle(fontSize: 10, color: const Color(0xFFF43F5E))),
-                  ),
-                const SizedBox(width: 6),
-                IgnorePointer(
-                  ignoring: busy,
-                  child: Switch(
-                    value: source.enabled,
-                    onChanged: (_) => onToggle(),
-                    activeThumbColor: c.accent,
-                  ),
-                ),
-              ],
+            Container(
+              width: 30,
+              height: 30,
+              decoration: BoxDecoration(
+                color: source.enabled ? c.accentWash : c.fill,
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Icon(
+                Icons.auto_stories_outlined,
+                size: 16,
+                color: source.enabled ? c.accent : c.muted,
+              ),
             ),
-            if (source.failures >= 3)
-              Padding(
-                padding: const EdgeInsets.only(top: 8),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Text(
+                    source.name,
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                      color: c.ink,
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    '${source.baseUrl} · ${source.group.isEmpty ? '未分组' : source.group}',
+                    style: TextStyle(fontSize: 11, color: c.sub),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ],
+              ),
+            ),
+            if (source.adult)
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFF43F5E).withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(4),
+                ),
                 child: Text(
-                  '连续失败 ${source.failures} 次 · ${source.lastError}',
-                  style: TextStyle(fontSize: 11, color: const Color(0xFFF43F5E)),
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
+                  '成人',
+                  style: TextStyle(
+                    fontSize: 10,
+                    color: const Color(0xFFF43F5E),
+                  ),
                 ),
               ),
-            const SizedBox(height: 6),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: <Widget>[
-                TextButton.icon(
-                  onPressed: busy ? null : onGroup,
-                  icon: Icon(Icons.label_outline, size: 14),
-                  label: const Text('分组'),
-                  style: TextButton.styleFrom(foregroundColor: c.sub, padding: const EdgeInsets.symmetric(horizontal: 8)),
-                ),
-                TextButton.icon(
-                  onPressed: busy ? null : onVerify,
-                  icon: Icon(Icons.fact_check_outlined, size: 14),
-                  label: const Text('校验'),
-                  style: TextButton.styleFrom(foregroundColor: c.sub, padding: const EdgeInsets.symmetric(horizontal: 8)),
-                ),
-                TextButton.icon(
-                  onPressed: busy ? null : onDelete,
-                  icon: Icon(Icons.delete_outline, size: 14),
-                  label: const Text('删除'),
-                  style: TextButton.styleFrom(foregroundColor: const Color(0xFFF43F5E), padding: const EdgeInsets.symmetric(horizontal: 8)),
-                ),
-              ],
+            const SizedBox(width: 6),
+            IgnorePointer(
+              ignoring: busy,
+              child: UiSwitch(
+                value: source.enabled,
+                onChanged: (_) => onToggle(),
+              ),
             ),
           ],
         ),
-      );
+        if (source.failures >= 3)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Text(
+              '连续失败 ${source.failures} 次 · ${source.lastError}',
+              style: TextStyle(fontSize: 11, color: const Color(0xFFF43F5E)),
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+        const SizedBox(height: 6),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.end,
+          children: <Widget>[
+            TextButton.icon(
+              onPressed: busy ? null : onGroup,
+              icon: Icon(Icons.label_outline, size: 14),
+              label: const Text('分组'),
+              style: TextButton.styleFrom(
+                foregroundColor: c.sub,
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+              ),
+            ),
+            TextButton.icon(
+              onPressed: busy ? null : onVerify,
+              icon: Icon(Icons.fact_check_outlined, size: 14),
+              label: const Text('校验'),
+              style: TextButton.styleFrom(
+                foregroundColor: c.sub,
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+              ),
+            ),
+            TextButton.icon(
+              onPressed: busy ? null : onDelete,
+              icon: Icon(Icons.delete_outline, size: 14),
+              label: const Text('删除'),
+              style: TextButton.styleFrom(
+                foregroundColor: const Color(0xFFF43F5E),
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+              ),
+            ),
+          ],
+        ),
+      ],
+    ),
+  );
 }
 
 class _CacheCard extends StatelessWidget {
-  const _CacheCard({required this.stats, required this.c, required this.busy, required this.onClear, required this.bytesLabel});
+  const _CacheCard({
+    required this.stats,
+    required this.c,
+    required this.busy,
+    required this.onClear,
+    required this.bytesLabel,
+  });
 
   final Map<String, dynamic> stats;
   final AppColors c;
@@ -622,7 +764,9 @@ class _CacheCard extends StatelessWidget {
       final m = stats[key];
       if (m is Map) {
         totalBytes += (m['bytes'] is num) ? (m['bytes'] as num).toInt() : 0;
-        totalEntries += (m['entries'] is num) ? (m['entries'] as num).toInt() : 0;
+        totalEntries += (m['entries'] is num)
+            ? (m['entries'] as num).toInt()
+            : 0;
       }
     }
     return Container(
@@ -631,6 +775,7 @@ class _CacheCard extends StatelessWidget {
         color: c.card,
         borderRadius: BorderRadius.circular(16),
         border: Border.all(color: c.line),
+        boxShadow: c.cardShadow,
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -639,19 +784,47 @@ class _CacheCard extends StatelessWidget {
             children: <Widget>[
               Icon(Icons.storage_outlined, size: 18, color: c.accent),
               const SizedBox(width: 8),
-              Text('在线缓存', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: c.ink)),
+              Text(
+                '在线缓存',
+                style: TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600,
+                  color: c.ink,
+                ),
+              ),
             ],
           ),
           const SizedBox(height: 12),
           Row(
             children: <Widget>[
-              Expanded(child: _CacheStat(label: '正文', value: bytesLabel((stats['contents'] as Map?)?['bytes']), c: c)),
-              Expanded(child: _CacheStat(label: '目录', value: bytesLabel((stats['manifests'] as Map?)?['bytes']), c: c)),
-              Expanded(child: _CacheStat(label: '图片', value: bytesLabel((stats['images'] as Map?)?['bytes']), c: c)),
+              Expanded(
+                child: _CacheStat(
+                  label: '正文',
+                  value: bytesLabel((stats['contents'] as Map?)?['bytes']),
+                  c: c,
+                ),
+              ),
+              Expanded(
+                child: _CacheStat(
+                  label: '目录',
+                  value: bytesLabel((stats['manifests'] as Map?)?['bytes']),
+                  c: c,
+                ),
+              ),
+              Expanded(
+                child: _CacheStat(
+                  label: '图片',
+                  value: bytesLabel((stats['images'] as Map?)?['bytes']),
+                  c: c,
+                ),
+              ),
             ],
           ),
           const SizedBox(height: 10),
-          Text('共 $totalEntries 条 · ${bytesLabel(totalBytes)}', style: TextStyle(fontSize: 12, color: c.sub)),
+          Text(
+            '共 $totalEntries 条 · ${bytesLabel(totalBytes)}',
+            style: TextStyle(fontSize: 12, color: c.sub),
+          ),
           const SizedBox(height: 12),
           SizedBox(
             width: double.infinity,
@@ -661,8 +834,12 @@ class _CacheCard extends StatelessWidget {
               label: const Text('清空缓存'),
               style: OutlinedButton.styleFrom(
                 foregroundColor: const Color(0xFFF43F5E),
-                side: BorderSide(color: const Color(0xFFF43F5E).withValues(alpha: 0.4)),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                side: BorderSide(
+                  color: const Color(0xFFF43F5E).withValues(alpha: 0.4),
+                ),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(8),
+                ),
               ),
             ),
           ),
@@ -681,12 +858,19 @@ class _CacheStat extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          Text(value, style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: c.ink)),
-          Text(label, style: TextStyle(fontSize: 11, color: c.sub)),
-        ],
-      );
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: <Widget>[
+      Text(
+        value,
+        style: TextStyle(
+          fontSize: 15,
+          fontWeight: FontWeight.w600,
+          color: c.ink,
+        ),
+      ),
+      Text(label, style: TextStyle(fontSize: 11, color: c.sub)),
+    ],
+  );
 }
 
 /// 粘贴书源 JSON 的页面。
@@ -718,7 +902,10 @@ class _ImportPageState extends State<_ImportPage> {
         actions: <Widget>[
           TextButton(
             onPressed: () => Navigator.pop(context, _ctrl.text),
-            child: Text('导入', style: TextStyle(color: c.accent, fontWeight: FontWeight.w600)),
+            child: Text(
+              '导入',
+              style: TextStyle(color: c.accent, fontWeight: FontWeight.w600),
+            ),
           ),
         ],
       ),
@@ -738,7 +925,11 @@ class _ImportPageState extends State<_ImportPage> {
                 maxLines: null,
                 expands: true,
                 textAlignVertical: TextAlignVertical.top,
-                style: TextStyle(fontSize: 12, fontFamily: 'monospace', color: c.ink),
+                style: TextStyle(
+                  fontSize: 12,
+                  fontFamily: 'monospace',
+                  color: c.ink,
+                ),
                 decoration: InputDecoration(
                   hintText: '[{ "bookSourceName": "...", "bookSourceUrl": "...", ... }]',
                   hintStyle: TextStyle(fontSize: 12, color: c.muted),
@@ -770,7 +961,9 @@ class _GroupEditPage extends StatefulWidget {
 }
 
 class _GroupEditPageState extends State<_GroupEditPage> {
-  late final TextEditingController _ctrl = TextEditingController(text: widget.current);
+  late final TextEditingController _ctrl = TextEditingController(
+    text: widget.current,
+  );
 
   @override
   void dispose() {
@@ -781,7 +974,9 @@ class _GroupEditPageState extends State<_GroupEditPage> {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
-    final suggestions = widget.groups.where((g) => g.isNotEmpty && g != widget.current).toList();
+    final suggestions = widget.groups
+        .where((g) => g.isNotEmpty && g != widget.current)
+        .toList();
     return Scaffold(
       backgroundColor: c.bg,
       appBar: AppBar(
@@ -791,7 +986,10 @@ class _GroupEditPageState extends State<_GroupEditPage> {
         actions: <Widget>[
           TextButton(
             onPressed: () => Navigator.pop(context, _ctrl.text.trim()),
-            child: Text('保存', style: TextStyle(color: c.accent, fontWeight: FontWeight.w600)),
+            child: Text(
+              '保存',
+              style: TextStyle(color: c.accent, fontWeight: FontWeight.w600),
+            ),
           ),
         ],
       ),
@@ -823,12 +1021,18 @@ class _GroupEditPageState extends State<_GroupEditPage> {
                   GestureDetector(
                     onTap: () => setState(() => _ctrl.text = g),
                     child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 6,
+                      ),
                       decoration: BoxDecoration(
                         color: c.fill,
                         borderRadius: BorderRadius.circular(999),
                       ),
-                      child: Text(g, style: TextStyle(fontSize: 12, color: c.text2)),
+                      child: Text(
+                        g,
+                        style: TextStyle(fontSize: 12, color: c.text2),
+                      ),
                     ),
                   ),
               ],

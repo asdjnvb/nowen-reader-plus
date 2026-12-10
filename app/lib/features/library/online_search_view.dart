@@ -123,9 +123,13 @@ class OnlineSearchViewState extends State<OnlineSearchView> {
                 description: group.description.isEmpty
                     ? _groups[i].description
                     : group.description,
-                coverUrl: group.coverUrl.isEmpty ? _groups[i].coverUrl : group.coverUrl,
+                coverUrl: group.coverUrl.isEmpty
+                    ? _groups[i].coverUrl
+                    : group.coverUrl,
                 type: group.type,
-                relevance: group.relevance.isEmpty ? _groups[i].relevance : group.relevance,
+                relevance: group.relevance.isEmpty
+                    ? _groups[i].relevance
+                    : group.relevance,
                 sources: merged.values.toList(growable: false),
               );
             } else {
@@ -232,8 +236,9 @@ class OnlineSearchViewState extends State<OnlineSearchView> {
           padding: const EdgeInsets.fromLTRB(14, 13, 14, 13),
           decoration: BoxDecoration(
             color: c.card,
-            borderRadius: BorderRadius.circular(14),
+            borderRadius: BorderRadius.circular(12),
             border: Border.all(color: c.line),
+            boxShadow: c.cardShadow,
           ),
           child: Row(
             children: <Widget>[
@@ -253,7 +258,11 @@ class OnlineSearchViewState extends State<OnlineSearchView> {
         const SizedBox(height: 22),
         Text(
           '试试这些',
-          style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: c.text2),
+          style: TextStyle(
+            fontSize: 13,
+            fontWeight: FontWeight.w600,
+            color: c.text2,
+          ),
         ),
         const SizedBox(height: 10),
         Wrap(
@@ -273,11 +282,15 @@ class OnlineSearchViewState extends State<OnlineSearchView> {
                   search(word);
                 },
                 child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 7,
+                  ),
                   decoration: BoxDecoration(
                     color: c.card,
                     borderRadius: BorderRadius.circular(999),
                     border: Border.all(color: c.line),
+                    boxShadow: c.cardShadow,
                   ),
                   child: Text(
                     word,
@@ -290,7 +303,11 @@ class OnlineSearchViewState extends State<OnlineSearchView> {
         const SizedBox(height: 22),
         Text(
           '怎么用',
-          style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: c.text2),
+          style: TextStyle(
+            fontSize: 13,
+            fontWeight: FontWeight.w600,
+            color: c.text2,
+          ),
         ),
         const SizedBox(height: 10),
         for (final tip in const <String>[
@@ -308,7 +325,10 @@ class OnlineSearchViewState extends State<OnlineSearchView> {
                   child: Container(
                     width: 5,
                     height: 5,
-                    decoration: BoxDecoration(color: c.muted, shape: BoxShape.circle),
+                    decoration: BoxDecoration(
+                      color: c.muted,
+                      shape: BoxShape.circle,
+                    ),
                   ),
                 ),
                 Expanded(
@@ -339,8 +359,9 @@ class OnlineSearchViewState extends State<OnlineSearchView> {
         padding: const EdgeInsets.all(13),
         decoration: BoxDecoration(
           color: c.card,
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: BorderRadius.circular(12),
           border: Border.all(color: c.line),
+          boxShadow: c.cardShadow,
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -348,7 +369,10 @@ class OnlineSearchViewState extends State<OnlineSearchView> {
             Container(
               width: 34,
               height: 34,
-              decoration: BoxDecoration(color: tint, borderRadius: BorderRadius.circular(10)),
+              decoration: BoxDecoration(
+                color: tint,
+                borderRadius: BorderRadius.circular(8),
+              ),
               child: Icon(icon, size: 17, color: fg),
             ),
             const SizedBox(height: 10),
@@ -356,7 +380,11 @@ class OnlineSearchViewState extends State<OnlineSearchView> {
               title,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: c.ink),
+              style: TextStyle(
+                fontSize: 13.5,
+                fontWeight: FontWeight.w600,
+                color: c.ink,
+              ),
             ),
             const SizedBox(height: 2),
             Text(
@@ -493,7 +521,10 @@ class OnlineSearchViewState extends State<OnlineSearchView> {
                 onTap: cancel,
                 behavior: HitTestBehavior.opaque,
                 child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 4,
+                    vertical: 2,
+                  ),
                   child: Text(
                     '取消',
                     style: TextStyle(
@@ -509,7 +540,10 @@ class OnlineSearchViewState extends State<OnlineSearchView> {
                 onTap: () => search(_query),
                 behavior: HitTestBehavior.opaque,
                 child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 4,
+                    vertical: 2,
+                  ),
                   child: Text(
                     '重新搜索',
                     style: TextStyle(fontSize: 12, color: c.accentDeep),
@@ -520,7 +554,7 @@ class OnlineSearchViewState extends State<OnlineSearchView> {
         ),
         const SizedBox(height: 7),
         ClipRRect(
-          borderRadius: BorderRadius.circular(2),
+          borderRadius: BorderRadius.circular(4),
           child: LinearProgressIndicator(
             minHeight: 3,
             value: _searching ? ratio : 1,
@@ -540,7 +574,11 @@ class OnlineSearchViewState extends State<OnlineSearchView> {
         const SizedBox(height: 10),
         Text(
           '没有源找到「$_query」',
-          style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: c.ink),
+          style: TextStyle(
+            fontSize: 14,
+            fontWeight: FontWeight.w600,
+            color: c.ink,
+          ),
         ),
         const SizedBox(height: 6),
         Text(
@@ -557,6 +595,7 @@ class OnlineSearchViewState extends State<OnlineSearchView> {
         color: c.card,
         borderRadius: BorderRadius.circular(12),
         border: Border.all(color: c.line),
+        boxShadow: c.cardShadow,
       ),
       child: Column(
         children: <Widget>[
@@ -602,7 +641,11 @@ class OnlineSearchViewState extends State<OnlineSearchView> {
                     Expanded(
                       child: Text(
                         f.message.isEmpty ? '没有结果' : f.message,
-                        style: TextStyle(fontSize: 11.5, color: c.muted, height: 1.5),
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          color: c.muted,
+                          height: 1.5,
+                        ),
                       ),
                     ),
                   ],
@@ -673,7 +716,11 @@ class OnlineSearchViewState extends State<OnlineSearchView> {
         const SizedBox(height: 12),
         Text(
           '读取书源失败',
-          style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: c.ink),
+          style: TextStyle(
+            fontSize: 15,
+            fontWeight: FontWeight.w600,
+            color: c.ink,
+          ),
         ),
         const SizedBox(height: 8),
         Text(
@@ -683,10 +730,7 @@ class OnlineSearchViewState extends State<OnlineSearchView> {
         const SizedBox(height: 16),
         Align(
           alignment: Alignment.centerLeft,
-          child: OutlinedButton(
-            onPressed: _boot,
-            child: const Text('重试'),
-          ),
+          child: OutlinedButton(onPressed: _boot, child: const Text('重试')),
         ),
       ],
     );
@@ -736,8 +780,8 @@ class _OnlineRow extends StatelessWidget {
     final coverUrl = raw.isEmpty
         ? ''
         : (raw.startsWith('http')
-            ? api.onlineCoverUrl(first!.instanceId, raw)
-            : api.absolute(raw));
+              ? api.onlineCoverUrl(first!.instanceId, raw)
+              : api.absolute(raw));
 
     final meta = <String>[
       if (group.author.isNotEmpty) group.author,
@@ -754,7 +798,7 @@ class _OnlineRow extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
           ClipRRect(
-            borderRadius: BorderRadius.circular(9),
+            borderRadius: BorderRadius.circular(8),
             child: SizedBox(
               width: 62,
               height: 84,
@@ -957,7 +1001,9 @@ class _AlternativePanelState extends State<_AlternativePanel> {
 
   Future<List<OnlineHit>> _load() async {
     final api = SessionScope.of(context).api;
-    final list = await api.onlineAlternatives(widget.group.sources.first.virtualId);
+    final list = await api.onlineAlternatives(
+      widget.group.sources.first.virtualId,
+    );
     // 换源列表至少要有「当前这本」可选，后端把当前源排除了
     return list;
   }
@@ -976,7 +1022,11 @@ class _AlternativePanelState extends State<_AlternativePanel> {
                 '换源 · ${widget.group.title}',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: c.sub),
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: c.sub,
+                ),
               ),
               const Spacer(),
               Text('按速度排', style: TextStyle(fontSize: 11, color: c.muted)),
@@ -994,7 +1044,10 @@ class _AlternativePanelState extends State<_AlternativePanel> {
                     SizedBox(
                       width: 14,
                       height: 14,
-                      child: CircularProgressIndicator(strokeWidth: 1.6, color: c.accent),
+                      child: CircularProgressIndicator(
+                        strokeWidth: 1.6,
+                        color: c.accent,
+                      ),
                     ),
                     const SizedBox(width: 10),
                     Text(

@@ -93,19 +93,21 @@ class _LibraryFilterPageState extends State<LibraryFilterPage> {
   /// 逐个书库取折叠后的条目数，失败就退回后端给的单本数
   Future<void> _loadLibCounts(ApiClient api, List<LibraryInfo> list) async {
     final counts = <String, int>{};
-    await Future.wait(list.map((l) async {
-      try {
-        final page = await api.comics(
-          page: 1,
-          pageSize: 1,
-          filter: _filter.copyWith(libraryIds: <String>[l.id]),
-          seriesView: true,
-        );
-        counts[l.id] = page.total;
-      } on ApiException {
-        counts[l.id] = l.comicCount ?? 0;
-      }
-    }));
+    await Future.wait(
+      list.map((l) async {
+        try {
+          final page = await api.comics(
+            page: 1,
+            pageSize: 1,
+            filter: _filter.copyWith(libraryIds: <String>[l.id]),
+            seriesView: true,
+          );
+          counts[l.id] = page.total;
+        } on ApiException {
+          counts[l.id] = l.comicCount ?? 0;
+        }
+      }),
+    );
     if (!mounted) return;
     setState(() => _libCounts = counts);
   }
@@ -117,7 +119,12 @@ class _LibraryFilterPageState extends State<LibraryFilterPage> {
     final seq = ++_seq;
     setState(() => _counting = true);
     try {
-      final page = await api.comics(page: 1, pageSize: 1, filter: _filter, seriesView: true);
+      final page = await api.comics(
+        page: 1,
+        pageSize: 1,
+        filter: _filter,
+        seriesView: true,
+      );
       if (!mounted || seq != _seq) return;
       setState(() {
         _total = page.total;
@@ -163,20 +170,33 @@ class _LibraryFilterPageState extends State<LibraryFilterPage> {
         surfaceTintColor: Colors.transparent,
         elevation: 0,
         titleSpacing: 0,
-        title: const Text('筛选', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
+        title: const Text(
+          '筛选',
+          style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
+        ),
         actions: <Widget>[
           TextButton(
-            onPressed: _selectedCount == 0 ? null : () => _update(const ComicFilter()),
+            onPressed: _selectedCount == 0
+                ? null
+                : () => _update(const ComicFilter()),
             child: Text(
               '重置',
-              style: TextStyle(fontSize: 13.5, color: _selectedCount == 0 ? c.muted : c.accent),
+              style: TextStyle(
+                fontSize: 13.5,
+                color: _selectedCount == 0 ? c.muted : c.accent,
+              ),
             ),
           ),
           const SizedBox(width: 6),
         ],
       ),
       body: _facetsLoading
-          ? Center(child: CircularProgressIndicator(strokeWidth: 2.2, color: c.accent))
+          ? Center(
+              child: CircularProgressIndicator(
+                strokeWidth: 2.2,
+                color: c.accent,
+              ),
+            )
           : ListView(
               padding: const EdgeInsets.fromLTRB(16, 6, 16, 24),
               children: <Widget>[
@@ -185,31 +205,29 @@ class _LibraryFilterPageState extends State<LibraryFilterPage> {
                   const SizedBox(height: 6),
                 ],
                 if (_libs.isNotEmpty)
-                  _section(
-                    c,
-                    '书库（${_libs.length + 1}）',
-                    <Widget>[
+                  _section(c, '书库（${_libs.length + 1}）', <Widget>[
+                    _pill(
+                      c,
+                      '全部',
+                      active: _filter.libraryIds.isEmpty,
+                      onTap: () => _update(
+                        _filter.copyWith(libraryIds: const <String>[]),
+                      ),
+                    ),
+                    for (final lib in _libs)
                       _pill(
                         c,
-                        '全部',
-                        active: _filter.libraryIds.isEmpty,
-                        onTap: () => _update(_filter.copyWith(libraryIds: const <String>[])),
+                        lib.name,
+                        count: _libCounts[lib.id] ?? lib.comicCount,
+                        // 书库可以多选，点了就加/减一个
+                        active: _filter.libraryIds.contains(lib.id),
+                        onTap: () {
+                          final next = <String>[..._filter.libraryIds];
+                          if (!next.remove(lib.id)) next.add(lib.id);
+                          _update(_filter.copyWith(libraryIds: next));
+                        },
                       ),
-                      for (final lib in _libs)
-                        _pill(
-                          c,
-                          lib.name,
-                          count: _libCounts[lib.id] ?? lib.comicCount,
-                          // 书库可以多选，点了就加/减一个
-                          active: _filter.libraryIds.contains(lib.id),
-                          onTap: () {
-                            final next = <String>[..._filter.libraryIds];
-                            if (!next.remove(lib.id)) next.add(lib.id);
-                            _update(_filter.copyWith(libraryIds: next));
-                          },
-                        ),
-                    ],
-                  ),
+                  ]),
                 _section(
                   c,
                   '分类（${_cats.length}）',
@@ -251,7 +269,9 @@ class _LibraryFilterPageState extends State<LibraryFilterPage> {
                     '收藏',
                     icon: Icons.favorite,
                     active: _filter.favoritesOnly,
-                    onTap: () => _update(_filter.copyWith(favoritesOnly: !_filter.favoritesOnly)),
+                    onTap: () => _update(
+                      _filter.copyWith(favoritesOnly: !_filter.favoritesOnly),
+                    ),
                   ),
                   // 原型 P3 是「未读 / 在读 / 已读」三档，单选
                   for (final s in ReadingStatus.values)
@@ -260,7 +280,9 @@ class _LibraryFilterPageState extends State<LibraryFilterPage> {
                       s.label,
                       active: _filter.status == s,
                       onTap: () => _update(
-                        _filter.copyWith(status: _filter.status == s ? null : s),
+                        _filter.copyWith(
+                          status: _filter.status == s ? null : s,
+                        ),
                       ),
                     ),
                 ]),
@@ -304,7 +326,9 @@ class _LibraryFilterPageState extends State<LibraryFilterPage> {
     final keyword = _tagQuery.trim().toLowerCase();
     final matched = keyword.isEmpty
         ? _tags
-        : _tags.where((t) => t.name.toLowerCase().contains(keyword)).toList(growable: false);
+        : _tags
+              .where((t) => t.name.toLowerCase().contains(keyword))
+              .toList(growable: false);
     final shown = matched.take(_tagLimit).toList(growable: false);
 
     return Padding(
@@ -312,18 +336,16 @@ class _LibraryFilterPageState extends State<LibraryFilterPage> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
-          SectionTitle(
-            '标签（${_tags.length}）',
-            padding: EdgeInsets.zero,
-          ),
+          SectionTitle('标签（${_tags.length}）', padding: EdgeInsets.zero),
           const SizedBox(height: 10),
           Container(
             height: 38,
             padding: const EdgeInsets.symmetric(horizontal: 11),
             decoration: BoxDecoration(
               color: c.card,
-              borderRadius: BorderRadius.circular(11),
+              borderRadius: BorderRadius.circular(8),
               border: Border.all(color: c.line),
+              boxShadow: c.cardShadow,
             ),
             child: Row(
               children: <Widget>[
@@ -363,11 +385,19 @@ class _LibraryFilterPageState extends State<LibraryFilterPage> {
                   onTap: () => _update(_filter.toggleTag(tag.key)),
                 ),
               if (matched.length > shown.length)
-                _pill(c, '展开全部（${matched.length}）', active: false, onTap: () => setState(() => _tagLimit += 60)),
+                _pill(
+                  c,
+                  '展开全部（${matched.length}）',
+                  active: false,
+                  onTap: () => setState(() => _tagLimit += 60),
+                ),
               if (keyword.isNotEmpty && matched.isEmpty)
                 Padding(
                   padding: const EdgeInsets.only(top: 6),
-                  child: Text('没有匹配「$_tagQuery」的标签', style: TextStyle(fontSize: 12.5, color: c.sub)),
+                  child: Text(
+                    '没有匹配「$_tagQuery」的标签',
+                    style: TextStyle(fontSize: 12.5, color: c.sub),
+                  ),
                 ),
             ],
           ),
@@ -403,29 +433,54 @@ class _LibraryFilterPageState extends State<LibraryFilterPage> {
   Widget _selectedPills(AppColors c) {
     final chips = <Widget>[];
     void add(String label, ComicFilter next) {
-      chips.add(_pill(c, label, active: true, trailingClose: true, onTap: () => _update(next)));
-    }
-
-    for (final id in _filter.libraryIds) {
-      final name = _libs.where((l) => l.id == id).map((l) => l.name).firstOrNull;
-      add(
-        '书库 · ${name ?? id}',
-        _filter.copyWith(
-          libraryIds: _filter.libraryIds.where((e) => e != id).toList(growable: false),
+      chips.add(
+        _pill(
+          c,
+          label,
+          active: true,
+          trailingClose: true,
+          onTap: () => _update(next),
         ),
       );
     }
-    if (_filter.kind != ComicKind.all) add(_filter.kind.label, _filter.copyWith(kind: ComicKind.all));
-    if (_filter.favoritesOnly) add('收藏', _filter.copyWith(favoritesOnly: false));
-    if (_filter.status != null) add(_filter.status!.label, _filter.copyWith(status: null));
-    if (_filter.category != null) add(_filter.scopeLabel!, _filter.withScope(category: null));
-    if (_filter.publisher != null) add(_filter.scopeLabel!, _filter.withScope(publisher: null));
-    for (final tag in _filter.tags) {
-      add('标签 · $tag', _filter.withTags(<String>[..._filter.tags]..remove(tag)));
+
+    for (final id in _filter.libraryIds) {
+      final name = _libs
+          .where((l) => l.id == id)
+          .map((l) => l.name)
+          .firstOrNull;
+      add(
+        '书库 · ${name ?? id}',
+        _filter.copyWith(
+          libraryIds: _filter.libraryIds
+              .where((e) => e != id)
+              .toList(growable: false),
+        ),
+      );
     }
-    if (_filter.author != null) add(_filter.scopeLabel!, _filter.withScope(author: null));
+    if (_filter.kind != ComicKind.all)
+      add(_filter.kind.label, _filter.copyWith(kind: ComicKind.all));
+    if (_filter.favoritesOnly)
+      add('收藏', _filter.copyWith(favoritesOnly: false));
+    if (_filter.status != null)
+      add(_filter.status!.label, _filter.copyWith(status: null));
+    if (_filter.category != null)
+      add(_filter.scopeLabel!, _filter.withScope(category: null));
+    if (_filter.publisher != null)
+      add(_filter.scopeLabel!, _filter.withScope(publisher: null));
+    for (final tag in _filter.tags) {
+      add(
+        '标签 · $tag',
+        _filter.withTags(<String>[..._filter.tags]..remove(tag)),
+      );
+    }
+    if (_filter.author != null)
+      add(_filter.scopeLabel!, _filter.withScope(author: null));
     if (_filter.sort != ComicSort.title) {
-      add('排序 · ${_filter.sort.label}', _filter.copyWith(sort: ComicSort.title));
+      add(
+        '排序 · ${_filter.sort.label}',
+        _filter.copyWith(sort: ComicSort.title),
+      );
     }
     return Wrap(spacing: 7, runSpacing: 7, children: chips);
   }
@@ -461,14 +516,18 @@ class _LibraryFilterPageState extends State<LibraryFilterPage> {
         height: 34,
         decoration: BoxDecoration(
           color: active ? c.accent : c.card,
-          borderRadius: BorderRadius.circular(18),
+          borderRadius: BorderRadius.circular(16),
           border: Border.all(color: active ? c.accent : c.line),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: <Widget>[
             if (icon != null) ...<Widget>[
-              Icon(icon, size: 13, color: active ? const Color(0xFFFFFFFF) : c.sub),
+              Icon(
+                icon,
+                size: 13,
+                color: active ? const Color(0xFFFFFFFF) : c.sub,
+              ),
               const SizedBox(width: 4),
             ],
             Text(
@@ -522,11 +581,16 @@ class _LibraryFilterPageState extends State<LibraryFilterPage> {
               onPressed: () => Navigator.of(context).pop(_filter),
               style: FilledButton.styleFrom(
                 backgroundColor: c.accent,
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
               ),
               child: Text(
                 _counting || _total == null ? '查看书本' : '查看 $_total 本',
-                style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+                style: const TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600,
+                ),
               ),
             ),
           ),

@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../core/api.dart';
+import '../../core/back_exit.dart';
 import '../../core/theme.dart';
 import '../library/library_page.dart';
 import '../library/library_search_page.dart';
@@ -25,10 +27,46 @@ class HomeShell extends StatefulWidget {
 class _HomeShellState extends State<HomeShell> {
   late int _index = widget.initialIndex;
 
+  /// 上次按返回的时间：两秒内按两次才真正退出，防止「想撤销个小操作」
+  /// 一按就把 App 关了
+  DateTime _lastBackAt = DateTime.fromMillisecondsSinceEpoch(0);
+
+  void _onBack(didPop, _) {
+    if (didPop) return;
+    // 页签里有临时状态（多选、输入焦点…）先让它们消费这次返回
+    if (BackInterceptor.consume()) return;
+    final now = DateTime.now();
+    if (now.difference(_lastBackAt) < const Duration(seconds: 2)) {
+      SystemNavigator.pop();
+      return;
+    }
+    _lastBackAt = now;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: const Text('再按一次返回键退出'),
+          behavior: SnackBarBehavior.floating,
+          width: 180,
+          duration: const Duration(seconds: 2),
+          backgroundColor: Theme.of(
+            context,
+          ).snackBarTheme.backgroundColor,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(999),
+          ),
+          elevation: 4,
+        ),
+      );
+  }
+
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
-    return Scaffold(
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: _onBack,
+      child: Scaffold(
       body: IndexedStack(
         index: _index,
         children: <Widget>[
@@ -87,6 +125,7 @@ class _HomeShellState extends State<HomeShell> {
             ),
           ),
         ),
+      ),
       ),
     );
   }

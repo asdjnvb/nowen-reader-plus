@@ -114,7 +114,9 @@ class _CollectionDetailPageState extends State<CollectionDetailPage> {
 
   Widget _buildBody(AppColors c) {
     if (_loading) {
-      return Center(child: CircularProgressIndicator(strokeWidth: 2.4, color: c.accent));
+      return Center(
+        child: CircularProgressIndicator(strokeWidth: 2.4, color: c.accent),
+      );
     }
     if (_error != null) {
       return ListView(
@@ -124,7 +126,9 @@ class _CollectionDetailPageState extends State<CollectionDetailPage> {
           const SizedBox(height: 14),
           Text('合集没拉到：$_error', style: TextStyle(fontSize: 14, color: c.ink)),
           const SizedBox(height: 14),
-          Center(child: TextButton(onPressed: _load, child: const Text('重试'))),
+          Center(
+            child: TextButton(onPressed: _load, child: const Text('重试')),
+          ),
         ],
       );
     }
@@ -148,7 +152,9 @@ class _CollectionDetailPageState extends State<CollectionDetailPage> {
 
     final g = d.group;
     final api = SessionScope.of(context).apiOrNull;
-    final coverUrl = (api == null || !g.hasCover) ? '' : api.absolute(g.coverUrl);
+    final coverUrl = (api == null || !g.hasCover)
+        ? ''
+        : api.absolute(g.coverUrl);
 
     return RefreshIndicator(
       onRefresh: _load,
@@ -165,7 +171,7 @@ class _CollectionDetailPageState extends State<CollectionDetailPage> {
                     width: 74,
                     height: 100,
                     child: ClipRRect(
-                      borderRadius: BorderRadius.circular(10),
+                      borderRadius: BorderRadius.circular(8),
                       child: coverUrl.isEmpty
                           ? Container(color: c.line.withValues(alpha: 0.6))
                           : CoverImage(url: coverUrl, headers: _headers),
@@ -254,7 +260,11 @@ class _CollectionDetailPageState extends State<CollectionDetailPage> {
               padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
               child: Text(
                 '单本 · ${d.comics.length}',
-                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: c.ink),
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  color: c.ink,
+                ),
               ),
             ),
           ),
@@ -267,17 +277,14 @@ class _CollectionDetailPageState extends State<CollectionDetailPage> {
                 crossAxisSpacing: 12,
                 childAspectRatio: 0.54,
               ),
-              delegate: SliverChildBuilderDelegate(
-                (context, i) {
-                  final comic = d.comics[i];
-                  return ComicTile(
-                    comic: comic,
-                    headers: _headers,
-                    onTap: () => _openComic(comic),
-                  );
-                },
-                childCount: d.comics.length,
-              ),
+              delegate: SliverChildBuilderDelegate((context, i) {
+                final comic = d.comics[i];
+                return ComicTile(
+                  comic: comic,
+                  headers: _headers,
+                  onTap: () => _openComic(comic),
+                );
+              }, childCount: d.comics.length),
             ),
           ),
         ],
@@ -292,7 +299,11 @@ class _CollectionDetailPageState extends State<CollectionDetailPage> {
 }
 
 class _SeriesMini extends StatelessWidget {
-  const _SeriesMini({required this.series, required this.headers, required this.onTap});
+  const _SeriesMini({
+    required this.series,
+    required this.headers,
+    required this.onTap,
+  });
 
   final SeriesSummary series;
   final Map<String, String> headers;
@@ -315,7 +326,7 @@ class _SeriesMini extends StatelessWidget {
           children: <Widget>[
             Expanded(
               child: ClipRRect(
-                borderRadius: BorderRadius.circular(10),
+                borderRadius: BorderRadius.circular(8),
                 child: Stack(
                   fit: StackFit.expand,
                   children: <Widget>[
@@ -327,7 +338,10 @@ class _SeriesMini extends StatelessWidget {
                       left: 4,
                       top: 4,
                       child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 3),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 5,
+                          vertical: 3,
+                        ),
                         decoration: BoxDecoration(
                           color: const Color(0x8C0F1115),
                           borderRadius: BorderRadius.circular(6),
@@ -336,7 +350,11 @@ class _SeriesMini extends StatelessWidget {
                           // 后端的 GroupSeriesItem 不给 itemCount，卷数只能靠
                           // 上游 `/api/series` 才有；这里拿不到就写「系列」
                           series.itemCount > 0 ? '${series.itemCount} 卷' : '系列',
-                          style: const TextStyle(fontSize: 9.5, height: 1.1, color: Colors.white),
+                          style: const TextStyle(
+                            fontSize: 9.5,
+                            height: 1.1,
+                            color: Colors.white,
+                          ),
                         ),
                       ),
                     ),

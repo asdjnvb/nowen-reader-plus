@@ -97,16 +97,19 @@ class _LoginPageState extends State<LoginPage> {
                 controller: _passController,
                 obscureText: _obscure,
                 style: TextStyle(fontSize: 15, color: c.ink),
-                decoration: appInputDecoration(context, hint: '••••••••').copyWith(
-                  suffixIcon: IconButton(
-                    icon: Icon(
-                      _obscure ? Icons.visibility_off_outlined : Icons.visibility_outlined,
-                      size: 20,
-                      color: c.sub,
+                decoration: appInputDecoration(context, hint: '••••••••')
+                    .copyWith(
+                      suffixIcon: IconButton(
+                        icon: Icon(
+                          _obscure
+                              ? Icons.visibility_off_outlined
+                              : Icons.visibility_outlined,
+                          size: 20,
+                          color: c.sub,
+                        ),
+                        onPressed: () => setState(() => _obscure = !_obscure),
+                      ),
                     ),
-                    onPressed: () => setState(() => _obscure = !_obscure),
-                  ),
-                ),
                 onSubmitted: (_) => _submit(),
               ),
               if (_error != null) ...<Widget>[
@@ -138,6 +141,7 @@ class _ServerChip extends StatelessWidget {
         color: c.card,
         borderRadius: BorderRadius.circular(12),
         border: Border.all(color: c.line),
+        boxShadow: c.cardShadow,
       ),
       child: Row(
         children: <Widget>[

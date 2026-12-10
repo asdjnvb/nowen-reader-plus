@@ -32,6 +32,7 @@ class _SeriesDetailPageState extends State<SeriesDetailPage> {
   String? _error;
   bool _descExpanded = false;
   bool _fav = false;
+  bool _favBusy = false;
 
   /// 卷列表倒序（点「按卷序」翻转）
   bool _volumeDesc = false;
@@ -140,7 +141,8 @@ class _SeriesDetailPageState extends State<SeriesDetailPage> {
       var added = 0;
       for (final v in detail.volumes) {
         final t = DownloadService.instance.taskOf(v.comic.id);
-        if (t != null && (t.status == DownloadStatus.done || t.isActive)) continue;
+        if (t != null && (t.status == DownloadStatus.done || t.isActive))
+          continue;
         await DownloadService.instance.enqueue(
           comicId: v.comic.id,
           title: v.comic.title,
@@ -149,9 +151,7 @@ class _SeriesDetailPageState extends State<SeriesDetailPage> {
         );
         added++;
       }
-      _tip(added == 0
-          ? '本系列的书已在下载队列或已缓存'
-          : '已把 $added 卷加入下载队列');
+      _tip(added == 0 ? '本系列的书已在下载队列或已缓存' : '已把 $added 卷加入下载队列');
       return;
     }
     if (label == '刮削元数据') {
@@ -162,11 +162,42 @@ class _SeriesDetailPageState extends State<SeriesDetailPage> {
         _tip('这个系列没有可编辑的卷');
         return;
       }
-      final changed = await context.push<bool>('/comic/${Uri.encodeComponent(first.id)}/edit-meta');
+      final changed = await context.push<bool>(
+        '/comic/${Uri.encodeComponent(first.id)}/edit-meta',
+      );
       if (changed == true && mounted) _load();
       return;
     }
     _tip('$label：还没接后端接口');
+  }
+
+  /// 系列收藏：后端会把状态批量写到该系列全部卷，任一卷已收藏则整体取消。
+  /// 成功后本地同步新状态，失败回滚并提示。
+  Future<void> _toggleFav() async {
+    if (_favBusy) return;
+    final api = SessionScope.of(context).apiOrNull;
+    if (api == null) return;
+    final previous = _fav;
+    setState(() {
+      _fav = !previous;
+      _favBusy = true;
+    });
+    try {
+      final result = await api.toggleSeriesFavorite(widget.seriesId);
+      if (!mounted) return;
+      setState(() => _fav = result.favorite);
+      _tip(
+        result.favorite
+            ? '已收藏整个系列${result.count > 0 ? '（${result.count} 卷）' : ''}'
+            : '已取消系列收藏',
+      );
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      setState(() => _fav = previous);
+      _tip(e.message);
+    } finally {
+      if (mounted) setState(() => _favBusy = false);
+    }
   }
 
   void _tip(String text) {
@@ -278,10 +309,7 @@ class _SeriesDetailPageState extends State<SeriesDetailPage> {
                 progress: series.progress,
                 fav: _fav,
                 onBack: () => Navigator.of(context).maybePop(),
-                onFav: () {
-                  setState(() => _fav = !_fav);
-                  _tip('系列收藏暂未开放，可以先收藏单独一卷');
-                },
+                onFav: _toggleFav,
                 onMore: () => _tip('书签 / 导出 / 标为已读 / 复制链接'),
               ),
             ),
@@ -291,28 +319,42 @@ class _SeriesDetailPageState extends State<SeriesDetailPage> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: <Widget>[
-                    SizedBox(
-                      width: double.infinity,
-                      child: FilledButton(
-                        style: FilledButton.styleFrom(
-                          backgroundColor: c.accent,
-                          foregroundColor: Colors.white,
-                          padding: const EdgeInsets.symmetric(vertical: 15),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(14),
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: <Widget>[
+                        FilledButton(
+                          style: FilledButton.styleFrom(
+                            backgroundColor: c.accent,
+                            foregroundColor: Colors.white,
+                            padding: const EdgeInsets.symmetric(vertical: 15),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                          ),
+                          onPressed: next == null ? null : () => _resume(next),
+                          child: Text(
+                            next == null
+                                ? '还没有可读的卷'
+                                : (next.comic.hasProgress ? '继续阅读' : '开始阅读'),
+                            style: const TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w600,
+                            ),
                           ),
                         ),
-                        onPressed: next == null ? null : () => _resume(next),
-                        child: Text(
-                          next == null
-                              ? '还没有可读的卷'
-                              : '${next.comic.hasProgress ? '继续阅读' : '开始阅读'} · ${_volumeName(next)}',
-                          style: const TextStyle(
-                            fontSize: 15,
-                            fontWeight: FontWeight.w600,
+                        // 卷名单放一行小字，避免长名字把按钮撑破
+                        if (next != null)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 7),
+                            child: Text(
+                              _volumeName(next),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              textAlign: TextAlign.center,
+                              style: TextStyle(fontSize: 12, color: c.sub),
+                            ),
                           ),
-                        ),
-                      ),
+                      ],
                     ),
                     if (categories.isNotEmpty) ...<Widget>[
                       const SectionTitle(
@@ -390,13 +432,13 @@ class _SeriesDetailPageState extends State<SeriesDetailPage> {
                     Container(
                       width: 3,
                       height: 12,
-                      margin: const EdgeInsets.only(right: 6),
+                      margin: const EdgeInsets.only(right: 7),
                       decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(2),
+                        borderRadius: BorderRadius.circular(4),
                         gradient: LinearGradient(
                           begin: Alignment.topCenter,
                           end: Alignment.bottomCenter,
-                          colors: <Color>[c.accentLight, c.accentDeep],
+                          colors: <Color>[c.accentLight, c.accent],
                         ),
                       ),
                     ),
@@ -413,8 +455,7 @@ class _SeriesDetailPageState extends State<SeriesDetailPage> {
                     ),
                     GestureDetector(
                       behavior: HitTestBehavior.opaque,
-                      onTap: () =>
-                          setState(() => _volumeDesc = !_volumeDesc),
+                      onTap: () => setState(() => _volumeDesc = !_volumeDesc),
                       child: Padding(
                         padding: const EdgeInsets.symmetric(
                           horizontal: 6,
@@ -445,7 +486,7 @@ class _SeriesDetailPageState extends State<SeriesDetailPage> {
                             Icon(
                               _volumesExpanded
                                   ? Icons.grid_view_rounded
-                                  : Icons.view_agenda_outlined,
+                                  : Icons.grid_view_outlined,
                               size: 14,
                               color: c.accentDeep,
                             ),
@@ -470,32 +511,31 @@ class _SeriesDetailPageState extends State<SeriesDetailPage> {
               SliverPadding(
                 padding: const EdgeInsets.fromLTRB(16, 2, 16, 6),
                 sliver: SliverGrid(
-                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                  // 3 列网格：格子宽度随屏宽走，高度按 2:3 封面 + 两行文字算，
+                  // 避免不同分辨率下文字被压掉。
+                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
                     crossAxisCount: 3,
-                    mainAxisSpacing: 14,
                     crossAxisSpacing: 10,
-                    childAspectRatio: 0.56,
+                    mainAxisSpacing: 12,
+                    mainAxisExtent:
+                        (MediaQuery.sizeOf(context).width - 52) / 3 * 1.5 + 54,
                   ),
-                  delegate: SliverChildBuilderDelegate(
-                    (context, index) {
-                      final volume = volumes[index];
-                      return _VolumeCard(
-                        volume: volume,
-                        headers: _headers,
-                        width: double.infinity,
-                        onTap: () => _openComic(volume.comic),
-                      );
-                    },
-                    childCount: volumes.length,
-                  ),
+                  delegate: SliverChildBuilderDelegate((context, index) {
+                    final volume = volumes[index];
+                    return _VolumeCard(
+                      volume: volume,
+                      headers: _headers,
+                      onTap: () => _openComic(volume.comic),
+                    );
+                  }, childCount: volumes.length),
                 ),
               )
             else
               SliverToBoxAdapter(
-              child: SizedBox(
-                height: 224,
-                child: ListView.separated(
-                  scrollDirection: Axis.horizontal,
+                child: SizedBox(
+                  height: 224,
+                  child: ListView.separated(
+                    scrollDirection: Axis.horizontal,
                     padding: const EdgeInsets.fromLTRB(16, 2, 16, 6),
                     itemCount: volumes.length,
                     separatorBuilder: (_, _) => const SizedBox(width: 10),
@@ -505,6 +545,7 @@ class _SeriesDetailPageState extends State<SeriesDetailPage> {
                         volume: volume,
                         headers: _headers,
                         onTap: () => _openComic(volume.comic),
+                        width: 116,
                       );
                     },
                   ),
@@ -516,9 +557,15 @@ class _SeriesDetailPageState extends State<SeriesDetailPage> {
                 child: ValueListenableBuilder<List<DownloadTask>>(
                   valueListenable: DownloadService.instance.tasks,
                   builder: (context, _, _) {
-                    final cached = _detail?.volumes
-                        .where((v) => DownloadService.instance.isDownloaded(v.comic.id))
-                        .length ?? 0;
+                    final cached =
+                        _detail?.volumes
+                            .where(
+                              (v) => DownloadService.instance.isDownloaded(
+                                v.comic.id,
+                              ),
+                            )
+                            .length ??
+                        0;
                     final total = _detail?.volumes.length ?? 0;
                     return _ActionCard(
                       sourceHint: '本地文件',
@@ -738,12 +785,14 @@ class _VolumeCard extends StatelessWidget {
     required this.volume,
     required this.headers,
     required this.onTap,
-    this.width = 116,
+    this.width,
   });
 
   final SeriesVolume volume;
   final Map<String, String> headers;
   final VoidCallback onTap;
+
+  /// 横滑收起态固定 116；3 列网格展开态留空，由格子宽度决定。
   final double? width;
 
   @override
@@ -808,7 +857,7 @@ class _VolumeCard extends StatelessWidget {
                       bottom: 0,
                       child: ClipRRect(
                         borderRadius: const BorderRadius.vertical(
-                          bottom: Radius.circular(11),
+                          bottom: Radius.circular(8),
                         ),
                         child: CoverProgressBar(
                           progress: pct,
@@ -824,17 +873,18 @@ class _VolumeCard extends StatelessWidget {
             const SizedBox(height: 6),
             Text(
               _volumeName(volume),
-              maxLines: 1,
+              maxLines: 2,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
                 fontSize: 11.5,
+                height: 1.2,
                 fontWeight: FontWeight.w500,
                 color: c.ink,
               ),
             ),
             const SizedBox(height: 1),
             Text(
-              _statusText(pct),
+              statusText(pct),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
@@ -848,7 +898,7 @@ class _VolumeCard extends StatelessWidget {
     );
   }
 
-  static String _statusText(double pct) {
+  static String statusText(double pct) {
     if (pct >= 0.999) return '已读';
     if (pct > 0.001) return '在读 ${(pct * 100).round()}%';
     return '未读';
@@ -879,6 +929,7 @@ class _ActionCard extends StatelessWidget {
         color: c.card,
         borderRadius: BorderRadius.circular(16),
         border: Border.all(color: c.line),
+        boxShadow: c.cardShadow,
       ),
       child: Column(
         children: <Widget>[
@@ -888,8 +939,8 @@ class _ActionCard extends StatelessWidget {
             hint: totalCount == 0
                 ? '未缓存'
                 : (cachedCount == totalCount
-                    ? '全部已缓存'
-                    : '$cachedCount/$totalCount 已缓存'),
+                      ? '全部已缓存'
+                      : '$cachedCount/$totalCount 已缓存'),
             onTap: () => onTap('离线缓存'),
           ),
           Divider(height: 1, thickness: 1, color: c.line),
@@ -940,7 +991,7 @@ class _ActRow extends StatelessWidget {
               height: 27,
               decoration: BoxDecoration(
                 color: c.fill,
-                borderRadius: BorderRadius.circular(9),
+                borderRadius: BorderRadius.circular(8),
               ),
               child: Icon(icon, size: 15, color: c.accentDeep),
             ),

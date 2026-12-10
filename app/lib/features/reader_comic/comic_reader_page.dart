@@ -10,6 +10,7 @@ import '../../core/api.dart';
 import '../../core/offline_library.dart';
 import '../../core/session_scope.dart';
 import 'comic_settings.dart';
+import '../../widgets/ui.dart';
 
 /// 漫画 / 图片型书目的阅读器（原型 P8）。
 ///
@@ -151,10 +152,9 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
       // 长条模式没有 PageView，滚动控制器初始停在顶部（第 1 页）。
       // 首帧后按比例滚到记录页；定位期间屏蔽滚动回调，避免它把进度写回 0。
       if (_settings.pageMode == ComicPageMode.strip) {
-        _restoreStripPage(want.clamp(
-          0,
-          (pages.entries.isEmpty ? 1 : pages.entries.length) - 1,
-        ));
+        _restoreStripPage(
+          want.clamp(0, (pages.entries.isEmpty ? 1 : pages.entries.length) - 1),
+        );
       }
       _precacheAround(pos);
     } on ApiException catch (e) {
@@ -811,69 +811,69 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
                     Expanded(
                       child: Row(
                         children: <Widget>[
-                        // 左当前页 / 右总页，数字用等宽字形，翻页时不会左右抖
-                        SizedBox(
-                          width: 34,
-                          child: Text(
-                            '${shown.round() + 1}',
-                            textAlign: TextAlign.right,
-                            style: const TextStyle(
-                              color: Color(0xF2FFFFFF),
-                              fontSize: 12.5,
-                              fontWeight: FontWeight.w600,
-                              fontFeatures: <ui.FontFeature>[
-                                ui.FontFeature.tabularFigures(),
-                              ],
-                            ),
-                          ),
-                        ),
-                        Expanded(
-                          child: SizedBox(
-                            height: 26,
-                            child: SliderTheme(
-                              data: SliderThemeData(
-                                trackHeight: 3.5,
-                                activeTrackColor: const Color(0xFF8E9BD6),
-                                inactiveTrackColor: Colors.white.withValues(
-                                  alpha: 0.2,
-                                ),
-                                thumbColor: Colors.white,
-                                thumbShape: const RoundSliderThumbShape(
-                                  enabledThumbRadius: 5.5,
-                                ),
-                                overlayShape: SliderComponentShape.noOverlay,
-                              ),
-                              child: Slider(
-                                min: 0,
-                                max: maxIndex,
-                                value: shown,
-                                onChanged: (v) =>
-                                    setState(() => _slideValue = v),
-                                onChangeEnd: (v) {
-                                  setState(() => _slideValue = null);
-                                  _jumpTo(v.round());
-                                  // 手动定为别的位置后重新计时，别刚定位就被自动翻走
-                                  _syncAutoTimer();
-                                },
+                          // 左当前页 / 右总页，数字用等宽字形，翻页时不会左右抖
+                          SizedBox(
+                            width: 34,
+                            child: Text(
+                              '${shown.round() + 1}',
+                              textAlign: TextAlign.right,
+                              style: const TextStyle(
+                                color: Color(0xF2FFFFFF),
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w600,
+                                fontFeatures: <ui.FontFeature>[
+                                  ui.FontFeature.tabularFigures(),
+                                ],
                               ),
                             ),
                           ),
-                        ),
-                        SizedBox(
-                          width: 34,
-                          child: Text(
-                            '$total',
-                            textAlign: TextAlign.left,
-                            style: const TextStyle(
-                              color: Color(0x8CFFFFFF),
-                              fontSize: 11.5,
-                              fontFeatures: <ui.FontFeature>[
-                                ui.FontFeature.tabularFigures(),
-                              ],
+                          Expanded(
+                            child: SizedBox(
+                              height: 26,
+                              child: SliderTheme(
+                                data: SliderThemeData(
+                                  trackHeight: 3.5,
+                                  activeTrackColor: const Color(0xFF8E9BD6),
+                                  inactiveTrackColor: Colors.white.withValues(
+                                    alpha: 0.2,
+                                  ),
+                                  thumbColor: Colors.white,
+                                  thumbShape: const RoundSliderThumbShape(
+                                    enabledThumbRadius: 5.5,
+                                  ),
+                                  overlayShape: SliderComponentShape.noOverlay,
+                                ),
+                                child: Slider(
+                                  min: 0,
+                                  max: maxIndex,
+                                  value: shown,
+                                  onChanged: (v) =>
+                                      setState(() => _slideValue = v),
+                                  onChangeEnd: (v) {
+                                    setState(() => _slideValue = null);
+                                    _jumpTo(v.round());
+                                    // 手动定为别的位置后重新计时，别刚定位就被自动翻走
+                                    _syncAutoTimer();
+                                  },
+                                ),
+                              ),
                             ),
                           ),
-                        ),
-                      ],
+                          SizedBox(
+                            width: 34,
+                            child: Text(
+                              '$total',
+                              textAlign: TextAlign.left,
+                              style: const TextStyle(
+                                color: Color(0x8CFFFFFF),
+                                fontSize: 11.5,
+                                fontFeatures: <ui.FontFeature>[
+                                  ui.FontFeature.tabularFigures(),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                     if (_nav.next != null)
@@ -1170,7 +1170,7 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
                 padding: const EdgeInsets.all(3),
                 decoration: BoxDecoration(
                   color: const Color(0xFFF3F5F9),
-                  borderRadius: BorderRadius.circular(10),
+                  borderRadius: BorderRadius.circular(8),
                 ),
                 child: Row(
                   children: <Widget>[
@@ -1315,7 +1315,7 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
                                     height: 34,
                                     decoration: BoxDecoration(
                                       color: b.color,
-                                      borderRadius: BorderRadius.circular(9),
+                                      borderRadius: BorderRadius.circular(8),
                                       border: Border.all(
                                         color: _settings.backdrop == b
                                             ? const Color(0xFF4F46E5)
@@ -1351,7 +1351,8 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
                     (i) {
                       // 长条模式下滑动的总高度是估出来的（图片懒加载），
                       // 定时滚一屏会一下滑到最后一页，所以这里直接不给开
-                      if (autoOptions[i] > 0 && _settings.pageMode == ComicPageMode.strip) {
+                      if (autoOptions[i] > 0 &&
+                          _settings.pageMode == ComicPageMode.strip) {
                         _toast('长条模式请手动滚动，自动翻页只在单页 / 双页可用');
                         return;
                       }
@@ -1403,7 +1404,7 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
                             ],
                           ),
                         ),
-                        Switch(
+                        UiSwitch(
                           value: _settings.immersive,
                           onChanged: (v) =>
                               apply(_settings.copyWith(immersive: v)),
@@ -1648,11 +1649,7 @@ class _OfflineAwareImage extends StatelessWidget {
       future: OfflineLibrary.instance.bytesOf(url),
       builder: (context, snap) {
         if (snap.hasData && snap.data!.isNotEmpty) {
-          return Image.memory(
-            snap.data!,
-            fit: fit,
-            gaplessPlayback: true,
-          );
+          return Image.memory(snap.data!, fit: fit, gaplessPlayback: true);
         }
         if (snap.hasError) return errorWidget(context, url, snap.error);
         return placeholder(context, url);
@@ -1700,7 +1697,7 @@ class _Sheet extends StatelessWidget {
     final panel = Container(
       decoration: const BoxDecoration(
         color: Colors.white,
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -1711,7 +1708,7 @@ class _Sheet extends StatelessWidget {
             height: 4,
             decoration: BoxDecoration(
               color: const Color(0xFFDDE1E8),
-              borderRadius: BorderRadius.circular(2),
+              borderRadius: BorderRadius.circular(4),
             ),
           ),
           Padding(

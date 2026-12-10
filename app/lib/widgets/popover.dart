@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 
 import '../core/theme.dart';
@@ -25,6 +23,10 @@ class PopoverPick<T> {
 /// 底部大抽屉既盖满全屏、又和胶囊 ✓ 暗示的交互对不上；
 /// 贴着胶囊展开才符合「点这儿选一个」的心智模型，也不会挡住结果。
 ///
+/// 实现走 `showGeneralDialog`（一个真路由）而不是裸 `OverlayEntry`：
+/// 路由能吃到系统返回键 —— 浮层开着时按返回只会关浮层，
+/// 不会把整个页面 pop 掉（以前按返回撤销一个筛选结果直接退出了 App）。
+///
 /// [builder] 会拿到可用高度（已扣掉键盘和屏幕底边），浮层里的列表用它做上限，
 /// 免得内容比屏幕还长。
 Future<T?> showAnchorPopover<T>(
@@ -34,7 +36,8 @@ Future<T?> showAnchorPopover<T>(
     BuildContext view,
     void Function(T? value) close,
     double maxHeight,
-  ) builder,
+  )
+  builder,
   double width = 236,
   double gap = 6,
   PopoverAlign align = PopoverAlign.left,
@@ -52,43 +55,35 @@ Future<T?> showAnchorPopover<T>(
 
   final maxWidth = screen.width - 24;
   final w = width > maxWidth ? maxWidth : width;
-  final rawLeft = align == PopoverAlign.right ? origin.dx + box.size.width - w : origin.dx;
+  final rawLeft = align == PopoverAlign.right
+      ? origin.dx + box.size.width - w
+      : origin.dx;
   final left = rawLeft.clamp(12.0, screen.width - w - 12);
   final top = origin.dy + box.size.height + gap;
   final space = (screen.height - keyboard - top - 20).clamp(120.0, 420.0);
 
-  final completer = Completer<T?>();
-  late OverlayEntry entry;
-  void close([T? value]) {
-    if (entry.mounted) entry.remove();
-    if (!completer.isCompleted) completer.complete(value);
-  }
-
-  entry = OverlayEntry(
-    builder: (view) => Stack(
+  return showGeneralDialog<T>(
+    context: context,
+    barrierDismissible: true,
+    barrierLabel: '关闭浮层',
+    // 和原来的手绘遮罩同色：极淡，浮层后面压着的内容还看得见
+    barrierColor: colors.dark
+        ? const Color(0x47000000)
+        : const Color(0x14000000),
+    transitionDuration: const Duration(milliseconds: 130),
+    pageBuilder: (view, _, _) => Stack(
       children: <Widget>[
-        // 极淡的遮罩：浮层后面往往还压着一层内容（标签胶囊、书架封面），
-        // 不压一层会和背景糊在一起；压太重又像被弹窗拦住。
-        Positioned.fill(
-          child: GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: () => close(),
-            child: ColoredBox(
-              color: colors.dark ? const Color(0x47000000) : const Color(0x14000000),
-            ),
-          ),
-        ),
         Positioned(
           left: left,
           top: top,
           width: w,
-          child: PopoverCard(child: builder(view, close, space)),
+          child: PopoverCard(
+            child: builder(view, (value) => Navigator.of(view).pop(value), space),
+          ),
         ),
       ],
     ),
   );
-  Overlay.of(context, rootOverlay: true).insert(entry);
-  return completer.future;
 }
 
 /// 浮层外壳：白卡 + 圆角 + 阴影，带一点「从锚点底下展开」的动画
@@ -106,22 +101,19 @@ class PopoverCard extends StatelessWidget {
       curve: Curves.easeOutCubic,
       builder: (_, t, inner) => Opacity(
         opacity: t,
-        child: Transform.translate(offset: Offset(0, -4 * (1 - t)), child: inner),
+        child: Transform.translate(
+          offset: Offset(0, -4 * (1 - t)),
+          child: inner,
+        ),
       ),
       child: Material(
         color: Colors.transparent,
         child: Container(
           decoration: BoxDecoration(
             color: c.card,
-            borderRadius: BorderRadius.circular(14),
+            borderRadius: BorderRadius.circular(12),
             border: Border.all(color: c.line, width: 0.8),
-            boxShadow: <BoxShadow>[
-              BoxShadow(
-                color: Color(c.dark ? 0x66000000 : 0x1F111827),
-                blurRadius: 18,
-                offset: const Offset(0, 8),
-              ),
-            ],
+            boxShadow: c.overlayShadow,
           ),
           clipBehavior: Clip.antiAlias,
           child: child,
@@ -167,7 +159,10 @@ class PopoverRow extends StatelessWidget {
       onTap: onTap,
       child: Container(
         height: height,
-        padding: EdgeInsets.symmetric(horizontal: 12, vertical: height == null ? 9 : 0),
+        padding: EdgeInsets.symmetric(
+          horizontal: 12,
+          vertical: height == null ? 9 : 0,
+        ),
         margin: const EdgeInsets.symmetric(horizontal: 6),
         decoration: BoxDecoration(
           color: selected ? c.accentWash : Colors.transparent,
@@ -175,7 +170,10 @@ class PopoverRow extends StatelessWidget {
         ),
         child: Row(
           children: <Widget>[
-            if (leading != null) ...<Widget>[leading!, const SizedBox(width: 8)],
+            if (leading != null) ...<Widget>[
+              leading!,
+              const SizedBox(width: 8),
+            ],
             Expanded(
               child: Column(
                 mainAxisSize: MainAxisSize.min,

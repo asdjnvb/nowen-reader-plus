@@ -67,7 +67,10 @@ class _ContinuePageState extends State<ContinuePage> {
     return Scaffold(
       appBar: AppBar(
         titleSpacing: 6,
-        title: const Text('继续阅读', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
+        title: const Text(
+          '继续阅读',
+          style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
+        ),
       ),
       body: RefreshIndicator(
         onRefresh: _load,
@@ -78,7 +81,8 @@ class _ContinuePageState extends State<ContinuePage> {
   }
 
   Widget _buildBody(AppColors c) {
-    if (_loading) return const Center(child: CircularProgressIndicator(strokeWidth: 2));
+    if (_loading)
+      return const Center(child: CircularProgressIndicator(strokeWidth: 2));
 
     if (_error != null) {
       return ListView(
@@ -122,7 +126,17 @@ class _ContinuePageState extends State<ContinuePage> {
           comic: comic,
           headers: _headers,
           onTap: () async {
-            await context.push('/comic/${Uri.encodeComponent(comic.id)}', extra: comic);
+            // 继续阅读已合并系列：系列卡进系列详情，单本进详情
+            if (comic.isSeries) {
+              await context.push(
+                '/series/${Uri.encodeComponent(comic.seriesId)}',
+              );
+            } else {
+              await context.push(
+                '/comic/${Uri.encodeComponent(comic.id)}',
+                extra: comic,
+              );
+            }
             if (mounted) _load();
           },
         );

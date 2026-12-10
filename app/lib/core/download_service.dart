@@ -9,6 +9,7 @@ import 'package:sqflite/sqflite.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'api.dart';
+import 'notice_center.dart';
 import 'offline_library.dart';
 
 enum DownloadStatus { queued, downloading, paused, done, failed, canceled }
@@ -32,8 +33,10 @@ class DownloadTask {
   final String comicId;
   final String title;
   final String coverUrl;
+
   /// comic / novel，仅用于界面角标
   final String kind;
+
   /// cbz / epub / txt
   final String format;
   final DownloadStatus status;
@@ -61,34 +64,34 @@ class DownloadTask {
   }
 
   Map<String, dynamic> toMap() => <String, dynamic>{
-        'comicId': comicId,
-        'title': title,
-        'coverUrl': coverUrl,
-        'kind': kind,
-        'format': format,
-        'status': status.index,
-        'downloaded': downloaded,
-        'total': total,
-        'createdAt': createdAt,
-        'error': error,
-        'localPath': localPath,
-      };
+    'comicId': comicId,
+    'title': title,
+    'coverUrl': coverUrl,
+    'kind': kind,
+    'format': format,
+    'status': status.index,
+    'downloaded': downloaded,
+    'total': total,
+    'createdAt': createdAt,
+    'error': error,
+    'localPath': localPath,
+  };
 
   factory DownloadTask.fromMap(Map<String, dynamic> m) => DownloadTask(
-        comicId: m['comicId'] as String,
-        title: (m['title'] ?? '').toString(),
-        coverUrl: (m['coverUrl'] ?? '').toString(),
-        kind: (m['kind'] ?? 'comic').toString(),
-        format: (m['format'] ?? '').toString(),
-        status: DownloadStatus.values[
-            (m['status'] is int ? m['status'] as int : 0)
-                .clamp(0, DownloadStatus.values.length - 1)],
-        downloaded: (m['downloaded'] is int) ? m['downloaded'] as int : 0,
-        total: (m['total'] is int) ? m['total'] as int : 0,
-        createdAt: (m['createdAt'] ?? '').toString(),
-        error: m['error'] as String?,
-        localPath: m['localPath'] as String?,
-      );
+    comicId: m['comicId'] as String,
+    title: (m['title'] ?? '').toString(),
+    coverUrl: (m['coverUrl'] ?? '').toString(),
+    kind: (m['kind'] ?? 'comic').toString(),
+    format: (m['format'] ?? '').toString(),
+    status:
+        DownloadStatus.values[(m['status'] is int ? m['status'] as int : 0)
+            .clamp(0, DownloadStatus.values.length - 1)],
+    downloaded: (m['downloaded'] is int) ? m['downloaded'] as int : 0,
+    total: (m['total'] is int) ? m['total'] as int : 0,
+    createdAt: (m['createdAt'] ?? '').toString(),
+    error: m['error'] as String?,
+    localPath: m['localPath'] as String?,
+  );
 
   DownloadTask copyWith({
     DownloadStatus? status,
@@ -98,21 +101,20 @@ class DownloadTask {
     int? speed,
     String? localPath,
     String? format,
-  }) =>
-      DownloadTask(
-        comicId: comicId,
-        title: title,
-        coverUrl: coverUrl,
-        kind: kind,
-        format: format ?? this.format,
-        status: status ?? this.status,
-        downloaded: downloaded ?? this.downloaded,
-        total: total ?? this.total,
-        createdAt: createdAt,
-        error: error,
-        speed: speed ?? this.speed,
-        localPath: localPath ?? this.localPath,
-      );
+  }) => DownloadTask(
+    comicId: comicId,
+    title: title,
+    coverUrl: coverUrl,
+    kind: kind,
+    format: format ?? this.format,
+    status: status ?? this.status,
+    downloaded: downloaded ?? this.downloaded,
+    total: total ?? this.total,
+    createdAt: createdAt,
+    error: error,
+    speed: speed ?? this.speed,
+    localPath: localPath ?? this.localPath,
+  );
 }
 
 /// 下载队列。一次只跑一个任务，避免多本同时抢带宽和写盘。
@@ -170,9 +172,11 @@ class DownloadService {
     var restored = rows.map(DownloadTask.fromMap).toList();
     // 上次进程被杀时正在下载的任务，恢复成暂停，让用户手动续
     restored = restored
-        .map((t) => t.status == DownloadStatus.downloading
-            ? t.copyWith(status: DownloadStatus.paused)
-            : t)
+        .map(
+          (t) => t.status == DownloadStatus.downloading
+              ? t.copyWith(status: DownloadStatus.paused)
+              : t,
+        )
         .toList();
     tasks.value = restored;
     _pump();
@@ -192,13 +196,16 @@ class DownloadService {
 
   Future<Directory> get tempDir async {
     final base = await getApplicationDocumentsDirectory();
-    final d = Directory('${base.path}${Platform.pathSeparator}nowen-download-tmp');
+    final d = Directory(
+      '${base.path}${Platform.pathSeparator}nowen-download-tmp',
+    );
     if (!await d.exists()) await d.create(recursive: true);
     return d;
   }
 
-  bool isDownloaded(String comicId) =>
-      tasks.value.any((t) => t.comicId == comicId && t.status == DownloadStatus.done);
+  bool isDownloaded(String comicId) => tasks.value.any(
+    (t) => t.comicId == comicId && t.status == DownloadStatus.done,
+  );
 
   DownloadTask? taskOf(String comicId) {
     for (final t in tasks.value) {
@@ -245,11 +252,9 @@ class DownloadService {
   Future<void> resume(String comicId) async {
     final t = taskOf(comicId);
     if (t == null || t.isActive) return;
-    await _upsert(t.copyWith(
-      status: DownloadStatus.queued,
-      error: null,
-      speed: 0,
-    ));
+    await _upsert(
+      t.copyWith(status: DownloadStatus.queued, error: null, speed: 0),
+    );
     _pump();
   }
 
@@ -263,13 +268,15 @@ class DownloadService {
         if (await f.exists()) await f.delete();
       } catch (_) {}
     }
-    await _upsert(t.copyWith(
-      status: DownloadStatus.canceled,
-      downloaded: 0,
-      error: null,
-      speed: 0,
-      localPath: null,
-    ));
+    await _upsert(
+      t.copyWith(
+        status: DownloadStatus.canceled,
+        downloaded: 0,
+        error: null,
+        speed: 0,
+        localPath: null,
+      ),
+    );
   }
 
   /// 删除记录；[deleteFiles] 为真时把已缓存的书也一起清掉。
@@ -301,14 +308,16 @@ class DownloadService {
         if (await f.exists()) await f.delete();
       } catch (_) {}
     }
-    await _upsert(t.copyWith(
-      status: DownloadStatus.queued,
-      downloaded: 0,
-      total: 0,
-      error: null,
-      speed: 0,
-      localPath: null,
-    ));
+    await _upsert(
+      t.copyWith(
+        status: DownloadStatus.queued,
+        downloaded: 0,
+        total: 0,
+        error: null,
+        speed: 0,
+        localPath: null,
+      ),
+    );
     _pump();
   }
 
@@ -349,16 +358,20 @@ class DownloadService {
       final results = await Connectivity().checkConnectivity();
       if (results.isNotEmpty &&
           results.every((r) => r == ConnectivityResult.mobile)) {
-        await _upsert(task.copyWith(
-          status: DownloadStatus.failed,
-          error: '已开启「仅 Wi-Fi 下载」，当前是移动网络',
-        ));
+        await _upsert(
+          task.copyWith(
+            status: DownloadStatus.failed,
+            error: '已开启「仅 Wi-Fi 下载」，当前是移动网络',
+          ),
+        );
         return;
       }
     }
 
-    final tmp = File('${(await tempDir).path}${Platform.pathSeparator}'
-        '${OfflineLibrary.instance.idSegment(task.comicId)}.part');
+    final tmp = File(
+      '${(await tempDir).path}${Platform.pathSeparator}'
+      '${OfflineLibrary.instance.idSegment(task.comicId)}.part',
+    );
     var start = 0;
     if (await tmp.exists()) {
       start = await tmp.length();
@@ -369,17 +382,17 @@ class DownloadService {
 
     final token = CancelToken();
     _tokens[task.comicId] = token;
-    await _upsert(task.copyWith(
-      status: DownloadStatus.downloading,
-      localPath: tmp.path,
-    ));
+    await _upsert(
+      task.copyWith(status: DownloadStatus.downloading, localPath: tmp.path),
+    );
 
     var lastBytes = start;
     var lastAt = DateTime.now();
     final usedAtStart = await OfflineLibrary.instance.totalBytes();
     var limitHit = false;
     try {
-      final url = '${api.baseUrl}/api/comics/'
+      final url =
+          '${api.baseUrl}/api/comics/'
           '${Uri.encodeComponent(task.comicId)}/export?format=auto';
       final res = await _dio.get<ResponseBody>(
         url,
@@ -392,7 +405,9 @@ class DownloadService {
       );
       final code = res.statusCode ?? 200;
       final append = resume && code == 206;
-      final sink = tmp.openWrite(mode: append ? FileMode.append : FileMode.write);
+      final sink = tmp.openWrite(
+        mode: append ? FileMode.append : FileMode.write,
+      );
       var received = append ? start : 0;
       final serverTotal = res.headers.value('content-length');
       final declared = append
@@ -414,21 +429,25 @@ class DownloadService {
           }
           final bytes = (received - lastBytes) * 1000 ~/ dt;
           lastBytes = received;
-          await _upsert(live.copyWith(
-            downloaded: received,
-            total: declared > received ? declared : received,
-            speed: bytes,
-          ));
+          await _upsert(
+            live.copyWith(
+              downloaded: received,
+              total: declared > received ? declared : received,
+              speed: bytes,
+            ),
+          );
         }
       }
       await sink.close();
       received = await tmp.length();
       if (limitHit) {
-        await _upsert(taskOf(task.comicId)!.copyWith(
-          status: DownloadStatus.failed,
-          downloaded: received,
-          error: '超过缓存上限（${_fmtLimit(maxBytes.value)}），请调高上限或删除旧书',
-        ));
+        await _upsert(
+          taskOf(task.comicId)!.copyWith(
+            status: DownloadStatus.failed,
+            downloaded: received,
+            error: '超过缓存上限（${_fmtLimit(maxBytes.value)}），请调高上限或删除旧书',
+          ),
+        );
         return;
       }
 
@@ -437,11 +456,9 @@ class DownloadService {
 
       // 后端现场打包时没有 Content-Length，只能在结束时拿到真实大小
       final total = declared > received ? declared : received;
-      await _upsert(current.copyWith(
-        downloaded: received,
-        total: total,
-        speed: 0,
-      ));
+      await _upsert(
+        current.copyWith(downloaded: received, total: total, speed: 0),
+      );
 
       final cd = res.headers.value('content-disposition') ?? '';
       final ext = _extOf(cd, url);
@@ -452,14 +469,22 @@ class DownloadService {
         sourcePath: tmp.path,
         bytes: received,
       );
-      await _upsert(taskOf(task.comicId)!.copyWith(
-        status: DownloadStatus.done,
-        format: ext,
-        downloaded: received,
-        total: total,
-      ));
+      await _upsert(
+        taskOf(task.comicId)!.copyWith(
+          status: DownloadStatus.done,
+          format: ext,
+          downloaded: received,
+          total: total,
+        ),
+      );
       api.localComicIds.add(task.comicId);
       if (await tmp.exists()) await tmp.delete();
+      // 下载完记一条通知，设置页的未读角标靠它
+      await NoticeCenter.add(
+        title: '下载完成',
+        body: '《${task.title}》已存到本机，断网也能读',
+        kind: 'download',
+      );
     } on DioException catch (e) {
       if (CancelToken.isCancel(e)) {
         // 暂停/取消已经写过状态，这里不再覆盖
@@ -474,17 +499,16 @@ class DownloadService {
   Future<void> _fail(DownloadTask task, String message) async {
     final current = taskOf(task.comicId);
     if (current == null || current.status == DownloadStatus.canceled) return;
-    await _upsert(current.copyWith(
-      status: DownloadStatus.failed,
-      error: message,
-      speed: 0,
-    ));
+    await _upsert(
+      current.copyWith(status: DownloadStatus.failed, error: message, speed: 0),
+    );
   }
 
   String _extOf(String disposition, String url) {
-    final m = RegExp(r"filename\*?\s*=\s*(?:UTF-8'')?([^;\s]+)",
-            caseSensitive: false)
-        .firstMatch(disposition);
+    final m = RegExp(
+      r"filename\*?\s*=\s*(?:UTF-8'')?([^;\s]+)",
+      caseSensitive: false,
+    ).firstMatch(disposition);
     if (m != null) {
       final name = Uri.decodeComponent(m.group(1)!.replaceAll('"', ''));
       final ext = name.contains('.') ? name.split('.').last : '';
@@ -524,5 +548,4 @@ class DownloadService {
     }
     tasks.value = list;
   }
-
 }

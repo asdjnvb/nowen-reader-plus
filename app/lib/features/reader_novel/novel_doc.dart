@@ -34,19 +34,16 @@ List<String> chapterParagraphs(ChapterContent chapter) {
     );
     // 图片：先换成占位段（独立成行），剩下的标签后面再统一清掉。
     // 没有 src 的 <img> 直接扔，免得留一个空块。
-    s = s.replaceAllMapped(
-      RegExp(r'<img\b[^>]*>', caseSensitive: false),
-      (m) {
-        final tag = m.group(0)!;
-        final src = RegExp(
-          r'''\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)')''',
-          caseSensitive: false,
-        ).firstMatch(tag);
-        final url = (src?.group(1) ?? src?.group(2) ?? '').trim();
-        if (url.isEmpty) return '\n';
-        return '\n$kNovelImageMark$url\n';
-      },
-    );
+    s = s.replaceAllMapped(RegExp(r'<img\b[^>]*>', caseSensitive: false), (m) {
+      final tag = m.group(0)!;
+      final src = RegExp(
+        r'''\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)')''',
+        caseSensitive: false,
+      ).firstMatch(tag);
+      final url = (src?.group(1) ?? src?.group(2) ?? '').trim();
+      if (url.isEmpty) return '\n';
+      return '\n$kNovelImageMark$url\n';
+    });
     // 换行标签
     s = s.replaceAll(RegExp(r'<br\s*/?>', caseSensitive: false), '\n');
     // 块级标签的开关都当换行，段落边界靠它
@@ -90,7 +87,6 @@ bool isImageParagraph(String s) => s.startsWith(kNovelImageMark);
 /// 图片段里的资源地址（多半是 `/api/comics/:id/epub-resource/...`）
 String imageUrlOf(String s) =>
     isImageParagraph(s) ? s.substring(kNovelImageMark.length) : '';
-
 
 /// 只解最常见的几种实体。正文里的 `&amp;` 不解会直接显示成字符码。
 String decodeHtmlEntities(String input) {
@@ -233,13 +229,13 @@ class NovelChapterLayout {
 /// 一段排版块：要么是文本（有 TextPainter），要么是图片（有 url + 尺寸）。
 class _Block {
   _Block.text(this.index, this.painter)
-      : imageUrl = '',
-        image = null,
-        imageW = 0,
-        imageH = 0;
+    : imageUrl = '',
+      image = null,
+      imageW = 0,
+      imageH = 0;
 
   _Block.image(this.index, this.imageUrl, this.image, this.imageW, this.imageH)
-      : painter = null;
+    : painter = null;
 
   final int index;
   final TextPainter? painter;
@@ -274,7 +270,10 @@ class NovelLayoutEngine {
       height: settings.lineHeight,
       color: palette.ink,
       fontFamily: settings.font.family,
-      fontFamilyFallback: const <String>['Noto Sans CJK SC', 'Noto Serif CJK SC'],
+      fontFamilyFallback: const <String>[
+        'Noto Sans CJK SC',
+        'Noto Serif CJK SC',
+      ],
       letterSpacing: settings.fontSize * 0.02,
       leadingDistribution: TextLeadingDistribution.even,
     );
@@ -312,8 +311,10 @@ class NovelLayoutEngine {
     for (final b in blocks) {
       painters.add(
         b.painter ??
-            (TextPainter(text: const TextSpan(text: ''), textDirection: TextDirection.ltr)
-              ..layout()),
+            (TextPainter(
+              text: const TextSpan(text: ''),
+              textDirection: TextDirection.ltr,
+            )..layout()),
       );
     }
 
@@ -326,7 +327,9 @@ class NovelLayoutEngine {
     return NovelChapterLayout(
       paragraphs: paragraphs,
       painters: painters,
-      pages: pages.isEmpty ? <NovelPageData>[const NovelPageData(<NovelPageSlice>[])] : pages,
+      pages: pages.isEmpty
+          ? <NovelPageData>[const NovelPageData(<NovelPageSlice>[])]
+          : pages,
       width: maxWidth,
       height: maxHeight,
       signature: settings.signature,
@@ -371,12 +374,14 @@ class NovelLayoutEngine {
           slices = <NovelPageSlice>[];
           used = 0;
         }
-        slices.add(NovelPageSlice(
-          paragraph: b.index,
-          top: 0,
-          bottom: b.imageH,
-          paragraphStart: true,
-        ));
+        slices.add(
+          NovelPageSlice(
+            paragraph: b.index,
+            top: 0,
+            bottom: b.imageH,
+            paragraphStart: true,
+          ),
+        );
         used += (used > 0 ? paraGap : 0) + b.imageH;
         continue;
       }
@@ -404,12 +409,14 @@ class NovelLayoutEngine {
           // 一行都没装进来的情况（本段第一行就放不下）不要产出零高片段，
           // 否则会出现「空白页 + 整段挪到下一页」的错位
           if (lastBottom > chunkStartY) {
-            slices.add(NovelPageSlice(
-              paragraph: b.index,
-              top: chunkStartY,
-              bottom: lastBottom,
-              paragraphStart: chunkStartLine == 0,
-            ));
+            slices.add(
+              NovelPageSlice(
+                paragraph: b.index,
+                top: chunkStartY,
+                bottom: lastBottom,
+                paragraphStart: chunkStartLine == 0,
+              ),
+            );
           }
           pages.add(NovelPageData(slices));
           slices = <NovelPageSlice>[];
@@ -424,12 +431,14 @@ class NovelLayoutEngine {
       }
 
       // 段落剩下的部分并进当前页
-      slices.add(NovelPageSlice(
-        paragraph: b.index,
-        top: chunkStartY,
-        bottom: lastBottom,
-        paragraphStart: chunkStartLine == 0,
-      ));
+      slices.add(
+        NovelPageSlice(
+          paragraph: b.index,
+          top: chunkStartY,
+          bottom: lastBottom,
+          paragraphStart: chunkStartLine == 0,
+        ),
+      );
       used += gap + (lastBottom - chunkStartY);
     }
 
@@ -491,12 +500,14 @@ List<NovelHit> searchLayout(NovelChapterLayout layout, String query) {
       final tail = math.min(para.length, end + 14);
       final before = begin > 0 ? '…' : '';
       final after = tail < para.length ? '…' : '';
-      hits.add(NovelHit(
-        paragraph: i,
-        start: at,
-        end: end,
-        preview: '$before${para.substring(begin, tail)}$after',
-      ));
+      hits.add(
+        NovelHit(
+          paragraph: i,
+          start: at,
+          end: end,
+          preview: '$before${para.substring(begin, tail)}$after',
+        ),
+      );
       from = end;
       if (hits.length >= 500) return hits;
     }
@@ -516,10 +527,20 @@ Rect? hitRectInParagraph(NovelChapterLayout layout, NovelHit hit) {
     boxHeightStyle: ui.BoxHeightStyle.tight,
   );
   if (boxes.isEmpty) return null;
-  var rect = Rect.fromLTRB(boxes.first.left, boxes.first.top, boxes.first.right, boxes.first.bottom);
+  var rect = Rect.fromLTRB(
+    boxes.first.left,
+    boxes.first.top,
+    boxes.first.right,
+    boxes.first.bottom,
+  );
   for (var i = 1; i < boxes.length; i++) {
     rect = rect.expandToInclude(
-      Rect.fromLTRB(boxes[i].left, boxes[i].top, boxes[i].right, boxes[i].bottom),
+      Rect.fromLTRB(
+        boxes[i].left,
+        boxes[i].top,
+        boxes[i].right,
+        boxes[i].bottom,
+      ),
     );
   }
   return rect;
@@ -610,7 +631,10 @@ class NovelPagePainter extends CustomPainter {
           final color = isActive ? (activeHighlight ?? highlight) : highlight;
           if (color == null) continue;
           canvas.drawRRect(
-            RRect.fromRectAndRadius(rect.inflate(1.5), const Radius.circular(3)),
+            RRect.fromRectAndRadius(
+              rect.inflate(1.5),
+              const Radius.circular(4),
+            ),
             Paint()..color = color,
           );
         }

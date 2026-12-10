@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import '../../core/api.dart';
 import '../../core/session_scope.dart';
 import '../../core/theme.dart';
+import '../../widgets/ui.dart';
 
 /// P6b 编辑元数据（原型 1565-1631）：全部在 App 内完成，不跳网页端。
 ///
@@ -64,7 +65,10 @@ class _MetadataEditPageState extends State<MetadataEditPage> {
   }
 
   Future<void> _load() async {
-    setState(() { _loading = true; _error = null; });
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
     try {
       final results = await Future.wait<dynamic>(<Future<dynamic>>[
         _api.comic(widget.comicId),
@@ -84,16 +88,26 @@ class _MetadataEditPageState extends State<MetadataEditPage> {
       _tags = List<String>.from(detail.brief.tags);
       _initialCategories = List<String>.from(_categories);
       _initialTags = List<String>.from(_tags);
-      if (mounted) setState(() { _detail = detail; _loading = false; });
+      if (mounted)
+        setState(() {
+          _detail = detail;
+          _loading = false;
+        });
     } catch (e) {
-      if (mounted) setState(() { _error = '$e'; _loading = false; });
+      if (mounted)
+        setState(() {
+          _error = '$e';
+          _loading = false;
+        });
     }
   }
 
   void _flash(String msg) {
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(msg), behavior: SnackBarBehavior.floating));
+      ..showSnackBar(
+        SnackBar(content: Text(msg), behavior: SnackBarBehavior.floating),
+      );
   }
 
   Future<void> _save() async {
@@ -113,10 +127,13 @@ class _MetadataEditPageState extends State<MetadataEditPage> {
       final year = int.tryParse(_year.text.trim());
       final bodyChanged = <String, dynamic>{
         if (title != d.brief.title) 'title': title,
-        if (_author.text.trim() != (d.brief.author ?? '')) 'author': _author.text.trim(),
-        if (_publisher.text.trim() != (d.publisher ?? '')) 'publisher': _publisher.text.trim(),
+        if (_author.text.trim() != (d.brief.author ?? ''))
+          'author': _author.text.trim(),
+        if (_publisher.text.trim() != (d.publisher ?? ''))
+          'publisher': _publisher.text.trim(),
         if (year != d.year) 'year': year,
-        if (_description.text != d.description) 'description': _description.text,
+        if (_description.text != d.description)
+          'description': _description.text,
       };
       if (bodyChanged.isNotEmpty) {
         await api.updateComicMetadata(
@@ -163,9 +180,11 @@ class _MetadataEditPageState extends State<MetadataEditPage> {
       }
 
       if (mounted) {
-        _flash(changed == 0
-            ? '没有改动'
-            : '已保存 $changed 项${writeBackError.isEmpty ? '' : ' · $writeBackError'}');
+        _flash(
+          changed == 0
+              ? '没有改动'
+              : '已保存 $changed 项${writeBackError.isEmpty ? '' : ' · $writeBackError'}',
+        );
         // 回到详情页后它会重新加载，这里只回报「有改动」。
         Navigator.of(context).pop(changed > 0);
       }
@@ -188,16 +207,16 @@ class _MetadataEditPageState extends State<MetadataEditPage> {
     return a.any((x) => !b.contains(x));
   }
 
-  Future<void> _pickPills({
-    required bool isCategory,
-  }) async {
+  Future<void> _pickPills({required bool isCategory}) async {
     final c = context.colors;
     final seed = isCategory ? _allCategories : _allTags;
     final picked = await showModalBottomSheet<List<String>>(
       context: context,
       isScrollControlled: true,
       backgroundColor: c.card,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(18))),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+      ),
       builder: (ctx) => _PillPicker(
         title: isCategory ? '选择分类' : '选择标签',
         hint: '输入即搜索已有项，回车可直接新建',
@@ -222,12 +241,21 @@ class _MetadataEditPageState extends State<MetadataEditPage> {
     return Scaffold(
       appBar: AppBar(
         titleSpacing: 12,
-        title: const Text('编辑元数据', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700)),
+        title: const Text(
+          '编辑元数据',
+          style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700),
+        ),
         actions: <Widget>[
           TextButton(
             onPressed: _saving ? null : _save,
-            child: Text(_saving ? '保存中…' : '保存',
-                style: TextStyle(fontSize: 14, color: c.accentDeep, fontWeight: FontWeight.w600)),
+            child: Text(
+              _saving ? '保存中…' : '保存',
+              style: TextStyle(
+                fontSize: 14,
+                color: c.accentDeep,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
           ),
           const SizedBox(width: 4),
         ],
@@ -245,8 +273,11 @@ class _MetadataEditPageState extends State<MetadataEditPage> {
                   children: <Widget>[
                     Icon(Icons.cloud_off_outlined, size: 40, color: c.muted),
                     const SizedBox(height: 12),
-                    Text('加载失败：$_error', textAlign: TextAlign.center,
-                        style: TextStyle(fontSize: 13, color: c.text2)),
+                    Text(
+                      '加载失败：$_error',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(fontSize: 13, color: c.text2),
+                    ),
                     const SizedBox(height: 14),
                     FilledButton(onPressed: _load, child: const Text('重试')),
                   ],
@@ -266,7 +297,12 @@ class _MetadataEditPageState extends State<MetadataEditPage> {
                   _field('年份', _year, c, hint: '如 2024', numeric: true),
                 ], c),
                 const SizedBox(height: 18),
-                _section('分类', c, action: '管理全部分类 ›', onAction: () => context.push('/metadata-manage')),
+                _section(
+                  '分类',
+                  c,
+                  action: '管理全部分类',
+                  onAction: () => context.push('/metadata-manage'),
+                ),
                 _pillCard(
                   c,
                   items: _categories,
@@ -276,7 +312,12 @@ class _MetadataEditPageState extends State<MetadataEditPage> {
                   note: '分类写入 Comic.genre，管理页改名会批量同步已选书籍。',
                 ),
                 const SizedBox(height: 18),
-                _section('标签', c, action: '管理全部标签 ›', onAction: () => context.push('/metadata-manage')),
+                _section(
+                  '标签',
+                  c,
+                  action: '管理全部标签',
+                  onAction: () => context.push('/metadata-manage'),
+                ),
                 _pillCard(
                   c,
                   items: _tags,
@@ -291,8 +332,15 @@ class _MetadataEditPageState extends State<MetadataEditPage> {
                   TextField(
                     controller: _description,
                     maxLines: 4,
-                    style: TextStyle(fontSize: 12.5, height: 1.7, color: c.text2),
-                    decoration: const InputDecoration(border: InputBorder.none, isDense: true),
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      height: 1.7,
+                      color: c.text2,
+                    ),
+                    decoration: const InputDecoration(
+                      border: InputBorder.none,
+                      isDense: true,
+                    ),
                   ),
                 ], c),
                 const SizedBox(height: 14),
@@ -303,15 +351,30 @@ class _MetadataEditPageState extends State<MetadataEditPage> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: <Widget>[
-                            Text('写回原文件', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: c.ink)),
+                            Text(
+                              '写回原文件',
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                                color: c.ink,
+                              ),
+                            ),
                             const SizedBox(height: 3),
-                            Text('关闭时只改数据库，CBZ / EPUB 内的元数据文件保持不变',
-                                style: TextStyle(fontSize: 10.5, height: 1.5, color: c.muted)),
+                            Text(
+                              '关闭时只改数据库，CBZ / EPUB 内的元数据文件保持不变',
+                              style: TextStyle(
+                                fontSize: 10.5,
+                                height: 1.5,
+                                color: c.muted,
+                              ),
+                            ),
                           ],
                         ),
                       ),
-                      Switch(value: _writeBack, onChanged: (v) => setState(() => _writeBack = v),
-                          activeThumbColor: c.accent),
+                      UiSwitch(
+                        value: _writeBack,
+                        onChanged: (v) => setState(() => _writeBack = v),
+                      ),
                     ],
                   ),
                 ], c),
@@ -320,13 +383,18 @@ class _MetadataEditPageState extends State<MetadataEditPage> {
                   children: <Widget>[
                     Expanded(
                       child: OutlinedButton(
-                        onPressed: _saving ? null : () => Navigator.of(context).pop(),
+                        onPressed: _saving
+                            ? null
+                            : () => Navigator.of(context).pop(),
                         style: OutlinedButton.styleFrom(
                           minimumSize: const Size(0, 46),
                           side: BorderSide(color: c.line),
                           foregroundColor: c.text2,
                         ),
-                        child: const Text('取消', style: TextStyle(fontSize: 13.5)),
+                        child: const Text(
+                          '取消',
+                          style: TextStyle(fontSize: 13.5),
+                        ),
                       ),
                     ),
                     const SizedBox(width: 9),
@@ -334,94 +402,144 @@ class _MetadataEditPageState extends State<MetadataEditPage> {
                       flex: 2,
                       child: FilledButton(
                         onPressed: _saving ? null : _save,
-                        style: FilledButton.styleFrom(minimumSize: const Size(0, 46), backgroundColor: c.accent),
-                        child: Text(_saving ? '保存中…' : '保存修改', style: const TextStyle(fontSize: 13.5)),
+                        style: FilledButton.styleFrom(
+                          minimumSize: const Size(0, 46),
+                          backgroundColor: c.accent,
+                        ),
+                        child: Text(
+                          _saving ? '保存中…' : '保存修改',
+                          style: const TextStyle(fontSize: 13.5),
+                        ),
                       ),
                     ),
                   ],
                 ),
                 const SizedBox(height: 12),
-                Center(child: Text('接口 PUT /api/comics/:id/metadata · 只提交改动字段',
-                    style: TextStyle(fontSize: 10, color: c.muted))),
+                Center(
+                  child: Text(
+                    '接口 PUT /api/comics/:id/metadata · 只提交改动字段',
+                    style: TextStyle(fontSize: 10, color: c.muted),
+                  ),
+                ),
               ],
             ),
           if (_saving)
-            const Positioned.fill(child: ColoredBox(color: Color(0x22000000), child: Center(child: CircularProgressIndicator()))),
+            const Positioned.fill(
+              child: ColoredBox(
+                color: Color(0x22000000),
+                child: Center(child: CircularProgressIndicator()),
+              ),
+            ),
         ],
       ),
     );
   }
 
   Widget _intro(AppColors c) => Container(
-        padding: const EdgeInsets.all(13),
-        decoration: BoxDecoration(
-          color: c.card,
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: c.accentWash),
+    padding: const EdgeInsets.all(13),
+    decoration: BoxDecoration(
+      color: c.card,
+      borderRadius: BorderRadius.circular(12),
+      border: Border.all(color: c.accentWash),
+      boxShadow: c.cardShadow,
+    ),
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        Container(
+          width: 30,
+          height: 30,
+          decoration: BoxDecoration(
+            color: c.accentWash,
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: Icon(
+            Icons.description_outlined,
+            size: 17,
+            color: c.accentDeep,
+          ),
         ),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: <Widget>[
-            Container(
-              width: 30, height: 30,
-              decoration: BoxDecoration(color: c.accentWash, borderRadius: BorderRadius.circular(9)),
-              child: Icon(Icons.description_outlined, size: 17, color: c.accentDeep),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Text(
-                '分类、标签与原作（出版方）可在此就地新建、删除；保存时只提交改动字段。'
-                '全部在 App 内完成，不需要网页端。',
-                style: TextStyle(fontSize: 11.5, height: 1.65, color: c.text2),
-              ),
-            ),
-          ],
+        const SizedBox(width: 10),
+        Expanded(
+          child: Text(
+            '分类、标签与原作（出版方）可在此就地新建、删除；保存时只提交改动字段。'
+            '全部在 App 内完成，不需要网页端。',
+            style: TextStyle(fontSize: 11.5, height: 1.65, color: c.text2),
+          ),
         ),
-      );
+      ],
+    ),
+  );
 
-  Widget _section(String title, AppColors c, {String? action, VoidCallback? onAction}) => Padding(
-        padding: const EdgeInsets.fromLTRB(2, 0, 2, 8),
-        child: Row(
-          children: <Widget>[
-            Text(title, style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: c.ink)),
-            const Spacer(),
-            if (action != null)
-              GestureDetector(onTap: onAction,
-                  child: Text(action, style: TextStyle(fontSize: 11, color: c.accentDeep))),
-          ],
+  Widget _section(
+    String title,
+    AppColors c, {
+    String? action,
+    VoidCallback? onAction,
+  }) => Padding(
+    padding: const EdgeInsets.fromLTRB(2, 0, 2, 8),
+    child: Row(
+      children: <Widget>[
+        Text(
+          title,
+          style: TextStyle(
+            fontSize: 13.5,
+            fontWeight: FontWeight.w700,
+            color: c.ink,
+          ),
         ),
-      );
-
-  Widget _card(List<Widget> children, AppColors c) => Container(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
-        decoration: BoxDecoration(
-          color: c.card,
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: c.line),
-        ),
-        child: Column(children: children),
-      );
-
-  Widget _field(String label, TextEditingController controller, AppColors c,
-      {String? hint, bool numeric = false}) => Row(
-        children: <Widget>[
-          SizedBox(width: 58, child: Text(label, style: TextStyle(fontSize: 12.5, color: c.sub))),
-          Expanded(
-            child: TextField(
-              controller: controller,
-              keyboardType: numeric ? TextInputType.number : TextInputType.text,
-              style: TextStyle(fontSize: 13, color: c.ink),
-              decoration: InputDecoration(
-                hintText: hint,
-                hintStyle: TextStyle(fontSize: 12, color: c.muted),
-                border: InputBorder.none,
-                isDense: true,
-                contentPadding: const EdgeInsets.symmetric(vertical: 12),
-              ),
+        const Spacer(),
+        if (action != null)
+          GestureDetector(
+            onTap: onAction,
+            child: Text(
+              action,
+              style: TextStyle(fontSize: 11, color: c.accentDeep),
             ),
           ),
-        ],
-      );
+      ],
+    ),
+  );
+
+  Widget _card(List<Widget> children, AppColors c) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+    decoration: BoxDecoration(
+      color: c.card,
+      borderRadius: BorderRadius.circular(12),
+      border: Border.all(color: c.line),
+      boxShadow: c.cardShadow,
+    ),
+    child: Column(children: children),
+  );
+
+  Widget _field(
+    String label,
+    TextEditingController controller,
+    AppColors c, {
+    String? hint,
+    bool numeric = false,
+  }) => Row(
+    children: <Widget>[
+      SizedBox(
+        width: 58,
+        child: Text(label, style: TextStyle(fontSize: 12.5, color: c.sub)),
+      ),
+      Expanded(
+        child: TextField(
+          controller: controller,
+          keyboardType: numeric ? TextInputType.number : TextInputType.text,
+          style: TextStyle(fontSize: 13, color: c.ink),
+          decoration: InputDecoration(
+            hintText: hint,
+            hintStyle: TextStyle(fontSize: 12, color: c.muted),
+            border: InputBorder.none,
+            isDense: true,
+            contentPadding: const EdgeInsets.symmetric(vertical: 12),
+          ),
+        ),
+      ),
+    ],
+  );
 
   Widget _pillCard(
     AppColors c, {
@@ -430,55 +548,70 @@ class _MetadataEditPageState extends State<MetadataEditPage> {
     required VoidCallback onAdd,
     required String addLabel,
     required String note,
-  }) =>
-      Container(
-        padding: const EdgeInsets.all(12),
-        decoration: BoxDecoration(
-          color: c.card,
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: c.line),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+  }) => Container(
+    padding: const EdgeInsets.all(12),
+    decoration: BoxDecoration(
+      color: c.card,
+      borderRadius: BorderRadius.circular(12),
+      border: Border.all(color: c.line),
+      boxShadow: c.cardShadow,
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        Wrap(
+          spacing: 7,
+          runSpacing: 7,
           children: <Widget>[
-            Wrap(
-              spacing: 7,
-              runSpacing: 7,
-              children: <Widget>[
-                for (final item in items)
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                    decoration: BoxDecoration(color: c.fill, borderRadius: BorderRadius.circular(999)),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: <Widget>[
-                        Text(item, style: TextStyle(fontSize: 11.5, color: c.text2)),
-                        const SizedBox(width: 5),
-                        GestureDetector(
-                          onTap: () => onRemove(item),
-                          child: Icon(Icons.close, size: 13, color: c.muted),
-                        ),
-                      ],
-                    ),
-                  ),
-                GestureDetector(
-                  onTap: onAdd,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                    decoration: BoxDecoration(
-                      color: c.accentWash,
-                      borderRadius: BorderRadius.circular(999),
-                    ),
-                    child: Text(addLabel, style: TextStyle(fontSize: 11.5, color: c.accentDeep)),
-                  ),
+            for (final item in items)
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 6,
                 ),
-              ],
+                decoration: BoxDecoration(
+                  color: c.fill,
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    Text(
+                      item,
+                      style: TextStyle(fontSize: 11.5, color: c.text2),
+                    ),
+                    const SizedBox(width: 5),
+                    GestureDetector(
+                      onTap: () => onRemove(item),
+                      child: Icon(Icons.close, size: 13, color: c.muted),
+                    ),
+                  ],
+                ),
+              ),
+            GestureDetector(
+              onTap: onAdd,
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 6,
+                ),
+                decoration: BoxDecoration(
+                  color: c.accentWash,
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Text(
+                  addLabel,
+                  style: TextStyle(fontSize: 11.5, color: c.accentDeep),
+                ),
+              ),
             ),
-            const SizedBox(height: 9),
-            Text(note, style: TextStyle(fontSize: 10, height: 1.6, color: c.muted)),
           ],
         ),
-      );
+        const SizedBox(height: 9),
+        Text(note, style: TextStyle(fontSize: 10, height: 1.6, color: c.muted)),
+      ],
+    ),
+  );
 }
 
 /// 分类 / 标签选择器：输入即过滤，回车新建；点选/取消多选，返回最终选择列表。
@@ -511,7 +644,8 @@ class _PillPickerState extends State<_PillPicker> {
     super.initState();
     _selected = List<String>.from(widget.selected);
     _controller.addListener(() {
-      if (mounted) setState(() => _query = _controller.text.trim().toLowerCase());
+      if (mounted)
+        setState(() => _query = _controller.text.trim().toLowerCase());
     });
   }
 
@@ -528,25 +662,36 @@ class _PillPickerState extends State<_PillPicker> {
         .where((f) => f.name.toLowerCase().contains(_query))
         .take(80)
         .toList();
-    final canCreate = _query.isNotEmpty &&
+    final canCreate =
+        _query.isNotEmpty &&
         !widget.options.any((f) => f.name.toLowerCase() == _query);
 
     return SafeArea(
       child: Padding(
         padding: EdgeInsets.only(
-          left: 18, right: 18, top: 14,
+          left: 18,
+          right: 18,
+          top: 14,
           bottom: MediaQuery.of(context).viewInsets.bottom + 16,
         ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: <Widget>[
-            Text(widget.title, style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: c.ink)),
+            Text(
+              widget.title,
+              style: TextStyle(
+                fontSize: 15,
+                fontWeight: FontWeight.w700,
+                color: c.ink,
+              ),
+            ),
             const SizedBox(height: 10),
             TextField(
               controller: _controller,
               onSubmitted: (value) {
                 final v = value.trim();
-                if (v.isNotEmpty && !_selected.contains(v)) setState(() => _selected.add(v));
+                if (v.isNotEmpty && !_selected.contains(v))
+                  setState(() => _selected.add(v));
                 _controller.clear();
               },
               style: TextStyle(fontSize: 13, color: c.ink),
@@ -556,7 +701,10 @@ class _PillPickerState extends State<_PillPicker> {
                 prefixIcon: Icon(Icons.search, size: 18, color: c.muted),
                 filled: true,
                 fillColor: c.fill,
-                border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                  borderSide: BorderSide.none,
+                ),
                 isDense: true,
               ),
             ),
@@ -566,12 +714,15 @@ class _PillPickerState extends State<_PillPicker> {
                 child: TextButton.icon(
                   onPressed: () {
                     final v = _controller.text.trim();
-                    if (v.isNotEmpty && !_selected.contains(v)) setState(() => _selected.add(v));
+                    if (v.isNotEmpty && !_selected.contains(v))
+                      setState(() => _selected.add(v));
                     _controller.clear();
                   },
                   icon: Icon(Icons.add, size: 16, color: c.accentDeep),
-                  label: Text('新建「${_controller.text.trim()}」',
-                      style: TextStyle(fontSize: 12, color: c.accentDeep)),
+                  label: Text(
+                    '新建「${_controller.text.trim()}」',
+                    style: TextStyle(fontSize: 12, color: c.accentDeep),
+                  ),
                 ),
               ),
             const SizedBox(height: 6),
@@ -584,9 +735,17 @@ class _PillPickerState extends State<_PillPicker> {
                   final on = _selected.contains(f.name);
                   return ListTile(
                     dense: true,
-                    title: Text(f.name, style: TextStyle(fontSize: 12.5, color: c.ink)),
-                    subtitle: Text('${f.count} 本引用', style: TextStyle(fontSize: 10, color: c.muted)),
-                    trailing: on ? Icon(Icons.check_rounded, size: 18, color: c.accent) : null,
+                    title: Text(
+                      f.name,
+                      style: TextStyle(fontSize: 12.5, color: c.ink),
+                    ),
+                    subtitle: Text(
+                      '${f.count} 本引用',
+                      style: TextStyle(fontSize: 10, color: c.muted),
+                    ),
+                    trailing: on
+                        ? Icon(Icons.check_rounded, size: 18, color: c.accent)
+                        : null,
                     onTap: () => setState(() {
                       if (on) {
                         _selected.remove(f.name);
@@ -601,11 +760,17 @@ class _PillPickerState extends State<_PillPicker> {
             const SizedBox(height: 8),
             Row(
               children: <Widget>[
-                Text('已选 ${_selected.length} 项', style: TextStyle(fontSize: 11, color: c.sub)),
+                Text(
+                  '已选 ${_selected.length} 项',
+                  style: TextStyle(fontSize: 11, color: c.sub),
+                ),
                 const Spacer(),
                 FilledButton(
                   onPressed: () => Navigator.pop(context, _selected),
-                  style: FilledButton.styleFrom(backgroundColor: c.accent, minimumSize: const Size(110, 40)),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: c.accent,
+                    minimumSize: const Size(110, 40),
+                  ),
                   child: const Text('确定', style: TextStyle(fontSize: 13)),
                 ),
               ],

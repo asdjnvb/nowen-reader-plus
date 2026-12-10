@@ -5,8 +5,10 @@ import 'package:go_router/go_router.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/api.dart';
+import '../../core/back_exit.dart';
 import '../../core/session_scope.dart';
 import '../../core/theme.dart';
+import '../../core/ui_prefs.dart';
 import '../../widgets/comic_row.dart';
 import '../../widgets/comic_tile.dart';
 import '../../widgets/popover.dart';
@@ -43,7 +45,8 @@ class _LibrarySearchPageState extends State<LibrarySearchPage> {
   /// 原型 P4 / P5 的「本地 / 在线」分段。在线走 [OnlineSearchView]，它自己
   /// 管流式搜索的全部状态，搜索框在父页、通过 key 调它的 `search()`。
   bool _online = false;
-  final GlobalKey<OnlineSearchViewState> _onlineView = GlobalKey<OnlineSearchViewState>();
+  final GlobalKey<OnlineSearchViewState> _onlineView =
+      GlobalKey<OnlineSearchViewState>();
 
   /// 顶栏的网格 / 列表切换
   bool _listView = false;
@@ -78,12 +81,16 @@ class _LibrarySearchPageState extends State<LibrarySearchPage> {
       _filter.sort != ComicSort.title;
 
   /// 全部筛选里还有「类型 / 书库」这类不在胶囊条上的条件
-  bool get _hasHiddenFilter => _filter.kind != ComicKind.all || _filter.hasLibrary;
+  bool get _hasHiddenFilter =>
+      _filter.kind != ComicKind.all || _filter.hasLibrary;
 
   @override
   void initState() {
     super.initState();
     _scroll.addListener(_onScroll);
+    UiPrefs.onlineEnabled.addListener(_onOnlinePrefChanged);
+    // 返回键先收起键盘，而不是退出 App
+    BackInterceptor.register(this, _consumeBack);
     // SessionScope 是 InheritedWidget，initState 里取不到 api
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
@@ -92,8 +99,30 @@ class _LibrarySearchPageState extends State<LibrarySearchPage> {
     });
   }
 
+  bool _consumeBack() {
+    if (_focus.hasFocus) {
+      _focus.unfocus();
+      return true;
+    }
+    return false;
+  }
+
+  /// 设置里关掉在线书库后，「本地 / 在线」分段整条收起。
+  ///
+  /// 只隐藏「在线」那个 tab 不行：剩一个「本地」独占整行既没意义也难看，
+  /// 所以连分段条一起去掉，搜索框换成纯本地样式。万一当时正停在线模式，
+  /// 顺手退回本地，避免界面上没有出口。
+  void _onOnlinePrefChanged() {
+    if (!mounted) return;
+    setState(() {
+      if (!UiPrefs.onlineEnabled.value) _online = false;
+    });
+  }
+
   @override
   void dispose() {
+    BackInterceptor.unregister(this);
+    UiPrefs.onlineEnabled.removeListener(_onOnlinePrefChanged);
     _debounce?.cancel();
     _scroll.removeListener(_onScroll);
     _scroll.dispose();
@@ -123,9 +152,10 @@ class _LibrarySearchPageState extends State<LibrarySearchPage> {
   Future<void> _remember(String raw) async {
     final q = raw.trim();
     if (q.isEmpty) return;
-    final next = <String>[q, ..._history.where((e) => e != q)]
-        .take(_historyMax)
-        .toList(growable: false);
+    final next = <String>[
+      q,
+      ..._history.where((e) => e != q),
+    ].take(_historyMax).toList(growable: false);
     if (mounted) setState(() => _history = next);
     final sp = await SharedPreferences.getInstance();
     await sp.setStringList(_kHistory, next);
@@ -309,7 +339,9 @@ class _LibrarySearchPageState extends State<LibrarySearchPage> {
       width: 268,
       builder: (_, close, h) => _FacetPopover(
         items: _pubs,
-        selectedKeys: <String>[if (_filter.publisher != null) _filter.publisher!],
+        selectedKeys: <String>[
+          if (_filter.publisher != null) _filter.publisher!,
+        ],
         noun: '原作',
         searchable: true,
         maxHeight: h,
@@ -337,15 +369,18 @@ class _LibrarySearchPageState extends State<LibrarySearchPage> {
         searchable: true,
         maxHeight: h,
         emptyHint: _facetsLoading ? '正在读取标签…' : '这本书库还没有标签',
-        onMultiChanged: (picked) =>
-            _applyFilter(_filter.withTags(picked.map((f) => f.name).toList(growable: false))),
+        onMultiChanged: (picked) => _applyFilter(
+          _filter.withTags(picked.map((f) => f.name).toList(growable: false)),
+        ),
         onDone: () => close(null),
       ),
     );
   }
 
   Future<void> _pickStatus() async {
-    final current = _filter.favoritesOnly ? 'fav' : (_filter.status?.value ?? '');
+    final current = _filter.favoritesOnly
+        ? 'fav'
+        : (_filter.status?.value ?? '');
     final picked = await showAnchorPopover<PopoverPick<String>>(
       context,
       anchor: _statusKey,
@@ -385,13 +420,18 @@ class _LibrarySearchPageState extends State<LibrarySearchPage> {
       builder: (_, close, h) => _ChoicePopover(
         current: _filter.sort.field,
         maxHeight: h,
-        options: <_Opt>[for (final s in ComicSort.values) _Opt(s.field, s.label, '')],
+        options: <_Opt>[
+          for (final s in ComicSort.values) _Opt(s.field, s.label, ''),
+        ],
         onPick: (v) => close(PopoverPick<String>(v)),
       ),
     );
     if (picked == null || !mounted) return;
     final v = picked.value;
-    final sort = ComicSort.values.firstWhere((s) => s.field == v, orElse: () => ComicSort.title);
+    final sort = ComicSort.values.firstWhere(
+      (s) => s.field == v,
+      orElse: () => ComicSort.title,
+    );
     _applyFilter(_filter.copyWith(sort: sort));
   }
 
@@ -405,10 +445,16 @@ class _LibrarySearchPageState extends State<LibrarySearchPage> {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    // 在线书库总开关关掉时，搜索页只留本地：分段条整条不画
+    final onlineOn = UiPrefs.onlineEnabled.value;
+    final showOnline = onlineOn && _online;
     return Scaffold(
       appBar: AppBar(
         titleSpacing: 16,
-        title: const Text('搜索', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w600)),
+        title: const Text(
+          '搜索',
+          style: TextStyle(fontSize: 19, fontWeight: FontWeight.w600),
+        ),
         actions: <Widget>[
           IconButton(
             tooltip: _listView ? '切换为网格' : '切换为列表',
@@ -424,15 +470,16 @@ class _LibrarySearchPageState extends State<LibrarySearchPage> {
       ),
       body: Column(
         children: <Widget>[
+          if (onlineOn)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+              child: _segmented(c),
+            ),
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-            child: _segmented(c),
+            padding: EdgeInsets.fromLTRB(16, onlineOn ? 12 : 8, 16, 0),
+            child: showOnline ? _onlineSearchCard(c) : _searchCard(c),
           ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-            child: _online ? _onlineSearchCard(c) : _searchCard(c),
-          ),
-          if (!_online) ...<Widget>[
+          if (!showOnline) ...<Widget>[
             _filterPills(c),
             if (_loading && _items.isNotEmpty)
               LinearProgressIndicator(
@@ -442,7 +489,7 @@ class _LibrarySearchPageState extends State<LibrarySearchPage> {
               ),
           ],
           Expanded(
-            child: _online
+            child: showOnline
                 ? OnlineSearchView(
                     key: _onlineView,
                     onQueryPicked: (word) {
@@ -489,10 +536,17 @@ class _LibrarySearchPageState extends State<LibrarySearchPage> {
           alignment: Alignment.center,
           decoration: BoxDecoration(
             color: active ? c.card : Colors.transparent,
-            borderRadius: BorderRadius.circular(9),
-            boxShadow: active && !c.dark
-                ? const <BoxShadow>[
-                    BoxShadow(color: Color(0x1F111827), blurRadius: 3, offset: Offset(0, 1)),
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(
+              color: active ? c.line : Colors.transparent,
+            ),
+            boxShadow: active
+                ? <BoxShadow>[
+                    BoxShadow(
+                      color: const Color(0xFF111827).withValues(alpha: 0.08),
+                      offset: const Offset(0, 1),
+                      blurRadius: 4,
+                    ),
                   ]
                 : null,
           ),
@@ -510,13 +564,23 @@ class _LibrarySearchPageState extends State<LibrarySearchPage> {
   }
 
   Widget _searchCard(AppColors c) {
-    return Container(
+    // 焦点框画在整个卡片外圈：全局主题的 focusedBorder 只包住文字区域，
+    // 视觉上像断成两截，这里把内层边框关掉、外层自己响应焦点。
+    return AnimatedBuilder(
+      animation: _focus,
+      builder: (context, _) {
+        final focused = _focus.hasFocus;
+        return Container(
       height: 44,
       padding: const EdgeInsets.symmetric(horizontal: 12),
       decoration: BoxDecoration(
         color: c.card,
-        borderRadius: BorderRadius.circular(13),
-        border: Border.all(color: c.line),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: focused ? c.accent : c.line,
+          width: focused ? 1.5 : 1,
+        ),
+        boxShadow: c.cardShadow,
       ),
       child: Row(
         children: <Widget>[
@@ -532,7 +596,10 @@ class _LibrarySearchPageState extends State<LibrarySearchPage> {
               style: TextStyle(fontSize: 13.5, color: c.ink),
               decoration: InputDecoration(
                 isDense: true,
+                filled: false,
                 border: InputBorder.none,
+                enabledBorder: InputBorder.none,
+                focusedBorder: InputBorder.none,
                 hintText: '在本地书库搜索：书名 / 作者 / 标签',
                 hintStyle: TextStyle(fontSize: 13.5, color: c.muted),
               ),
@@ -559,7 +626,7 @@ class _LibrarySearchPageState extends State<LibrarySearchPage> {
               height: 30,
               decoration: BoxDecoration(
                 color: _query.isEmpty ? c.fill : c.accent,
-                borderRadius: BorderRadius.circular(9),
+                borderRadius: BorderRadius.circular(8),
               ),
               child: Icon(
                 Icons.search_rounded,
@@ -570,6 +637,8 @@ class _LibrarySearchPageState extends State<LibrarySearchPage> {
           ),
         ],
       ),
+        );
+      },
     );
   }
 
@@ -577,13 +646,20 @@ class _LibrarySearchPageState extends State<LibrarySearchPage> {
   /// 切来源时关键词留着 —— 用户多半是「本地没搜到，换在线试试」。
   Widget _onlineSearchCard(AppColors c) {
     final hasText = _ctrl.text.trim().isNotEmpty;
-    return Container(
+    return AnimatedBuilder(
+      animation: _focus,
+      builder: (context, _) {
+        final focused = _focus.hasFocus;
+        return Container(
       height: 44,
       padding: const EdgeInsets.symmetric(horizontal: 12),
       decoration: BoxDecoration(
         color: c.dark ? c.fill : c.accentWash.withValues(alpha: 0.55),
-        borderRadius: BorderRadius.circular(13),
-        border: Border.all(color: c.accent.withValues(alpha: 0.28)),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: focused ? c.accent : c.accent.withValues(alpha: 0.28),
+          width: focused ? 1.5 : 1,
+        ),
       ),
       child: Row(
         children: <Widget>[
@@ -602,6 +678,9 @@ class _LibrarySearchPageState extends State<LibrarySearchPage> {
               decoration: InputDecoration(
                 isDense: true,
                 border: InputBorder.none,
+                filled: false,
+                enabledBorder: InputBorder.none,
+                focusedBorder: InputBorder.none,
                 hintText: '搜索在线书源，如：书名 / 作者',
                 hintStyle: TextStyle(fontSize: 13.5, color: c.muted),
               ),
@@ -628,7 +707,7 @@ class _LibrarySearchPageState extends State<LibrarySearchPage> {
               height: 30,
               decoration: BoxDecoration(
                 color: hasText ? c.accent : c.card,
-                borderRadius: BorderRadius.circular(9),
+                borderRadius: BorderRadius.circular(8),
               ),
               child: Icon(
                 Icons.search_rounded,
@@ -639,6 +718,8 @@ class _LibrarySearchPageState extends State<LibrarySearchPage> {
           ),
         ],
       ),
+        );
+      },
     );
   }
 
@@ -672,7 +753,8 @@ class _LibrarySearchPageState extends State<LibrarySearchPage> {
                         label: '分类',
                         value: _frameName(category: true),
                         onTap: _pickCategory,
-                        onClear: () => _applyFilter(_filter.withScope(category: null)),
+                        onClear: () =>
+                            _applyFilter(_filter.withScope(category: null)),
                       ),
                       _pill(
                         c,
@@ -680,7 +762,8 @@ class _LibrarySearchPageState extends State<LibrarySearchPage> {
                         label: '原作',
                         value: _frameName(publisher: true),
                         onTap: _pickPublisher,
-                        onClear: () => _applyFilter(_filter.withScope(publisher: null)),
+                        onClear: () =>
+                            _applyFilter(_filter.withScope(publisher: null)),
                       ),
                       _pill(
                         c,
@@ -688,7 +771,8 @@ class _LibrarySearchPageState extends State<LibrarySearchPage> {
                         label: '标签',
                         value: _tagValue,
                         onTap: _pickTag,
-                        onClear: () => _applyFilter(_filter.withTags(const <String>[])),
+                        onClear: () =>
+                            _applyFilter(_filter.withTags(const <String>[])),
                       ),
                       _pill(
                         c,
@@ -704,9 +788,13 @@ class _LibrarySearchPageState extends State<LibrarySearchPage> {
                         c,
                         key: _sortKey,
                         label: '排序',
-                        value: _filter.sort == ComicSort.title ? null : _filter.sort.label,
+                        value: _filter.sort == ComicSort.title
+                            ? null
+                            : _filter.sort.label,
                         onTap: _pickSort,
-                        onClear: () => _applyFilter(_filter.copyWith(sort: ComicSort.title)),
+                        onClear: () => _applyFilter(
+                          _filter.copyWith(sort: ComicSort.title),
+                        ),
                       ),
                     ],
                   ),
@@ -753,7 +841,9 @@ class _LibrarySearchPageState extends State<LibrarySearchPage> {
   String? get _tagValue {
     if (_filter.tags.isEmpty) return null;
     final names = _filter.tagNames.isEmpty ? _filter.tags : _filter.tagNames;
-    return names.length == 1 ? names.first : '${names.first} +${names.length - 1}';
+    return names.length == 1
+        ? names.first
+        : '${names.first} +${names.length - 1}';
   }
 
   String? get _statusLabel {
@@ -783,7 +873,9 @@ class _LibrarySearchPageState extends State<LibrarySearchPage> {
             color: active ? c.accentWash : c.fill,
             borderRadius: BorderRadius.circular(999),
             border: Border.all(
-              color: active ? c.accent.withValues(alpha: 0.26) : Colors.transparent,
+              color: active
+                  ? c.accent.withValues(alpha: 0.26)
+                  : Colors.transparent,
             ),
           ),
           child: Row(
@@ -808,7 +900,11 @@ class _LibrarySearchPageState extends State<LibrarySearchPage> {
                   onTap: onClear,
                   child: Padding(
                     padding: const EdgeInsets.fromLTRB(2, 6, 6, 6),
-                    child: Icon(Icons.close_rounded, size: 13, color: c.accentDeep),
+                    child: Icon(
+                      Icons.close_rounded,
+                      size: 13,
+                      color: c.accentDeep,
+                    ),
                   ),
                 )
               else
@@ -838,14 +934,21 @@ class _LibrarySearchPageState extends State<LibrarySearchPage> {
           children: <Widget>[
             const Text(
               '全部筛选',
-              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFFFFFFFF)),
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: Color(0xFFFFFFFF),
+              ),
             ),
             if (_hasHiddenFilter) ...<Widget>[
               const SizedBox(width: 5),
               Container(
                 width: 6,
                 height: 6,
-                decoration: const BoxDecoration(color: Color(0xFFFFFFFF), shape: BoxShape.circle),
+                decoration: const BoxDecoration(
+                  color: Color(0xFFFFFFFF),
+                  shape: BoxShape.circle,
+                ),
               ),
             ],
           ],
@@ -860,7 +963,9 @@ class _LibrarySearchPageState extends State<LibrarySearchPage> {
     if (!_active) return _startPane(c);
 
     if (_loading && _items.isEmpty) {
-      return Center(child: CircularProgressIndicator(strokeWidth: 2, color: c.accent));
+      return Center(
+        child: CircularProgressIndicator(strokeWidth: 2, color: c.accent),
+      );
     }
 
     if (_error != null && _items.isEmpty) {
@@ -894,8 +999,15 @@ class _LibrarySearchPageState extends State<LibrarySearchPage> {
                   onTap: _pickSort,
                   child: Row(
                     children: <Widget>[
-                      Text('按${_filter.sort.label}', style: TextStyle(fontSize: 11.5, color: c.muted)),
-                      Icon(Icons.arrow_drop_down_rounded, size: 15, color: c.muted),
+                      Text(
+                        '按${_filter.sort.label}',
+                        style: TextStyle(fontSize: 11.5, color: c.muted),
+                      ),
+                      Icon(
+                        Icons.arrow_drop_down_rounded,
+                        size: 15,
+                        color: c.muted,
+                      ),
                     ],
                   ),
                 ),
@@ -928,17 +1040,14 @@ class _LibrarySearchPageState extends State<LibrarySearchPage> {
                 crossAxisSpacing: 12,
                 childAspectRatio: 0.54,
               ),
-              delegate: SliverChildBuilderDelegate(
-                (context, i) {
-                  final comic = _items[i];
-                  return ComicTile(
-                    comic: comic,
-                    headers: _headers,
-                    onTap: () => _openComic(comic),
-                  );
-                },
-                childCount: _items.length,
-              ),
+              delegate: SliverChildBuilderDelegate((context, i) {
+                final comic = _items[i];
+                return ComicTile(
+                  comic: comic,
+                  headers: _headers,
+                  onTap: () => _openComic(comic),
+                );
+              }, childCount: _items.length),
             ),
           ),
         SliverToBoxAdapter(
@@ -979,8 +1088,14 @@ class _LibrarySearchPageState extends State<LibrarySearchPage> {
                 onTap: _clearHistory,
                 behavior: HitTestBehavior.opaque,
                 child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-                  child: Text('清空', style: TextStyle(fontSize: 12, color: c.muted)),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 4,
+                    vertical: 2,
+                  ),
+                  child: Text(
+                    '清空',
+                    style: TextStyle(fontSize: 12, color: c.muted),
+                  ),
                 ),
               ),
             ],
@@ -1065,7 +1180,8 @@ class _LibrarySearchPageState extends State<LibrarySearchPage> {
   }
 
   Widget _emptyPane(AppColors c) {
-    final hasFilter = _filter.hasScope ||
+    final hasFilter =
+        _filter.hasScope ||
         _filter.status != null ||
         _filter.favoritesOnly ||
         _filter.kind != ComicKind.all ||
@@ -1101,7 +1217,9 @@ class _LibrarySearchPageState extends State<LibrarySearchPage> {
                     foregroundColor: c.sub,
                     side: BorderSide(color: c.line),
                     padding: const EdgeInsets.symmetric(vertical: 12),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(11)),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(8),
+                    ),
                   ),
                   child: const Text('清空关键词', style: TextStyle(fontSize: 13)),
                 ),
@@ -1115,7 +1233,9 @@ class _LibrarySearchPageState extends State<LibrarySearchPage> {
                     foregroundColor: c.accent,
                     side: BorderSide(color: c.line),
                     padding: const EdgeInsets.symmetric(vertical: 12),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(11)),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(8),
+                    ),
                   ),
                   child: const Text('清空筛选', style: TextStyle(fontSize: 13)),
                 ),
@@ -1131,7 +1251,11 @@ class _LibrarySearchPageState extends State<LibrarySearchPage> {
   Widget _label(AppColors c, String text) {
     return Text(
       text,
-      style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: c.sub),
+      style: TextStyle(
+        fontSize: 12.5,
+        fontWeight: FontWeight.w600,
+        color: c.sub,
+      ),
     );
   }
 
@@ -1238,7 +1362,9 @@ class _FacetPopoverState extends State<_FacetPopover> {
     setState(() {
       if (!_selected.remove(f.key)) _selected.add(f.key);
     });
-    final picked = widget.items.where((e) => _selected.contains(e.key)).toList(growable: false);
+    final picked = widget.items
+        .where((e) => _selected.contains(e.key))
+        .toList(growable: false);
     widget.onMultiChanged?.call(picked);
   }
 
@@ -1248,7 +1374,9 @@ class _FacetPopoverState extends State<_FacetPopover> {
     final keyword = _q.trim().toLowerCase();
     final matched = keyword.isEmpty
         ? widget.items
-        : widget.items.where((f) => f.name.toLowerCase().contains(keyword)).toList(growable: false);
+        : widget.items
+              .where((f) => f.name.toLowerCase().contains(keyword))
+              .toList(growable: false);
 
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -1261,7 +1389,7 @@ class _FacetPopoverState extends State<_FacetPopover> {
               padding: const EdgeInsets.symmetric(horizontal: 9),
               decoration: BoxDecoration(
                 color: c.fill,
-                borderRadius: BorderRadius.circular(9),
+                borderRadius: BorderRadius.circular(8),
               ),
               child: Row(
                 children: <Widget>[
@@ -1355,14 +1483,23 @@ class _FacetPopoverState extends State<_FacetPopover> {
                       widget.onMultiChanged?.call(const <FacetItem>[]);
                     },
                     child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                      child: Text('清空', style: TextStyle(fontSize: 12, color: c.sub)),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 4,
+                      ),
+                      child: Text(
+                        '清空',
+                        style: TextStyle(fontSize: 12, color: c.sub),
+                      ),
                     ),
                   ),
                 GestureDetector(
                   onTap: widget.onDone,
                   child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 5,
+                    ),
                     decoration: BoxDecoration(
                       color: c.accent,
                       borderRadius: BorderRadius.circular(8),

@@ -6,8 +6,10 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/api.dart';
+import '../../core/notice_center.dart';
 import '../../core/session_scope.dart';
 import '../../core/theme.dart';
+import '../../widgets/ui.dart';
 
 /// P11b 上传到书库（原型 2765-2837）。
 ///
@@ -37,7 +39,8 @@ class _UploadTask {
   String message = '';
   CancelToken? cancelToken;
 
-  bool get active => state == _TaskState.queued || state == _TaskState.uploading;
+  bool get active =>
+      state == _TaskState.queued || state == _TaskState.uploading;
 }
 
 class _UploadPageState extends State<UploadPage> {
@@ -60,7 +63,18 @@ class _UploadPageState extends State<UploadPage> {
 
   /// 按目标书库类型给出允许的扩展名（与后端 allowedExtensionsForLibraryType 对齐）
   List<String> get _allowedExt {
-    const comic = <String>['cbz', 'zip', 'rar', '7z', 'pdf', 'jpg', 'jpeg', 'png', 'webp', 'gif'];
+    const comic = <String>[
+      'cbz',
+      'zip',
+      'rar',
+      '7z',
+      'pdf',
+      'jpg',
+      'jpeg',
+      'png',
+      'webp',
+      'gif',
+    ];
     const novel = <String>['epub', 'txt', 'mobi', 'azw3', 'md', 'pdf'];
     final type = _target?.type ?? 'comic';
     if (type == 'novel') return novel;
@@ -102,7 +116,8 @@ class _UploadPageState extends State<UploadPage> {
       // 默认选第一个漫画/混合库，跟原型「漫画」默认一致
       _target = manageable.isEmpty
           ? null
-          : (manageable.where((l) => !l.isNovel).firstOrNull ?? manageable.first);
+          : (manageable.where((l) => !l.isNovel).firstOrNull ??
+                manageable.first);
       if (mounted) {
         setState(() {
           _libs = manageable;
@@ -111,7 +126,11 @@ class _UploadPageState extends State<UploadPage> {
         });
       }
     } catch (e) {
-      if (mounted) setState(() { _error = '$e'; _loading = false; });
+      if (mounted)
+        setState(() {
+          _error = '$e';
+          _loading = false;
+        });
     }
   }
 
@@ -139,11 +158,9 @@ class _UploadPageState extends State<UploadPage> {
       for (final f in picked) {
         final path = f.path;
         if (path == null || !File(path).existsSync()) continue;
-        added.add(_UploadTask(
-          name: f.name,
-          path: path,
-          size: f.lengthSync() ?? 0,
-        ));
+        added.add(
+          _UploadTask(name: f.name, path: path, size: f.lengthSync() ?? 0),
+        );
       }
       if (added.isEmpty) {
         _flash('没能读取选中的文件');
@@ -218,6 +235,11 @@ class _UploadPageState extends State<UploadPage> {
         try {
           await _api.scanLibrary(_target!.id);
           _flash('已上传，书库扫描完成');
+          await NoticeCenter.add(
+            title: '导入完成',
+            body: '${_tasks.where((t) => t.state == _TaskState.done).length} 个文件已上传并扫描入库',
+            kind: 'import',
+          );
         } catch (e) {
           _flash('文件已上传，但扫描失败：$e');
         } finally {
@@ -251,7 +273,9 @@ class _UploadPageState extends State<UploadPage> {
     await showModalBottomSheet<void>(
       context: context,
       backgroundColor: c.card,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(18))),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+      ),
       builder: (ctx) => SafeArea(
         child: Padding(
           padding: const EdgeInsets.fromLTRB(18, 14, 18, 18),
@@ -259,15 +283,29 @@ class _UploadPageState extends State<UploadPage> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
-              Text('本次会话记录', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: c.ink)),
+              Text(
+                '本次会话记录',
+                style: TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w700,
+                  color: c.ink,
+                ),
+              ),
               const SizedBox(height: 4),
-              Text('服务端不提供历史上传记录，这里只显示 App 启动以来真实上传过的文件。',
-                  style: TextStyle(fontSize: 11, color: c.muted, height: 1.5)),
+              Text(
+                '服务端不提供历史上传记录，这里只显示 App 启动以来真实上传过的文件。',
+                style: TextStyle(fontSize: 11, color: c.muted, height: 1.5),
+              ),
               const SizedBox(height: 10),
               if (done.isEmpty)
                 Padding(
                   padding: const EdgeInsets.symmetric(vertical: 22),
-                  child: Center(child: Text('还没有上传记录', style: TextStyle(fontSize: 12, color: c.sub))),
+                  child: Center(
+                    child: Text(
+                      '还没有上传记录',
+                      style: TextStyle(fontSize: 12, color: c.sub),
+                    ),
+                  ),
                 )
               else
                 Flexible(
@@ -278,14 +316,25 @@ class _UploadPageState extends State<UploadPage> {
                         ListTile(
                           dense: true,
                           leading: Icon(
-                            t.state == _TaskState.done ? Icons.check_circle_outline : Icons.error_outline,
+                            t.state == _TaskState.done
+                                ? Icons.check_circle_outline
+                                : Icons.error_outline,
                             size: 18,
-                            color: t.state == _TaskState.done ? c.accent : c.muted,
+                            color: t.state == _TaskState.done
+                                ? c.accent
+                                : c.muted,
                           ),
-                          title: Text(t.name, style: TextStyle(fontSize: 12.5, color: c.ink),
-                              maxLines: 1, overflow: TextOverflow.ellipsis),
-                          subtitle: Text(_fmtSize(t.size) + (t.message.isEmpty ? '' : ' · ${t.message}'),
-                              style: TextStyle(fontSize: 10.5, color: c.sub)),
+                          title: Text(
+                            t.name,
+                            style: TextStyle(fontSize: 12.5, color: c.ink),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          subtitle: Text(
+                            _fmtSize(t.size) +
+                                (t.message.isEmpty ? '' : ' · ${t.message}'),
+                            style: TextStyle(fontSize: 10.5, color: c.sub),
+                          ),
                         ),
                     ],
                   ),
@@ -303,10 +352,16 @@ class _UploadPageState extends State<UploadPage> {
     return Scaffold(
       appBar: AppBar(
         titleSpacing: 12,
-        title: const Text('上传到书库', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700)),
+        title: const Text(
+          '上传到书库',
+          style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700),
+        ),
         actions: <Widget>[
-          IconButton(tooltip: '记录', onPressed: _showRecords,
-              icon: Icon(Icons.history, size: 20, color: c.sub)),
+          IconButton(
+            tooltip: '记录',
+            onPressed: _showRecords,
+            icon: Icon(Icons.history, size: 20, color: c.sub),
+          ),
           const SizedBox(width: 4),
         ],
       ),
@@ -323,8 +378,11 @@ class _UploadPageState extends State<UploadPage> {
                   children: <Widget>[
                     Icon(Icons.cloud_off_outlined, size: 40, color: c.muted),
                     const SizedBox(height: 12),
-                    Text('加载书库失败：$_error', textAlign: TextAlign.center,
-                        style: TextStyle(fontSize: 13, color: c.text2)),
+                    Text(
+                      '加载书库失败：$_error',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(fontSize: 13, color: c.text2),
+                    ),
                     const SizedBox(height: 14),
                     FilledButton(onPressed: _load, child: const Text('重试')),
                   ],
@@ -348,17 +406,25 @@ class _UploadPageState extends State<UploadPage> {
             ),
           if (_toast.isNotEmpty)
             Positioned(
-              left: 0, right: 0, bottom: 24,
+              left: 0,
+              right: 0,
+              bottom: 24,
               child: Center(
                 child: Container(
                   constraints: const BoxConstraints(maxWidth: 420),
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 10,
+                  ),
                   decoration: BoxDecoration(
                     color: c.ink.withValues(alpha: 0.92),
-                    borderRadius: BorderRadius.circular(10),
+                    borderRadius: BorderRadius.circular(8),
                   ),
-                  child: Text(_toast, textAlign: TextAlign.center,
-                      style: TextStyle(fontSize: 12, color: c.bg)),
+                  child: Text(
+                    _toast,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: 12, color: c.bg),
+                  ),
                 ),
               ),
             ),
@@ -368,9 +434,9 @@ class _UploadPageState extends State<UploadPage> {
   }
 
   Widget _sectionLabel(String label, AppColors c) => Padding(
-        padding: const EdgeInsets.only(bottom: 7),
-        child: Text(label, style: TextStyle(fontSize: 11.5, color: c.muted)),
-      );
+    padding: const EdgeInsets.only(bottom: 7),
+    child: Text(label, style: TextStyle(fontSize: 11.5, color: c.muted)),
+  );
 
   Widget _targetCard(AppColors c) {
     final target = _target;
@@ -378,29 +444,45 @@ class _UploadPageState extends State<UploadPage> {
       padding: const EdgeInsets.all(13),
       decoration: BoxDecoration(
         color: c.card,
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(12),
         border: Border.all(color: c.line),
+        boxShadow: c.cardShadow,
       ),
       child: Row(
         children: <Widget>[
           Container(
-            width: 34, height: 34,
-            decoration: BoxDecoration(color: c.accentWash, borderRadius: BorderRadius.circular(9)),
-            child: Icon(Icons.library_books_outlined, size: 18, color: c.accentDeep),
+            width: 34,
+            height: 34,
+            decoration: BoxDecoration(
+              color: c.accentWash,
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Icon(
+              Icons.library_books_outlined,
+              size: 18,
+              color: c.accentDeep,
+            ),
           ),
           const SizedBox(width: 11),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
-                Text(target?.name ?? '无可管理书库',
-                    style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: c.ink)),
+                Text(
+                  target?.name ?? '无可管理书库',
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w600,
+                    color: c.ink,
+                  ),
+                ),
                 const SizedBox(height: 2),
                 Text(
                   target == null
                       ? '请用有书库管理权限的账号登录'
                       : '${target.typeLabel} · ${target.comicCount ?? 0} 本 · ${target.rootPath}',
-                  maxLines: 1, overflow: TextOverflow.ellipsis,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: TextStyle(fontSize: 10.5, color: c.sub),
                 ),
               ],
@@ -409,7 +491,10 @@ class _UploadPageState extends State<UploadPage> {
           const SizedBox(width: 6),
           GestureDetector(
             onTap: _libs.isEmpty ? null : _pickTarget,
-            child: Text('更换', style: TextStyle(fontSize: 12, color: c.accentDeep)),
+            child: Text(
+              '更换',
+              style: TextStyle(fontSize: 12, color: c.accentDeep),
+            ),
           ),
         ],
       ),
@@ -421,23 +506,42 @@ class _UploadPageState extends State<UploadPage> {
     final picked = await showModalBottomSheet<LibraryInfo>(
       context: context,
       backgroundColor: c.card,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(18))),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+      ),
       builder: (ctx) => SafeArea(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: <Widget>[
             Padding(
               padding: const EdgeInsets.all(16),
-              child: Text('选择目标书库', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: c.ink)),
+              child: Text(
+                '选择目标书库',
+                style: TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600,
+                  color: c.ink,
+                ),
+              ),
             ),
             for (final lib in _libs)
               ListTile(
                 dense: true,
-                leading: Icon(lib.isNovel ? Icons.menu_book_outlined : Icons.collections_outlined,
-                    size: 18, color: lib.id == _target?.id ? c.accent : c.sub),
-                title: Text(lib.name, style: TextStyle(fontSize: 13, color: c.ink)),
-                subtitle: Text('${lib.typeLabel} · ${lib.comicCount ?? 0} 本',
-                    style: TextStyle(fontSize: 10.5, color: c.sub)),
+                leading: Icon(
+                  lib.isNovel
+                      ? Icons.menu_book_outlined
+                      : Icons.collections_outlined,
+                  size: 18,
+                  color: lib.id == _target?.id ? c.accent : c.sub,
+                ),
+                title: Text(
+                  lib.name,
+                  style: TextStyle(fontSize: 13, color: c.ink),
+                ),
+                subtitle: Text(
+                  '${lib.typeLabel} · ${lib.comicCount ?? 0} 本',
+                  style: TextStyle(fontSize: 10.5, color: c.sub),
+                ),
                 trailing: lib.id == _target?.id
                     ? Icon(Icons.check_rounded, size: 18, color: c.accent)
                     : null,
@@ -454,64 +558,84 @@ class _UploadPageState extends State<UploadPage> {
   }
 
   Widget _pickCard(AppColors c) => GestureDetector(
-        onTap: _uploading ? null : _pickFiles,
-        child: Container(
-          padding: const EdgeInsets.symmetric(vertical: 26, horizontal: 16),
-          decoration: BoxDecoration(
-            color: c.fill,
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: c.line),
+    onTap: _uploading ? null : _pickFiles,
+    child: Container(
+      padding: const EdgeInsets.symmetric(vertical: 26, horizontal: 16),
+      decoration: BoxDecoration(
+        color: c.fill,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: c.line),
+      ),
+      child: Column(
+        children: <Widget>[
+          Container(
+            width: 50,
+            height: 50,
+            decoration: BoxDecoration(
+              color: c.accentWash,
+              borderRadius: BorderRadius.circular(16),
+            ),
+            child: Icon(
+              Icons.upload_file_outlined,
+              size: 25,
+              color: c.accentDeep,
+            ),
           ),
-          child: Column(
-            children: <Widget>[
-              Container(
-                width: 50, height: 50,
-                decoration: BoxDecoration(color: c.accentWash, borderRadius: BorderRadius.circular(15)),
-                child: Icon(Icons.upload_file_outlined, size: 25, color: c.accentDeep),
-              ),
-              const SizedBox(height: 12),
-              Text('选择文件或文件夹', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: c.ink)),
-              const SizedBox(height: 6),
-              Text(
-                '支持 ${_allowedExt.map((e) => '.$e').join(' ')}\n单个最大 4 GB，可多选',
-                textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 10.5, color: c.sub, height: 1.6),
-              ),
-              const SizedBox(height: 14),
-              FilledButton.icon(
-                onPressed: _uploading ? null : _pickFiles,
-                icon: const Icon(Icons.folder_open_outlined, size: 17),
-                label: Text(_uploading ? '上传中…' : '从手机选择'),
-                style: FilledButton.styleFrom(
-                  backgroundColor: c.accent,
-                  minimumSize: const Size(180, 42),
-                ),
-              ),
-            ],
+          const SizedBox(height: 12),
+          Text(
+            '选择文件或文件夹',
+            style: TextStyle(
+              fontSize: 14,
+              fontWeight: FontWeight.w600,
+              color: c.ink,
+            ),
           ),
-        ),
-      );
+          const SizedBox(height: 6),
+          Text(
+            '支持 ${_allowedExt.map((e) => '.$e').join(' ')}\n单个最大 4 GB，可多选',
+            textAlign: TextAlign.center,
+            style: TextStyle(fontSize: 10.5, color: c.sub, height: 1.6),
+          ),
+          const SizedBox(height: 14),
+          FilledButton.icon(
+            onPressed: _uploading ? null : _pickFiles,
+            icon: const Icon(Icons.folder_open_outlined, size: 17),
+            label: Text(_uploading ? '上传中…' : '从手机选择'),
+            style: FilledButton.styleFrom(
+              backgroundColor: c.accent,
+              minimumSize: const Size(180, 42),
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
 
   Widget _autoScanRow(AppColors c) => Row(
-        children: <Widget>[
-          Switch(
-            value: _autoScan,
-            onChanged: (v) async {
-              setState(() => _autoScan = v);
-              final prefs = await SharedPreferences.getInstance();
-              await prefs.setBool(_kAutoScan, v);
-            },
-            activeThumbColor: c.accent,
-          ),
-          const SizedBox(width: 6),
-          Expanded(
-            child: Text('上传后自动扫描入库',
-                style: TextStyle(fontSize: 12, color: c.text2)),
-          ),
-          if (_scanning)
-            const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
-        ],
-      );
+    children: <Widget>[
+      UiSwitch(
+        value: _autoScan,
+        onChanged: (v) async {
+          setState(() => _autoScan = v);
+          final prefs = await SharedPreferences.getInstance();
+          await prefs.setBool(_kAutoScan, v);
+        },
+      ),
+      const SizedBox(width: 6),
+      Expanded(
+        child: Text(
+          '上传后自动扫描入库',
+          style: TextStyle(fontSize: 12, color: c.text2),
+        ),
+      ),
+      if (_scanning)
+        const SizedBox(
+          width: 16,
+          height: 16,
+          child: CircularProgressIndicator(strokeWidth: 2),
+        ),
+    ],
+  );
 
   Widget _taskSection(AppColors c) {
     final active = _tasks.where((t) => t.active).toList();
@@ -521,14 +645,27 @@ class _UploadPageState extends State<UploadPage> {
       children: <Widget>[
         Row(
           children: <Widget>[
-            Text('进行中', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: c.ink)),
+            Text(
+              '进行中',
+              style: TextStyle(
+                fontSize: 13.5,
+                fontWeight: FontWeight.w700,
+                color: c.ink,
+              ),
+            ),
             const SizedBox(width: 6),
-            Text('${active.length} 个', style: TextStyle(fontSize: 11, color: c.sub)),
+            Text(
+              '${active.length} 个',
+              style: TextStyle(fontSize: 11, color: c.sub),
+            ),
             const Spacer(),
             if (finished.isNotEmpty)
               GestureDetector(
                 onTap: _removeFinished,
-                child: Text('清除已完成', style: TextStyle(fontSize: 11, color: c.accentDeep)),
+                child: Text(
+                  '清除已完成',
+                  style: TextStyle(fontSize: 11, color: c.accentDeep),
+                ),
               ),
           ],
         ),
@@ -538,14 +675,23 @@ class _UploadPageState extends State<UploadPage> {
             padding: const EdgeInsets.symmetric(vertical: 22),
             alignment: Alignment.center,
             decoration: BoxDecoration(
-              color: c.card, borderRadius: BorderRadius.circular(12), border: Border.all(color: c.line),
+              color: c.card,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: c.line),
+              boxShadow: c.cardShadow,
             ),
-            child: Text('还没有上传任务', style: TextStyle(fontSize: 12, color: c.muted)),
+            child: Text(
+              '还没有上传任务',
+              style: TextStyle(fontSize: 12, color: c.muted),
+            ),
           )
         else
           Container(
             decoration: BoxDecoration(
-              color: c.card, borderRadius: BorderRadius.circular(12), border: Border.all(color: c.line),
+              color: c.card,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: c.line),
+              boxShadow: c.cardShadow,
             ),
             child: Column(
               children: <Widget>[
@@ -559,78 +705,100 @@ class _UploadPageState extends State<UploadPage> {
   }
 
   Widget _taskTile(_UploadTask task, AppColors c) => Padding(
-        padding: const EdgeInsets.fromLTRB(13, 12, 13, 12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+    padding: const EdgeInsets.fromLTRB(13, 12, 13, 12),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        Row(
           children: <Widget>[
-            Row(
-              children: <Widget>[
-                Container(
-                  width: 30, height: 30,
-                  decoration: BoxDecoration(color: c.fill, borderRadius: BorderRadius.circular(8)),
-                  child: Icon(Icons.insert_drive_file_outlined, size: 16, color: c.sub),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: <Widget>[
-                      Text(task.name, maxLines: 1, overflow: TextOverflow.ellipsis,
-                          style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: c.ink)),
-                      const SizedBox(height: 2),
-                      Text(
-                        task.state == _TaskState.uploading
-                            ? '${(task.progress * 100).toStringAsFixed(0)}% · ${_fmtSize((task.size * task.progress).round())} / ${_fmtSize(task.size)}'
-                            : task.message.isEmpty
-                                ? '${_fmtSize(task.size)} · ${_stateLabel(task.state)}'
-                                : '${_fmtSize(task.size)} · ${task.message}',
-                        style: TextStyle(fontSize: 10, color: c.sub),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 6),
-                if (task.active)
-                  GestureDetector(
-                    onTap: () => _cancelTask(task),
-                    child: Text('取消', style: TextStyle(fontSize: 11, color: c.muted)),
-                  )
-                else
-                  Icon(
-                    task.state == _TaskState.done ? Icons.check_circle_outline : Icons.error_outline,
-                    size: 18,
-                    color: task.state == _TaskState.done ? c.accent : c.muted,
-                  ),
-              ],
-            ),
-            if (task.state == _TaskState.uploading) ...<Widget>[
-              const SizedBox(height: 9),
-              ClipRRect(
-                borderRadius: BorderRadius.circular(2),
-                child: LinearProgressIndicator(
-                  value: task.progress,
-                  minHeight: 4,
-                  backgroundColor: c.line,
-                  color: c.accent,
-                ),
+            Container(
+              width: 30,
+              height: 30,
+              decoration: BoxDecoration(
+                color: c.fill,
+                borderRadius: BorderRadius.circular(8),
               ),
-            ],
+              child: Icon(
+                Icons.insert_drive_file_outlined,
+                size: 16,
+                color: c.sub,
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Text(
+                    task.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w500,
+                      color: c.ink,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    task.state == _TaskState.uploading
+                        ? '${(task.progress * 100).toStringAsFixed(0)}% · ${_fmtSize((task.size * task.progress).round())} / ${_fmtSize(task.size)}'
+                        : task.message.isEmpty
+                        ? '${_fmtSize(task.size)} · ${_stateLabel(task.state)}'
+                        : '${_fmtSize(task.size)} · ${task.message}',
+                    style: TextStyle(fontSize: 10, color: c.sub),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 6),
+            if (task.active)
+              GestureDetector(
+                onTap: () => _cancelTask(task),
+                child: Text(
+                  '取消',
+                  style: TextStyle(fontSize: 11, color: c.muted),
+                ),
+              )
+            else
+              Icon(
+                task.state == _TaskState.done
+                    ? Icons.check_circle_outline
+                    : Icons.error_outline,
+                size: 18,
+                color: task.state == _TaskState.done ? c.accent : c.muted,
+              ),
           ],
         ),
-      );
+        if (task.state == _TaskState.uploading) ...<Widget>[
+          const SizedBox(height: 9),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(4),
+            child: LinearProgressIndicator(
+              value: task.progress,
+              minHeight: 4,
+              backgroundColor: c.line,
+              color: c.accent,
+            ),
+          ),
+        ],
+      ],
+    ),
+  );
 
   String _stateLabel(_TaskState s) => switch (s) {
-        _TaskState.queued => '排队中',
-        _TaskState.uploading => '上传中',
-        _TaskState.done => '已上传',
-        _TaskState.failed => '失败',
-        _TaskState.canceled => '已取消',
-      };
+    _TaskState.queued => '排队中',
+    _TaskState.uploading => '上传中',
+    _TaskState.done => '已上传',
+    _TaskState.failed => '失败',
+    _TaskState.canceled => '已取消',
+  };
 
   String _fmtSize(int bytes) {
     if (bytes < 1024) return '$bytes B';
     if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KB';
-    if (bytes < 1024 * 1024 * 1024) return '${(bytes / 1024 / 1024).toStringAsFixed(1)} MB';
+    if (bytes < 1024 * 1024 * 1024)
+      return '${(bytes / 1024 / 1024).toStringAsFixed(1)} MB';
     return '${(bytes / 1024 / 1024 / 1024).toStringAsFixed(2)} GB';
   }
 }

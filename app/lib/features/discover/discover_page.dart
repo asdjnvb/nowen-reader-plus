@@ -53,7 +53,9 @@ class _DiscoverPageState extends State<DiscoverPage> {
       // 只列启用且支持 explore 的源；并发探测哪些真有分类（ruleExplore 字段不一定准）
       final all = await _api.sourceInstances();
       // 默认不展示成人源的榜单；用户要成人内容请走搜索
-      final candidates = all.where((s) => s.enabled && !s.adult).toList(growable: false);
+      final candidates = all
+          .where((s) => s.enabled && !s.adult)
+          .toList(growable: false);
       final probes = await Future.wait(
         candidates.map((s) => _api.exploreCategories(s.id)),
       );
@@ -73,7 +75,8 @@ class _DiscoverPageState extends State<DiscoverPage> {
         _loadingSources = false;
         if (usable.isNotEmpty) {
           _picked = usable.first;
-          _categories = catsBySource[usable.first.id] ?? const <ExploreCategory>[];
+          _categories =
+              catsBySource[usable.first.id] ?? const <ExploreCategory>[];
         }
       });
       if (usable.isNotEmpty) await _loadBooks();
@@ -156,7 +159,11 @@ class _DiscoverPageState extends State<DiscoverPage> {
     }
     setState(() => _added.add(vid));
     try {
-      final warning = await _api.setOnlineLibrary(vid, inLibrary: true, book: book);
+      final warning = await _api.setOnlineLibrary(
+        vid,
+        inLibrary: true,
+        book: book,
+      );
       _flash(warning.isEmpty ? '已加入书架：${book.title}' : '已加入，但目录没抓全：$warning');
     } on ApiException catch (e) {
       if (!mounted) return;
@@ -182,12 +189,21 @@ class _DiscoverPageState extends State<DiscoverPage> {
                   icon: Icon(Icons.arrow_back_ios_new, size: 19, color: c.ink),
                   onPressed: () => context.pop(),
                 ),
-                title: Text('发现', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600, color: c.ink)),
+                title: Text(
+                  '发现',
+                  style: TextStyle(
+                    fontSize: 17,
+                    fontWeight: FontWeight.w600,
+                    color: c.ink,
+                  ),
+                ),
               ),
               if (_loadingSources)
                 const SliverFillRemaining(
                   hasScrollBody: false,
-                  child: Center(child: CircularProgressIndicator(strokeWidth: 2)),
+                  child: Center(
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
                 )
               else if (_sources.isEmpty)
                 SliverFillRemaining(
@@ -197,7 +213,11 @@ class _DiscoverPageState extends State<DiscoverPage> {
                       padding: const EdgeInsets.all(40),
                       child: Text(
                         '没有支持榜单浏览的书源。\n这些书源只支持搜索，请用搜索找书。',
-                        style: TextStyle(fontSize: 13, color: c.sub, height: 1.7),
+                        style: TextStyle(
+                          fontSize: 13,
+                          color: c.sub,
+                          height: 1.7,
+                        ),
                         textAlign: TextAlign.center,
                       ),
                     ),
@@ -214,6 +234,7 @@ class _DiscoverPageState extends State<DiscoverPage> {
                         color: c.card,
                         borderRadius: BorderRadius.circular(12),
                         border: Border.all(color: c.line),
+                        boxShadow: c.cardShadow,
                       ),
                       child: DropdownButtonHideUnderline(
                         child: DropdownButton<SourceInstance>(
@@ -225,11 +246,16 @@ class _DiscoverPageState extends State<DiscoverPage> {
                             for (final s in _sources)
                               DropdownMenuItem<SourceInstance>(
                                 value: s,
-                                child: Text(s.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+                                child: Text(
+                                  s.name,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
                               ),
                           ],
                           onChanged: (s) {
-                            if (s != null && s.id != _picked?.id) _pickSource(s);
+                            if (s != null && s.id != _picked?.id)
+                              _pickSource(s);
                           },
                         ),
                       ),
@@ -253,15 +279,23 @@ class _DiscoverPageState extends State<DiscoverPage> {
                             _loadBooks();
                           },
                           child: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 14,
+                              vertical: 7,
+                            ),
                             decoration: BoxDecoration(
                               color: i == _catIndex ? c.accent : c.card,
                               borderRadius: BorderRadius.circular(999),
-                              border: Border.all(color: i == _catIndex ? c.accent : c.line),
+                              border: Border.all(
+                                color: i == _catIndex ? c.accent : c.line,
+                              ),
                             ),
                             child: Text(
                               _categories[i].title,
-                              style: TextStyle(fontSize: 12, color: i == _catIndex ? Colors.white : c.text2),
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: i == _catIndex ? Colors.white : c.text2,
+                              ),
                             ),
                           ),
                         ),
@@ -279,30 +313,38 @@ class _DiscoverPageState extends State<DiscoverPage> {
                 if (_loadingBooks && _books.isEmpty)
                   const SliverFillRemaining(
                     hasScrollBody: false,
-                    child: Center(child: CircularProgressIndicator(strokeWidth: 2)),
+                    child: Center(
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    ),
                   )
                 else if (_books.isEmpty && !_loadingBooks)
                   SliverFillRemaining(
                     hasScrollBody: false,
                     child: Center(
-                      child: Text('这个分类暂时没有书', style: TextStyle(fontSize: 13, color: c.muted)),
+                      child: Text(
+                        '这个分类暂时没有书',
+                        style: TextStyle(fontSize: 13, color: c.muted),
+                      ),
                     ),
                   )
                 else
                   SliverGrid(
-                    gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                      crossAxisCount: 3,
-                      crossAxisSpacing: 10,
-                      mainAxisSpacing: 14,
-                      childAspectRatio: 0.62,
-                    ),
+                    gridDelegate:
+                        const SliverGridDelegateWithFixedCrossAxisCount(
+                          crossAxisCount: 3,
+                          crossAxisSpacing: 10,
+                          mainAxisSpacing: 14,
+                          childAspectRatio: 0.62,
+                        ),
                     delegate: SliverChildBuilderDelegate(
                       (context, i) => _BookTile(
                         book: _books[i],
                         c: c,
                         headers: _headers,
                         instanceId: _picked?.id ?? '',
-                        added: _added.contains(onlineVirtualId(_picked?.id ?? '', _books[i].id)),
+                        added: _added.contains(
+                          onlineVirtualId(_picked?.id ?? '', _books[i].id),
+                        ),
                         onAdd: () => _addToShelf(_books[i]),
                       ),
                       childCount: _books.length,
@@ -313,7 +355,9 @@ class _DiscoverPageState extends State<DiscoverPage> {
                     child: Padding(
                       padding: const EdgeInsets.all(20),
                       child: _loadingBooks
-                          ? Center(child: CircularProgressIndicator(strokeWidth: 2))
+                          ? Center(
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
                           : OutlinedButton(
                               onPressed: () {
                                 setState(() => _page++);
@@ -333,12 +377,18 @@ class _DiscoverPageState extends State<DiscoverPage> {
               bottom: 40,
               child: Center(
                 child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 18,
+                    vertical: 10,
+                  ),
                   decoration: BoxDecoration(
                     color: c.ink.withValues(alpha: 0.9),
-                    borderRadius: BorderRadius.circular(20),
+                    borderRadius: BorderRadius.circular(24),
                   ),
-                  child: Text(_toast, style: TextStyle(fontSize: 13, color: c.bg)),
+                  child: Text(
+                    _toast,
+                    style: TextStyle(fontSize: 13, color: c.bg),
+                  ),
                 ),
               ),
             ),
@@ -380,7 +430,7 @@ class _BookTile extends StatelessWidget {
                 width: double.infinity,
                 decoration: BoxDecoration(
                   color: c.fill,
-                  borderRadius: BorderRadius.circular(10),
+                  borderRadius: BorderRadius.circular(8),
                   border: Border.all(color: c.line),
                 ),
                 clipBehavior: Clip.antiAlias,
@@ -390,7 +440,11 @@ class _BookTile extends StatelessWidget {
                         imageUrl: cover,
                         httpHeaders: headers,
                         fit: BoxFit.cover,
-                        errorWidget: (_, _, _) => Icon(Icons.broken_image_outlined, size: 24, color: c.muted),
+                        errorWidget: (_, _, _) => Icon(
+                          Icons.broken_image_outlined,
+                          size: 24,
+                          color: c.muted,
+                        ),
                       ),
               ),
               Positioned(
@@ -399,14 +453,21 @@ class _BookTile extends StatelessWidget {
                 child: GestureDetector(
                   onTap: onAdd,
                   child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 7,
+                      vertical: 3,
+                    ),
                     decoration: BoxDecoration(
                       color: added ? const Color(0xFF10B981) : c.accent,
-                      borderRadius: BorderRadius.circular(10),
+                      borderRadius: BorderRadius.circular(8),
                     ),
                     child: Text(
                       added ? '已加' : '+ 书架',
-                      style: const TextStyle(fontSize: 10, color: Colors.white, fontWeight: FontWeight.w500),
+                      style: const TextStyle(
+                        fontSize: 10,
+                        color: Colors.white,
+                        fontWeight: FontWeight.w500,
+                      ),
                     ),
                   ),
                 ),
@@ -417,7 +478,11 @@ class _BookTile extends StatelessWidget {
         const SizedBox(height: 5),
         Text(
           book.title,
-          style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: c.ink),
+          style: TextStyle(
+            fontSize: 12,
+            fontWeight: FontWeight.w500,
+            color: c.ink,
+          ),
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
         ),

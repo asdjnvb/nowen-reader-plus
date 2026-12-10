@@ -13,7 +13,9 @@ class AppearancePage extends StatelessWidget {
   static void _toast(BuildContext context, String msg) {
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(msg), behavior: SnackBarBehavior.floating));
+      ..showSnackBar(
+        SnackBar(content: Text(msg), behavior: SnackBarBehavior.floating),
+      );
   }
 
   @override
@@ -28,7 +30,10 @@ class AppearancePage extends StatelessWidget {
     return Scaffold(
       appBar: AppBar(
         titleSpacing: 12,
-        title: const Text('外观与主题', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700)),
+        title: const Text(
+          '外观与主题',
+          style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700),
+        ),
         actions: <Widget>[
           TextButton(
             onPressed: () async {
@@ -84,11 +89,19 @@ class AppearancePage extends StatelessWidget {
     return mode == ThemeMode.system ? '$base（跟随系统）' : base;
   }
 
-  Widget _sectionTitle(String title, AppColors c, {String? trailing}) => Padding(
+  Widget _sectionTitle(String title, AppColors c, {String? trailing}) =>
+      Padding(
         padding: const EdgeInsets.only(bottom: 10),
         child: Row(
           children: <Widget>[
-            Text(title, style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700, color: c.ink)),
+            Text(
+              title,
+              style: TextStyle(
+                fontSize: 14.5,
+                fontWeight: FontWeight.w700,
+                color: c.ink,
+              ),
+            ),
             const Spacer(),
             if (trailing != null)
               Text(trailing, style: TextStyle(fontSize: 11, color: c.sub)),
@@ -97,139 +110,189 @@ class AppearancePage extends StatelessWidget {
       );
 
   Widget _intro(AppColors c) => Container(
-        padding: const EdgeInsets.all(13),
-        decoration: BoxDecoration(
-          color: c.card,
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: c.line),
+    padding: const EdgeInsets.all(13),
+    decoration: BoxDecoration(
+      color: c.card,
+      borderRadius: BorderRadius.circular(12),
+      border: Border.all(color: c.line),
+      boxShadow: c.cardShadow,
+    ),
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        Container(
+          width: 30,
+          height: 30,
+          decoration: BoxDecoration(
+            color: c.accentWash,
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: Icon(Icons.grid_view_rounded, size: 17, color: c.accentDeep),
         ),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: <Widget>[
-            Container(
-              width: 30,
-              height: 30,
-              decoration: BoxDecoration(color: c.accentWash, borderRadius: BorderRadius.circular(9)),
-              child: Icon(Icons.grid_view_rounded, size: 17, color: c.accentDeep),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Text.rich(
-                TextSpan(
-                  style: TextStyle(fontSize: 12, height: 1.65, color: c.text2),
-                  children: <InlineSpan>[
-                    const TextSpan(text: '这里管 '),
-                    const TextSpan(text: 'App 外壳', style: TextStyle(fontWeight: FontWeight.w600)),
-                    const TextSpan(text: '（首页 / 搜索 / 统计 / 设置）；'),
-                    const TextSpan(text: '小说阅读器的 12 套主题在 P9d 单独设置', style: TextStyle(fontWeight: FontWeight.w600)),
-                    const TextSpan(text: '，两套互不干扰。「跟随系统」会随 Android 深浅色自动切换；深色采用低对比柔和灰阶，不用纯黑底 / 纯白字。'),
-                  ],
+        const SizedBox(width: 10),
+        Expanded(
+          child: Text.rich(
+            TextSpan(
+              style: TextStyle(fontSize: 12, height: 1.65, color: c.text2),
+              children: <InlineSpan>[
+                const TextSpan(text: '这里管 '),
+                const TextSpan(
+                  text: 'App 外壳',
+                  style: TextStyle(fontWeight: FontWeight.w600),
                 ),
-              ),
+                const TextSpan(text: '（首页 / 搜索 / 统计 / 设置）；'),
+                const TextSpan(
+                  text: '小说阅读器的 12 套主题在 P9d 单独设置',
+                  style: TextStyle(fontWeight: FontWeight.w600),
+                ),
+                const TextSpan(
+                  text: '，两套互不干扰。「跟随系统」会随 Android 深浅色自动切换；深色采用低对比柔和灰阶，不用纯黑底 / 纯白字。',
+                ),
+              ],
             ),
-          ],
+          ),
         ),
-      );
+      ],
+    ),
+  );
 
   /// 实时预览：模拟书架首页的顶栏 + 书库胶囊 + 一张书卡，颜色全部取当前语义 token。
   Widget _preview(AppColors c, AccentPalette palette) => Container(
-        padding: const EdgeInsets.all(12),
-        decoration: BoxDecoration(
-          color: c.bg,
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: c.line),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+    padding: const EdgeInsets.all(12),
+    decoration: BoxDecoration(
+      color: c.bg,
+      borderRadius: BorderRadius.circular(12),
+      border: Border.all(color: c.line),
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        Row(
           children: <Widget>[
-            Row(
-              children: <Widget>[
-                Text('首页', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700, color: c.ink)),
-                const Spacer(),
-                Text('26,458 本', style: TextStyle(fontSize: 10.5, color: c.muted)),
-              ],
-            ),
-            const SizedBox(height: 10),
-            SizedBox(
-              height: 26,
-              child: ListView(
-                scrollDirection: Axis.horizontal,
-                physics: const NeverScrollableScrollPhysics(),
-                children: <Widget>[
-                  for (final (i, label) in ['全部', '主库', '漫画', '在线小说'].indexed)
-                    Container(
-                      margin: const EdgeInsets.only(right: 6),
-                      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5),
-                      decoration: BoxDecoration(
-                        color: i == 0 ? c.accent : c.fill,
-                        borderRadius: BorderRadius.circular(999),
-                      ),
-                      child: Text(label,
-                          style: TextStyle(fontSize: 10, color: i == 0 ? Colors.white : c.text2)),
-                    ),
-                ],
+            Text(
+              '首页',
+              style: TextStyle(
+                fontSize: 13.5,
+                fontWeight: FontWeight.w700,
+                color: c.ink,
               ),
             ),
-            const SizedBox(height: 10),
-            Container(
-              padding: const EdgeInsets.all(9),
-              decoration: BoxDecoration(
-                color: c.card,
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: c.line),
-              ),
-              child: Row(
-                children: <Widget>[
-                  Container(
-                    width: 30,
-                    height: 40,
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(6),
-                      gradient: LinearGradient(
-                        begin: Alignment.topLeft,
-                        end: Alignment.bottomRight,
-                        colors: <Color>[c.accentLight, c.accentDeep],
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 9),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: <Widget>[
-                        Text('雨夜行记',
-                            style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: c.ink)),
-                        const SizedBox(height: 3),
-                        Text('林默 · 集英社 · 180 页',
-                            style: TextStyle(fontSize: 10, color: c.sub)),
-                        const SizedBox(height: 9),
-                        Container(
-                          height: 5,
-                          decoration: BoxDecoration(color: c.fill, borderRadius: BorderRadius.circular(3)),
-                          child: Align(
-                            alignment: Alignment.centerLeft,
-                            child: Container(
-                              width: 42,
-                              decoration: BoxDecoration(color: c.accent, borderRadius: BorderRadius.circular(3)),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
+            const Spacer(),
+            Text('26,458 本', style: TextStyle(fontSize: 10.5, color: c.muted)),
           ],
         ),
-      );
+        const SizedBox(height: 10),
+        SizedBox(
+          height: 26,
+          child: ListView(
+            scrollDirection: Axis.horizontal,
+            physics: const NeverScrollableScrollPhysics(),
+            children: <Widget>[
+              for (final (i, label) in ['全部', '主库', '漫画', '在线小说'].indexed)
+                Container(
+                  margin: const EdgeInsets.only(right: 6),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 11,
+                    vertical: 5,
+                  ),
+                  decoration: BoxDecoration(
+                    color: i == 0 ? c.accent : c.fill,
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(
+                    label,
+                    style: TextStyle(
+                      fontSize: 10,
+                      color: i == 0 ? Colors.white : c.text2,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 10),
+        Container(
+          padding: const EdgeInsets.all(9),
+          decoration: BoxDecoration(
+            color: c.card,
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(color: c.line),
+            boxShadow: c.cardShadow,
+          ),
+          child: Row(
+            children: <Widget>[
+              Container(
+                width: 30,
+                height: 40,
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(6),
+                  gradient: LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: <Color>[c.accentLight, c.accentDeep],
+                  ),
+                ),
+              ),
+              const SizedBox(width: 9),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Text(
+                      '雨夜行记',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w600,
+                        color: c.ink,
+                      ),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      '林默 · 集英社 · 180 页',
+                      style: TextStyle(fontSize: 10, color: c.sub),
+                    ),
+                    const SizedBox(height: 9),
+                    Container(
+                      height: 5,
+                      decoration: BoxDecoration(
+                        color: c.fill,
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        child: Container(
+                          width: 42,
+                          decoration: BoxDecoration(
+                            color: c.accent,
+                            borderRadius: BorderRadius.circular(4),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    ),
+  );
 
-  Widget _modeSeg(AppConfig config, ThemeMode current, AppColors c) => Container(
+  Widget _modeSeg(AppConfig config, ThemeMode current, AppColors c) =>
+      Container(
         padding: const EdgeInsets.all(5),
-        decoration: BoxDecoration(color: c.fill, borderRadius: BorderRadius.circular(12)),
+        decoration: BoxDecoration(
+          color: c.fill,
+          borderRadius: BorderRadius.circular(12),
+        ),
         child: Row(
           children: <Widget>[
-            for (final m in <ThemeMode>[ThemeMode.system, ThemeMode.light, ThemeMode.dark])
+            for (final m in <ThemeMode>[
+              ThemeMode.system,
+              ThemeMode.light,
+              ThemeMode.dark,
+            ])
               Expanded(
                 child: GestureDetector(
                   onTap: () => config.saveThemeMode(m),
@@ -237,10 +300,10 @@ class AppearancePage extends StatelessWidget {
                     padding: const EdgeInsets.symmetric(vertical: 9),
                     decoration: BoxDecoration(
                       color: m == current ? c.card : Colors.transparent,
-                      borderRadius: BorderRadius.circular(9),
-                      boxShadow: m == current
-                          ? <BoxShadow>[BoxShadow(color: Colors.black.withValues(alpha: 0.08), blurRadius: 4)]
-                          : null,
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(
+                        color: m == current ? c.line : Colors.transparent,
+                      ),
                     ),
                     child: Text(
                       switch (m) {
@@ -251,8 +314,10 @@ class AppearancePage extends StatelessWidget {
                       textAlign: TextAlign.center,
                       style: TextStyle(
                         fontSize: 12,
-                        color: m == current ? c.accentDeep : c.text2,
-                        fontWeight: m == current ? FontWeight.w600 : FontWeight.normal,
+                        color: m == current ? c.ink : c.text2,
+                        fontWeight: m == current
+                            ? FontWeight.w600
+                            : FontWeight.normal,
                       ),
                     ),
                   ),
@@ -262,7 +327,8 @@ class AppearancePage extends StatelessWidget {
         ),
       );
 
-  Widget _accentGrid(AppConfig config, String current, AppColors c) => GridView.count(
+  Widget _accentGrid(AppConfig config, String current, AppColors c) =>
+      GridView.count(
         shrinkWrap: true,
         physics: const NeverScrollableScrollPhysics(),
         crossAxisCount: 3,
@@ -282,9 +348,6 @@ class AppearancePage extends StatelessWidget {
                     color: p.id == current ? c.accent : c.line,
                     width: p.id == current ? 2 : 1,
                   ),
-                  boxShadow: p.id == current
-                      ? <BoxShadow>[BoxShadow(color: c.accent.withValues(alpha: 0.18), blurRadius: 0, spreadRadius: 2)]
-                      : null,
                 ),
                 child: Column(
                   children: <Widget>[
@@ -299,7 +362,14 @@ class AppearancePage extends StatelessWidget {
                         ),
                       ),
                       alignment: Alignment.center,
-                      child: const Text('Aa', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Colors.white)),
+                      child: const Text(
+                        'Aa',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: Colors.white,
+                        ),
+                      ),
                     ),
                     const SizedBox(height: 6),
                     Text(
@@ -307,7 +377,9 @@ class AppearancePage extends StatelessWidget {
                       style: TextStyle(
                         fontSize: 11,
                         color: p.id == current ? c.accentDeep : c.text2,
-                        fontWeight: p.id == current ? FontWeight.w600 : FontWeight.normal,
+                        fontWeight: p.id == current
+                            ? FontWeight.w600
+                            : FontWeight.normal,
                       ),
                     ),
                   ],
@@ -330,8 +402,9 @@ class AppearancePage extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 4),
       decoration: BoxDecoration(
         color: c.card,
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(12),
         border: Border.all(color: c.line),
+        boxShadow: c.cardShadow,
       ),
       child: Column(
         children: <Widget>[
@@ -345,15 +418,24 @@ class AppearancePage extends StatelessWidget {
                     height: 18,
                     decoration: BoxDecoration(
                       color: row.$3,
-                      borderRadius: BorderRadius.circular(5),
+                      borderRadius: BorderRadius.circular(6),
                       border: Border.all(color: c.line),
                     ),
                   ),
                   const SizedBox(width: 9),
-                  Text(row.$2, style: TextStyle(fontSize: 11.5, color: c.text2)),
+                  Text(
+                    row.$2,
+                    style: TextStyle(fontSize: 11.5, color: c.text2),
+                  ),
                   const Spacer(),
-                  Text('${row.$1} · ${_hex(row.$3)}',
-                      style: TextStyle(fontSize: 10.5, color: c.muted, fontFamily: 'monospace')),
+                  Text(
+                    '${row.$1} · ${_hex(row.$3)}',
+                    style: TextStyle(
+                      fontSize: 10.5,
+                      color: c.muted,
+                      fontFamily: 'monospace',
+                    ),
+                  ),
                 ],
               ),
             ),
@@ -366,19 +448,20 @@ class AppearancePage extends StatelessWidget {
       '#${color.toARGB32().toRadixString(16).padLeft(8, '0').substring(2).toUpperCase()}';
 
   Widget _scope(AppColors c) => Container(
-        padding: const EdgeInsets.fromLTRB(13, 11, 13, 12),
-        decoration: BoxDecoration(
-          color: c.card,
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: c.line),
-        ),
-        child: Text(
-          '• 主题与配色只存本机，不上传服务器。\n'
-          '• 阅读器正文 / 顶栏 / 底栏由小说阅读器自己的 12 套主题驱动，不受本页影响。\n'
-          '• 夜间阅读时若切回首页仍偏亮，可把模式固定为「深色」。',
-          style: TextStyle(fontSize: 11.5, height: 1.75, color: c.text2),
-        ),
-      );
+    padding: const EdgeInsets.fromLTRB(13, 11, 13, 12),
+    decoration: BoxDecoration(
+      color: c.card,
+      borderRadius: BorderRadius.circular(12),
+      border: Border.all(color: c.line),
+      boxShadow: c.cardShadow,
+    ),
+    child: Text(
+      '• 主题与配色只存本机，不上传服务器。\n'
+      '• 阅读器正文 / 顶栏 / 底栏由小说阅读器自己的 12 套主题驱动，不受本页影响。\n'
+      '• 夜间阅读时若切回首页仍偏亮，可把模式固定为「深色」。',
+      style: TextStyle(fontSize: 11.5, height: 1.75, color: c.text2),
+    ),
+  );
 }
 
 /// 带右侧说明的分段标题（避免 build 里访问 late 的 c）。
@@ -391,7 +474,14 @@ class _SectionTitle extends StatelessWidget {
     final c = context.colors;
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
-      child: Text(title, style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700, color: c.ink)),
+      child: Text(
+        title,
+        style: TextStyle(
+          fontSize: 14.5,
+          fontWeight: FontWeight.w700,
+          color: c.ink,
+        ),
+      ),
     );
   }
 }

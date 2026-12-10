@@ -70,7 +70,10 @@ class SessionController extends ChangeNotifier {
   Future<void> connect(String rawUrl, {bool remember = true}) async {
     final url = normalizeBaseUrl(rawUrl);
     if (url == null) {
-      _set(SessionStatus.needsServer, error: '地址格式不对，应形如 http://192.168.1.10:6681');
+      _set(
+        SessionStatus.needsServer,
+        error: '地址格式不对，应形如 http://192.168.1.10:6681',
+      );
       return;
     }
 

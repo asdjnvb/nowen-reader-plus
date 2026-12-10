@@ -48,7 +48,7 @@ class _SheetShell extends StatelessWidget {
     return Container(
       decoration: BoxDecoration(
         color: palette.card,
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(22)),
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
       ),
       child: SafeArea(
         top: false,
@@ -61,7 +61,7 @@ class _SheetShell extends StatelessWidget {
               margin: const EdgeInsets.only(top: 10, bottom: 6),
               decoration: BoxDecoration(
                 color: palette.line,
-                borderRadius: BorderRadius.circular(2),
+                borderRadius: BorderRadius.circular(4),
               ),
             ),
             Flexible(child: child),
@@ -73,7 +73,11 @@ class _SheetShell extends StatelessWidget {
 }
 
 class _SheetTitle extends StatelessWidget {
-  const _SheetTitle({required this.title, required this.palette, this.trailing});
+  const _SheetTitle({
+    required this.title,
+    required this.palette,
+    this.trailing,
+  });
 
   final String title;
   final NovelTheme palette;
@@ -133,7 +137,10 @@ class _SliderRow extends StatelessWidget {
         children: <Widget>[
           SizedBox(
             width: 56,
-            child: Text(label, style: TextStyle(fontSize: 12.5, color: palette.sub)),
+            child: Text(
+              label,
+              style: TextStyle(fontSize: 12.5, color: palette.sub),
+            ),
           ),
           Expanded(
             child: SliderTheme(
@@ -143,7 +150,10 @@ class _SliderRow extends StatelessWidget {
                 inactiveTrackColor: palette.line,
                 thumbColor: palette.card,
                 overlayShape: const RoundSliderOverlayShape(overlayRadius: 14),
-                thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 7.5, elevation: 1),
+                thumbShape: const RoundSliderThumbShape(
+                  enabledThumbRadius: 7.5,
+                  elevation: 1,
+                ),
               ),
               child: Slider(
                 value: value.clamp(min, max),
@@ -257,13 +267,20 @@ class _ToggleRow extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: <Widget>[
-                  Text(label, style: TextStyle(fontSize: 13, color: palette.ink)),
+                  Text(
+                    label,
+                    style: TextStyle(fontSize: 13, color: palette.ink),
+                  ),
                   if (hint != null)
                     Padding(
                       padding: const EdgeInsets.only(top: 2),
                       child: Text(
                         hint!,
-                        style: TextStyle(fontSize: 10.5, color: palette.sub, height: 1.5),
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          color: palette.sub,
+                          height: 1.5,
+                        ),
                       ),
                     ),
                 ],
@@ -284,7 +301,7 @@ class _ToggleRow extends StatelessWidget {
                 height: 20,
                 decoration: BoxDecoration(
                   color: Colors.white,
-                  borderRadius: BorderRadius.circular(10),
+                  borderRadius: BorderRadius.circular(8),
                   boxShadow: <BoxShadow>[
                     BoxShadow(
                       color: Colors.black.withValues(alpha: 0.14),
@@ -321,72 +338,85 @@ class _ThemeGrid extends StatelessWidget {
     for (var group in <String>['日间', '护眼', '夜间']) {
       if (group == lastGroup) continue;
       lastGroup = group;
-      children.add(Padding(
-        padding: const EdgeInsets.fromLTRB(2, 12, 2, 7),
-        child: Text(
-          group,
-          style: TextStyle(fontSize: 10.5, color: palette.sub, letterSpacing: 0.5),
+      children.add(
+        Padding(
+          padding: const EdgeInsets.fromLTRB(2, 12, 2, 7),
+          child: Text(
+            group,
+            style: TextStyle(
+              fontSize: 10.5,
+              color: palette.sub,
+              letterSpacing: 0.5,
+            ),
+          ),
         ),
-      ));
-      children.add(Container(
-        alignment: Alignment.centerLeft,
-        child: Wrap(
-          spacing: 9,
-          runSpacing: 9,
-          children: <Widget>[
-            for (var i = 0; i < NovelTheme.all.length; i++)
-              if (NovelTheme.all[i].group == group)
-                GestureDetector(
-                  onTap: () => onPick(i),
-                  child: AnimatedContainer(
-                    duration: const Duration(milliseconds: 150),
-                    width: 74,
-                    padding: const EdgeInsets.fromLTRB(6, 7, 6, 8),
-                    decoration: BoxDecoration(
-                      color: NovelTheme.all[i].bg,
-                      borderRadius: BorderRadius.circular(11),
-                      border: Border.all(
-                        color: i == current
-                            ? const Color(0xFF6366F1)
-                            : NovelTheme.all[i].line,
-                        width: i == current ? 2 : 1,
+      );
+      children.add(
+        Container(
+          alignment: Alignment.centerLeft,
+          child: Wrap(
+            spacing: 9,
+            runSpacing: 9,
+            children: <Widget>[
+              for (var i = 0; i < NovelTheme.all.length; i++)
+                if (NovelTheme.all[i].group == group)
+                  GestureDetector(
+                    onTap: () => onPick(i),
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 150),
+                      width: 74,
+                      padding: const EdgeInsets.fromLTRB(6, 7, 6, 8),
+                      decoration: BoxDecoration(
+                        color: NovelTheme.all[i].bg,
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(
+                          color: i == current
+                              ? const Color(0xFF6366F1)
+                              : NovelTheme.all[i].line,
+                          width: i == current ? 2 : 1,
+                        ),
+                      ),
+                      child: Column(
+                        children: <Widget>[
+                          Text(
+                            '永',
+                            style: TextStyle(
+                              fontSize: 15,
+                              height: 1.1,
+                              fontWeight: FontWeight.w600,
+                              color: NovelTheme.all[i].ink,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            NovelTheme.all[i].name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 10,
+                              color: i == current
+                                  ? NovelTheme.all[i].ink
+                                  : NovelTheme.all[i].sub,
+                              fontWeight: i == current
+                                  ? FontWeight.w600
+                                  : FontWeight.w400,
+                            ),
+                          ),
+                        ],
                       ),
                     ),
-                    child: Column(
-                      children: <Widget>[
-                        Text(
-                          '永',
-                          style: TextStyle(
-                            fontSize: 15,
-                            height: 1.1,
-                            fontWeight: FontWeight.w600,
-                            color: NovelTheme.all[i].ink,
-                          ),
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          NovelTheme.all[i].name,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 10,
-                            color: i == current
-                                ? NovelTheme.all[i].ink
-                                : NovelTheme.all[i].sub,
-                            fontWeight: i == current ? FontWeight.w600 : FontWeight.w400,
-                          ),
-                        ),
-                      ],
-                    ),
                   ),
-                ),
-          ],
+            ],
+          ),
         ),
-      ));
+      );
     }
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: children),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: children,
+      ),
     );
   }
 }
@@ -415,173 +445,199 @@ Future<void> showNovelSettingsPanel(
           child: ListView(
             shrinkWrap: true,
             padding: const EdgeInsets.only(bottom: 10),
-          children: <Widget>[
-            _SheetTitle(
-              title: '小说阅读设置',
-              palette: palette,
-              trailing: TextButton(
-                onPressed: () => apply(const NovelSettings()),
-                style: TextButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(horizontal: 8),
-                  minimumSize: Size.zero,
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                ),
-                child: const Text(
-                  '恢复默认',
-                  style: TextStyle(fontSize: 11.5, color: Color(0xFF4F46E5)),
-                ),
-              ),
-            ),
-            // 实时预览
-            Padding(
-              padding: const EdgeInsets.fromLTRB(18, 6, 18, 0),
-              child: Text(
-                '实时预览 · ${palette.name}',
-                style: TextStyle(fontSize: 10.5, color: palette.sub, letterSpacing: 0.4),
-              ),
-            ),
-            Container(
-              margin: const EdgeInsets.fromLTRB(18, 7, 18, 6),
-              padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
-              decoration: BoxDecoration(
-                color: palette.bg,
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: palette.line),
-              ),
-              child: Text(
-                s.indent
-                    ? '\u3000\u3000雨顺着屋檐落下来，她把伞收起来，靠在门边。桌上的旧书被风翻动了几次，停在某一页上。'
-                    : '雨顺着屋檐落下来，她把伞收起来，靠在门边。桌上的旧书被风翻动了几次，停在某一页上。',
-                style: TextStyle(
-                  fontSize: s.fontSize,
-                  height: s.lineHeight,
-                  color: palette.ink,
-                  fontFamily: s.font.family,
-                  letterSpacing: s.fontSize * 0.02,
+            children: <Widget>[
+              _SheetTitle(
+                title: '小说阅读设置',
+                palette: palette,
+                trailing: TextButton(
+                  onPressed: () => apply(const NovelSettings()),
+                  style: TextButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    minimumSize: Size.zero,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  child: const Text(
+                    '恢复默认',
+                    style: TextStyle(fontSize: 11.5, color: Color(0xFF4F46E5)),
+                  ),
                 ),
               ),
-            ),
-            _SliderRow(
-              label: '字号',
-              value: s.fontSize,
-              min: 12,
-              max: 32,
-              divisions: 20,
-              display: s.fontSize.toStringAsFixed(0),
-              palette: palette,
-              onChanged: (v) => apply(s.copyWith(fontSize: v)),
-            ),
-            _SliderRow(
-              label: '行距',
-              value: s.lineHeight,
-              min: 1.3,
-              max: 2.4,
-              divisions: 22,
-              display: s.lineHeight.toStringAsFixed(1),
-              palette: palette,
-              onChanged: (v) => apply(s.copyWith(lineHeight: v)),
-            ),
-            _SliderRow(
-              label: '段距',
-              value: s.paraSpacing,
-              min: 0,
-              max: 2,
-              divisions: 20,
-              display: s.paraSpacing.toStringAsFixed(1),
-              palette: palette,
-              onChanged: (v) => apply(s.copyWith(paraSpacing: v)),
-            ),
-            _SliderRow(
-              label: '页边距',
-              value: s.marginH,
-              min: 14,
-              max: 44,
-              divisions: 15,
-              display: s.marginH.toStringAsFixed(0),
-              palette: palette,
-              onChanged: (v) => apply(s.copyWith(marginH: v)),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(18, 10, 18, 0),
-              child: Text('字体', style: TextStyle(fontSize: 12.5, color: palette.sub)),
-            ),
-            _OptionChips<NovelFont>(
-              options: NovelFont.values,
-              selected: s.font,
-              labelOf: (f) => f.label,
-              palette: palette,
-              onPick: (f) => apply(s.copyWith(font: f)),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(18, 10, 18, 0),
-              child: Text('对齐', style: TextStyle(fontSize: 12.5, color: palette.sub)),
-            ),
-            _OptionChips<TextAlign>(
-              options: const <TextAlign>[TextAlign.left, TextAlign.justify, TextAlign.center],
-              selected: s.align,
-              labelOf: (a) => switch (a) {
-                TextAlign.justify => '两端对齐',
-                TextAlign.center => '居中',
-                _ => '左对齐',
-              },
-              palette: palette,
-              onPick: (a) => apply(s.copyWith(align: a)),
-            ),
-            _ToggleRow(
-              label: '首行缩进 2 字',
-              value: s.indent,
-              palette: palette,
-              onChanged: (v) => apply(s.copyWith(indent: v)),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(18, 8, 18, 0),
-              child: Text('主题（12 套）', style: TextStyle(fontSize: 12.5, color: palette.sub)),
-            ),
-            _ThemeGrid(
-              palette: palette,
-              current: s.theme,
-              onPick: (i) => apply(s.copyWith(theme: i)),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(18, 14, 18, 0),
-              child: Text('翻页', style: TextStyle(fontSize: 12.5, color: palette.sub)),
-            ),
-            _OptionChips<NovelPageEffect>(
-              options: NovelPageEffect.values,
-              selected: s.effect,
-              labelOf: (e) => e.label,
-              palette: palette,
-              onPick: (e) => apply(s.copyWith(effect: e)),
-            ),
-            const SizedBox(height: 4),
-            _ToggleRow(
-              label: '音量键翻页',
-              value: s.volumeKeys,
-              palette: palette,
-              onChanged: (v) => apply(s.copyWith(volumeKeys: v)),
-            ),
-            _ToggleRow(
-              label: '自动翻页',
-              hint: s.autoSeconds > 0 ? '每 ${s.autoSeconds} 秒翻一页' : '开启后会自动往下翻',
-              value: s.autoSeconds > 0,
-              palette: palette,
-              onChanged: (v) => apply(s.copyWith(autoSeconds: v ? 20 : 0)),
-            ),
-            _ToggleRow(
-              label: '页脚显示进度',
-              value: s.showBattery,
-              palette: palette,
-              onChanged: (v) => apply(s.copyWith(showBattery: v)),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(18, 12, 18, 6),
-              child: Text(
-                '字号 / 行距 / 主题 / 翻页会随阅读偏好同步到服务端（scope global_novel），'
-                '页边距、段距、缩进只在本机生效。',
-                style: TextStyle(fontSize: 10.5, color: palette.sub, height: 1.65),
+              // 实时预览
+              Padding(
+                padding: const EdgeInsets.fromLTRB(18, 6, 18, 0),
+                child: Text(
+                  '实时预览 · ${palette.name}',
+                  style: TextStyle(
+                    fontSize: 10.5,
+                    color: palette.sub,
+                    letterSpacing: 0.4,
+                  ),
+                ),
               ),
-            ),
-          ],
+              Container(
+                margin: const EdgeInsets.fromLTRB(18, 7, 18, 6),
+                padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+                decoration: BoxDecoration(
+                  color: palette.bg,
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: palette.line),
+                ),
+                child: Text(
+                  s.indent
+                      ? '\u3000\u3000雨顺着屋檐落下来，她把伞收起来，靠在门边。桌上的旧书被风翻动了几次，停在某一页上。'
+                      : '雨顺着屋檐落下来，她把伞收起来，靠在门边。桌上的旧书被风翻动了几次，停在某一页上。',
+                  style: TextStyle(
+                    fontSize: s.fontSize,
+                    height: s.lineHeight,
+                    color: palette.ink,
+                    fontFamily: s.font.family,
+                    letterSpacing: s.fontSize * 0.02,
+                  ),
+                ),
+              ),
+              _SliderRow(
+                label: '字号',
+                value: s.fontSize,
+                min: 12,
+                max: 32,
+                divisions: 20,
+                display: s.fontSize.toStringAsFixed(0),
+                palette: palette,
+                onChanged: (v) => apply(s.copyWith(fontSize: v)),
+              ),
+              _SliderRow(
+                label: '行距',
+                value: s.lineHeight,
+                min: 1.3,
+                max: 2.4,
+                divisions: 22,
+                display: s.lineHeight.toStringAsFixed(1),
+                palette: palette,
+                onChanged: (v) => apply(s.copyWith(lineHeight: v)),
+              ),
+              _SliderRow(
+                label: '段距',
+                value: s.paraSpacing,
+                min: 0,
+                max: 2,
+                divisions: 20,
+                display: s.paraSpacing.toStringAsFixed(1),
+                palette: palette,
+                onChanged: (v) => apply(s.copyWith(paraSpacing: v)),
+              ),
+              _SliderRow(
+                label: '页边距',
+                value: s.marginH,
+                min: 14,
+                max: 44,
+                divisions: 15,
+                display: s.marginH.toStringAsFixed(0),
+                palette: palette,
+                onChanged: (v) => apply(s.copyWith(marginH: v)),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(18, 10, 18, 0),
+                child: Text(
+                  '字体',
+                  style: TextStyle(fontSize: 12.5, color: palette.sub),
+                ),
+              ),
+              _OptionChips<NovelFont>(
+                options: NovelFont.values,
+                selected: s.font,
+                labelOf: (f) => f.label,
+                palette: palette,
+                onPick: (f) => apply(s.copyWith(font: f)),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(18, 10, 18, 0),
+                child: Text(
+                  '对齐',
+                  style: TextStyle(fontSize: 12.5, color: palette.sub),
+                ),
+              ),
+              _OptionChips<TextAlign>(
+                options: const <TextAlign>[
+                  TextAlign.left,
+                  TextAlign.justify,
+                  TextAlign.center,
+                ],
+                selected: s.align,
+                labelOf: (a) => switch (a) {
+                  TextAlign.justify => '两端对齐',
+                  TextAlign.center => '居中',
+                  _ => '左对齐',
+                },
+                palette: palette,
+                onPick: (a) => apply(s.copyWith(align: a)),
+              ),
+              _ToggleRow(
+                label: '首行缩进 2 字',
+                value: s.indent,
+                palette: palette,
+                onChanged: (v) => apply(s.copyWith(indent: v)),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(18, 8, 18, 0),
+                child: Text(
+                  '主题（12 套）',
+                  style: TextStyle(fontSize: 12.5, color: palette.sub),
+                ),
+              ),
+              _ThemeGrid(
+                palette: palette,
+                current: s.theme,
+                onPick: (i) => apply(s.copyWith(theme: i)),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(18, 14, 18, 0),
+                child: Text(
+                  '翻页',
+                  style: TextStyle(fontSize: 12.5, color: palette.sub),
+                ),
+              ),
+              _OptionChips<NovelPageEffect>(
+                options: NovelPageEffect.values,
+                selected: s.effect,
+                labelOf: (e) => e.label,
+                palette: palette,
+                onPick: (e) => apply(s.copyWith(effect: e)),
+              ),
+              const SizedBox(height: 4),
+              _ToggleRow(
+                label: '音量键翻页',
+                value: s.volumeKeys,
+                palette: palette,
+                onChanged: (v) => apply(s.copyWith(volumeKeys: v)),
+              ),
+              _ToggleRow(
+                label: '自动翻页',
+                hint: s.autoSeconds > 0
+                    ? '每 ${s.autoSeconds} 秒翻一页'
+                    : '开启后会自动往下翻',
+                value: s.autoSeconds > 0,
+                palette: palette,
+                onChanged: (v) => apply(s.copyWith(autoSeconds: v ? 20 : 0)),
+              ),
+              _ToggleRow(
+                label: '页脚显示进度',
+                value: s.showBattery,
+                palette: palette,
+                onChanged: (v) => apply(s.copyWith(showBattery: v)),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(18, 12, 18, 6),
+                child: Text(
+                  '字号 / 行距 / 主题 / 翻页会随阅读偏好同步到服务端（scope global_novel），'
+                  '页边距、段距、缩进只在本机生效。',
+                  style: TextStyle(
+                    fontSize: 10.5,
+                    color: palette.sub,
+                    height: 1.65,
+                  ),
+                ),
+              ),
+            ],
           ),
         );
       },
@@ -603,77 +659,94 @@ Future<void> showNovelToc(
     builder: (ctx) => _SheetShell(
       palette: palette,
       child: Column(
-      mainAxisSize: MainAxisSize.min,
-      children: <Widget>[
-        _SheetTitle(
-          title: '目录 · ${entries.length} 章',
-          palette: palette,
-          trailing: Text(
-            '第 ${current + 1} 章',
-            style: TextStyle(fontSize: 11, color: palette.sub),
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          _SheetTitle(
+            title: '目录 · ${entries.length} 章',
+            palette: palette,
+            trailing: Text(
+              '第 ${current + 1} 章',
+              style: TextStyle(fontSize: 11, color: palette.sub),
+            ),
           ),
-        ),
-        Flexible(
-          child: ListView.builder(
-            padding: const EdgeInsets.only(bottom: 12),
-            itemCount: entries.length,
-            itemBuilder: (_, i) {
-              final e = entries[i].label.isEmpty ? '第 ${i + 1} 章' : entries[i].label;
-              final isCurrent = i == current;
-              return InkWell(
-                onTap: () {
-                  Navigator.of(context).pop();
-                  onPick(i);
-                },
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
-                  decoration: BoxDecoration(
-                    border: Border(bottom: BorderSide(color: palette.line, width: 0.6)),
-                  ),
-                  child: Row(
-                    children: <Widget>[
-                      SizedBox(
-                        width: 34,
-                        child: Text(
-                          '${i + 1}',
-                          style: TextStyle(
-                            fontSize: 10.5,
-                            color: isCurrent ? const Color(0xFF6366F1) : palette.sub,
-                            fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
+          Flexible(
+            child: ListView.builder(
+              padding: const EdgeInsets.only(bottom: 12),
+              itemCount: entries.length,
+              itemBuilder: (_, i) {
+                final e = entries[i].label.isEmpty
+                    ? '第 ${i + 1} 章'
+                    : entries[i].label;
+                final isCurrent = i == current;
+                return InkWell(
+                  onTap: () {
+                    Navigator.of(context).pop();
+                    onPick(i);
+                  },
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 18,
+                      vertical: 12,
+                    ),
+                    decoration: BoxDecoration(
+                      border: Border(
+                        bottom: BorderSide(color: palette.line, width: 0.6),
+                      ),
+                    ),
+                    child: Row(
+                      children: <Widget>[
+                        SizedBox(
+                          width: 34,
+                          child: Text(
+                            '${i + 1}',
+                            style: TextStyle(
+                              fontSize: 10.5,
+                              color: isCurrent
+                                  ? const Color(0xFF6366F1)
+                                  : palette.sub,
+                              fontFeatures: const <FontFeature>[
+                                FontFeature.tabularFigures(),
+                              ],
+                            ),
                           ),
                         ),
-                      ),
-                      Expanded(
-                        child: Text(
-                          e,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 13,
-                            height: 1.35,
-                            color: isCurrent ? const Color(0xFF4F46E5) : palette.ink,
-                            fontWeight: isCurrent ? FontWeight.w600 : FontWeight.w400,
+                        Expanded(
+                          child: Text(
+                            e,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 13,
+                              height: 1.35,
+                              color: isCurrent
+                                  ? const Color(0xFF4F46E5)
+                                  : palette.ink,
+                              fontWeight: isCurrent
+                                  ? FontWeight.w600
+                                  : FontWeight.w400,
+                            ),
                           ),
                         ),
-                      ),
-                      if (isCurrent)
-                        Text(
-                          '当前',
-                          style: TextStyle(fontSize: 10.5, color: palette.sub),
-                        ),
-                    ],
+                        if (isCurrent)
+                          Text(
+                            '当前',
+                            style: TextStyle(
+                              fontSize: 10.5,
+                              color: palette.sub,
+                            ),
+                          ),
+                      ],
+                    ),
                   ),
-                ),
-              );
-            },
+                );
+              },
+            ),
           ),
-        ),
-      ],
+        ],
       ),
     ),
   );
 }
-
 
 /// 全书搜索（原型 P8 的放大镜）。走后端 `/api/comics/:id/search`，
 /// 服务端逐章扫正文并按章聚合，客户端点一条直接跳到那一章的第一处命中。
@@ -797,92 +870,106 @@ class _SearchSheetState extends State<_SearchSheet> {
     return Scaffold(
       backgroundColor: palette.bg,
       body: SafeArea(
-      child: Column(
-        children: <Widget>[
-          SizedBox(
-            height: 52,
-            child: Row(
-              children: <Widget>[
-                const SizedBox(width: 4),
-                IconButton(
-                  key: const Key('novel-search-back'),
-                  onPressed: () => Navigator.of(context).pop(),
-                  icon: Icon(Icons.arrow_back_ios_new_rounded, size: 18, color: palette.ctrl),
-                ),
-                Expanded(
-                  child: Text(
-                    '搜索全书',
-                    style: TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w600,
-                      color: palette.ink,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 12),
-              ],
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(14, 2, 14, 8),
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 11),
-              decoration: BoxDecoration(
-                color: palette.card,
-                borderRadius: BorderRadius.circular(11),
-                border: Border.all(color: palette.line),
-              ),
+        child: Column(
+          children: <Widget>[
+            SizedBox(
+              height: 52,
               child: Row(
                 children: <Widget>[
-                  Icon(Icons.search_rounded, size: 17, color: palette.sub),
-                  const SizedBox(width: 8),
+                  const SizedBox(width: 4),
+                  IconButton(
+                    key: const Key('novel-search-back'),
+                    onPressed: () => Navigator.of(context).pop(),
+                    icon: Icon(
+                      Icons.arrow_back_ios_new_rounded,
+                      size: 18,
+                      color: palette.ctrl,
+                    ),
+                  ),
                   Expanded(
-                    child: TextField(
-                      controller: _controller,
-                      focusNode: _focus,
-                      onChanged: _onChanged,
-                      textInputAction: TextInputAction.search,
-                      style: TextStyle(fontSize: 13.5, color: palette.ink),
-                      cursorColor: const Color(0xFF6366F1),
-                      decoration: InputDecoration(
-                        border: InputBorder.none,
-                        isDense: true,
-                        hintText: '搜索整本书的正文…',
-                        hintStyle: TextStyle(fontSize: 13.5, color: palette.sub),
+                    child: Text(
+                      '搜索全书',
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w600,
+                        color: palette.ink,
                       ),
                     ),
                   ),
-                  if (_controller.text.isNotEmpty)
-                    GestureDetector(
-                      onTap: () {
-                        _controller.clear();
-                        _onChanged('');
-                      },
-                      child: Icon(Icons.close_rounded, size: 16, color: palette.sub),
-                    ),
+                  const SizedBox(width: 12),
                 ],
               ),
             ),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(18, 0, 18, 6),
-            child: Row(
-              children: <Widget>[
-                Expanded(
-                  child: Text(
-                    widget.bookTitle,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 2, 14, 8),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 11),
+                decoration: BoxDecoration(
+                  color: palette.card,
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: palette.line),
+                ),
+                child: Row(
+                  children: <Widget>[
+                    Icon(Icons.search_rounded, size: 17, color: palette.sub),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: TextField(
+                        controller: _controller,
+                        focusNode: _focus,
+                        onChanged: _onChanged,
+                        textInputAction: TextInputAction.search,
+                        style: TextStyle(fontSize: 13.5, color: palette.ink),
+                        cursorColor: const Color(0xFF6366F1),
+                        decoration: InputDecoration(
+                          border: InputBorder.none,
+                          isDense: true,
+                          hintText: '搜索整本书的正文…',
+                          hintStyle: TextStyle(
+                            fontSize: 13.5,
+                            color: palette.sub,
+                          ),
+                        ),
+                      ),
+                    ),
+                    if (_controller.text.isNotEmpty)
+                      GestureDetector(
+                        onTap: () {
+                          _controller.clear();
+                          _onChanged('');
+                        },
+                        child: Icon(
+                          Icons.close_rounded,
+                          size: 16,
+                          color: palette.sub,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(18, 0, 18, 6),
+              child: Row(
+                children: <Widget>[
+                  Expanded(
+                    child: Text(
+                      widget.bookTitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 11, color: palette.sub),
+                    ),
+                  ),
+                  Text(
+                    _statusText(),
                     style: TextStyle(fontSize: 11, color: palette.sub),
                   ),
-                ),
-                Text(_statusText(), style: TextStyle(fontSize: 11, color: palette.sub)),
-              ],
+                ],
+              ),
             ),
-          ),
-          Expanded(child: _buildList(palette)),
-        ],
-      ),
+            Expanded(child: _buildList(palette)),
+          ],
+        ),
       ),
     );
   }
@@ -904,7 +991,10 @@ class _SearchSheetState extends State<_SearchSheet> {
           child: SizedBox(
             width: 20,
             height: 20,
-            child: CircularProgressIndicator(strokeWidth: 2, color: palette.sub),
+            child: CircularProgressIndicator(
+              strokeWidth: 2,
+              color: palette.sub,
+            ),
           ),
         ),
       );
@@ -950,7 +1040,9 @@ class _SearchSheetState extends State<_SearchSheet> {
                   children: <Widget>[
                     Expanded(
                       child: Text(
-                        r.chapterTitle.isEmpty ? '第 ${r.chapterIndex + 1} 章' : r.chapterTitle,
+                        r.chapterTitle.isEmpty
+                            ? '第 ${r.chapterIndex + 1} 章'
+                            : r.chapterTitle,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
@@ -980,17 +1072,29 @@ class _SearchSheetState extends State<_SearchSheet> {
   /// 片段里的关键词标成强调色，一眼看得出命中在哪
   Widget _previewLine(String text, NovelTheme palette) {
     final base = TextStyle(fontSize: 12, height: 1.5, color: palette.sub);
-    final mark = base.copyWith(color: const Color(0xFF4F46E5), fontWeight: FontWeight.w600);
-    final at = _query.isEmpty ? -1 : text.toLowerCase().indexOf(_query.toLowerCase());
+    final mark = base.copyWith(
+      color: const Color(0xFF4F46E5),
+      fontWeight: FontWeight.w600,
+    );
+    final at = _query.isEmpty
+        ? -1
+        : text.toLowerCase().indexOf(_query.toLowerCase());
     if (at < 0) {
-      return Text(text, style: base, maxLines: 2, overflow: TextOverflow.ellipsis);
+      return Text(
+        text,
+        style: base,
+        maxLines: 2,
+        overflow: TextOverflow.ellipsis,
+      );
     }
     return Text.rich(
-      TextSpan(children: <TextSpan>[
-        TextSpan(text: text.substring(0, at), style: base),
-        TextSpan(text: text.substring(at, at + _query.length), style: mark),
-        TextSpan(text: text.substring(at + _query.length), style: base),
-      ]),
+      TextSpan(
+        children: <TextSpan>[
+          TextSpan(text: text.substring(0, at), style: base),
+          TextSpan(text: text.substring(at, at + _query.length), style: mark),
+          TextSpan(text: text.substring(at + _query.length), style: base),
+        ],
+      ),
       maxLines: 2,
       overflow: TextOverflow.ellipsis,
     );

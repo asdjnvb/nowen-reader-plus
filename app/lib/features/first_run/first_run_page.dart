@@ -40,23 +40,37 @@ class _FirstRunPageState extends State<FirstRunPage> {
                 padding: const EdgeInsets.all(16),
                 decoration: BoxDecoration(
                   color: c.card,
-                  borderRadius: BorderRadius.circular(14),
+                  borderRadius: BorderRadius.circular(12),
                   border: Border.all(color: c.line),
+                  boxShadow: c.cardShadow,
                 ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: <Widget>[
-                    Text('怎么创建第一个账号',
-                        style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: c.ink)),
+                    Text(
+                      '怎么创建第一个账号',
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                        color: c.ink,
+                      ),
+                    ),
                     const SizedBox(height: 12),
-                    _Step(index: 1, text: '用手机或电脑浏览器打开 ${session.serverUrl ?? ''}'),
+                    _Step(
+                      index: 1,
+                      text: '用手机或电脑浏览器打开 ${session.serverUrl ?? ''}',
+                    ),
                     _Step(index: 2, text: '按页面提示注册管理员账号'),
                     _Step(index: 3, text: '回到这里点下面的按钮重新检测'),
                   ],
                 ),
               ),
               const SizedBox(height: 24),
-              PrimaryButton(label: '我已创建好，重新检测', onPressed: _recheck, busy: _busy),
+              PrimaryButton(
+                label: '我已创建好，重新检测',
+                onPressed: _recheck,
+                busy: _busy,
+              ),
               const SizedBox(height: 12),
               TextButton(
                 onPressed: session.changeServer,
@@ -95,11 +109,17 @@ class _Step extends StatelessWidget {
               border: Border.all(color: c.line),
             ),
             alignment: Alignment.center,
-            child: Text('$index', style: TextStyle(fontSize: 11, color: c.sub, height: 1)),
+            child: Text(
+              '$index',
+              style: TextStyle(fontSize: 11, color: c.sub, height: 1),
+            ),
           ),
           const SizedBox(width: 10),
           Expanded(
-            child: Text(text, style: TextStyle(fontSize: 13, color: c.ink, height: 1.5)),
+            child: Text(
+              text,
+              style: TextStyle(fontSize: 13, color: c.ink, height: 1.5),
+            ),
           ),
         ],
       ),

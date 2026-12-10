@@ -24,11 +24,11 @@ class AuthUser {
   String get displayName => nickname.isNotEmpty ? nickname : username;
 
   factory AuthUser.fromJson(Map<String, dynamic> json) => AuthUser(
-        id: '${json['id'] ?? ''}',
-        username: '${json['username'] ?? ''}',
-        nickname: '${json['nickname'] ?? ''}',
-        role: '${json['role'] ?? 'user'}',
-      );
+    id: '${json['id'] ?? ''}',
+    username: '${json['username'] ?? ''}',
+    nickname: '${json['nickname'] ?? ''}',
+    role: '${json['role'] ?? 'user'}',
+  );
 }
 
 class MeResult {
@@ -57,6 +57,13 @@ class LibraryInfo {
     this.rootPath = '',
     this.layout = '',
     this.scanEnabled = true,
+    this.rootPaths = const <String>[],
+    this.seriesDepth = 1,
+    this.editionMergeScope = 'directory',
+    this.defaultAccess = 'private',
+    this.lastScanAt,
+    this.lastScanAdded = 0,
+    this.lastScanTotal = 0,
   });
 
   final String id;
@@ -65,6 +72,8 @@ class LibraryInfo {
   /// comic / novel / mixed
   final String type;
   final int? comicCount;
+
+  /// 逻辑作品数（系列折叠后），和 comicCount 不是一回事
   final int shelfCount;
   final bool locked;
   final bool canManage;
@@ -76,27 +85,232 @@ class LibraryInfo {
   final String layout;
   final bool scanEnabled;
 
+  /// 多目录（含主路径）。后端 `rootPaths`，空数组时退回 [rootPath]
+  final List<String> rootPaths;
+
+  /// 作品深度 1–8：目录往下几层算一部作品
+  final int seriesDepth;
+
+  /// 同作品合并范围 directory / library / global
+  final String editionMergeScope;
+
+  /// 默认可见性 public / private
+  final String defaultAccess;
+
+  /// 上次扫描时间与结果
+  final DateTime? lastScanAt;
+  final int lastScanAdded;
+  final int lastScanTotal;
+
   bool get isNovel => type.contains('novel');
+  bool get isCalibre => layout == 'calibre';
+
+  /// 实际参与扫描/展示的目录列表
+  List<String> get allPaths {
+    if (rootPaths.isNotEmpty) return rootPaths;
+    return rootPath.isEmpty ? const <String>[] : <String>[rootPath];
+  }
 
   /// 芯片上的类型说明，对应原型 `data-sub`
-  String get typeLabel => type.isEmpty
-      ? ''
-      : (isNovel ? '小说库' : (type == 'mixed' ? '混合库' : '漫画库'));
+  String get typeLabel =>
+      type.isEmpty ? '' : (isNovel ? '小说库' : (type == 'mixed' ? '混合库' : '漫画库'));
+
+  /// 结构说明：标准 / Calibre，附带作品深度
+  String get layoutLabel {
+    if (isCalibre) return 'Calibre 库';
+    return seriesDepth <= 1 ? '标准库 · 单层' : '标准库 · $seriesDepth 层';
+  }
+
+  String get mergeScopeLabel => switch (editionMergeScope) {
+    'library' => '库内合并',
+    'global' => '全站合并',
+    _ => '按目录合并',
+  };
+
+  LibraryInfo copyWith({
+    String? name,
+    String? type,
+    int? comicCount,
+    int? shelfCount,
+    bool? locked,
+    bool? canManage,
+    bool? enabled,
+    int? sortOrder,
+    String? rootPath,
+    String? layout,
+    bool? scanEnabled,
+    List<String>? rootPaths,
+    int? seriesDepth,
+    String? editionMergeScope,
+    String? defaultAccess,
+    DateTime? lastScanAt,
+    int? lastScanAdded,
+    int? lastScanTotal,
+  }) => LibraryInfo(
+    id: id,
+    name: name ?? this.name,
+    type: type ?? this.type,
+    comicCount: comicCount ?? this.comicCount,
+    shelfCount: shelfCount ?? this.shelfCount,
+    locked: locked ?? this.locked,
+    canManage: canManage ?? this.canManage,
+    enabled: enabled ?? this.enabled,
+    sortOrder: sortOrder ?? this.sortOrder,
+    rootPath: rootPath ?? this.rootPath,
+    layout: layout ?? this.layout,
+    scanEnabled: scanEnabled ?? this.scanEnabled,
+    rootPaths: rootPaths ?? this.rootPaths,
+    seriesDepth: seriesDepth ?? this.seriesDepth,
+    editionMergeScope: editionMergeScope ?? this.editionMergeScope,
+    defaultAccess: defaultAccess ?? this.defaultAccess,
+    lastScanAt: lastScanAt ?? this.lastScanAt,
+    lastScanAdded: lastScanAdded ?? this.lastScanAdded,
+    lastScanTotal: lastScanTotal ?? this.lastScanTotal,
+  );
 
   factory LibraryInfo.fromJson(Map<String, dynamic> json) => LibraryInfo(
-        id: '${json['id'] ?? ''}',
-        name: _firstString(json, const ['name', 'title']) ?? '未命名书库',
-        type: '${json['type'] ?? ''}'.toLowerCase(),
-        comicCount: _asInt(json['comicCount'] ?? json['count']),
-        shelfCount: _asInt(json['shelfCount']) ?? 0,
-        locked: json['locked'] == true,
-        canManage: json['canManage'] == true,
-        enabled: json['enabled'] != false,
-        sortOrder: _asInt(json['sortOrder']) ?? 0,
-        rootPath: '${json['rootPath'] ?? ''}',
-        layout: '${json['layout'] ?? ''}',
-        scanEnabled: json['scanEnabled'] != false,
+    id: '${json['id'] ?? ''}',
+    name: _firstString(json, const ['name', 'title']) ?? '未命名书库',
+    type: '${json['type'] ?? ''}'.toLowerCase(),
+    comicCount: _asInt(json['comicCount'] ?? json['count']),
+    shelfCount: _asInt(json['shelfCount']) ?? 0,
+    locked: json['locked'] == true,
+    canManage: json['canManage'] == true,
+    enabled: json['enabled'] != false,
+    sortOrder: _asInt(json['sortOrder']) ?? 0,
+    rootPath: '${json['rootPath'] ?? ''}',
+    layout: '${json['layout'] ?? ''}',
+    scanEnabled: json['scanEnabled'] != false,
+    rootPaths: json['rootPaths'] is List
+        ? (json['rootPaths'] as List)
+              .map((e) => '$e'.trim())
+              .where((e) => e.isNotEmpty)
+              .toList(growable: false)
+        : const <String>[],
+    seriesDepth: _asInt(json['seriesDepth']) ?? 1,
+    editionMergeScope: '${json['editionMergeScope'] ?? 'directory'}',
+    defaultAccess: '${json['defaultAccess'] ?? 'private'}',
+    lastScanAt: DateTime.tryParse('${json['lastScanAt'] ?? ''}')?.toLocal(),
+    lastScanAdded: _asInt(json['lastScanAdded']) ?? 0,
+    lastScanTotal: _asInt(json['lastScanTotal']) ?? 0,
+  );
+}
+
+/// 书库「目录分类」的一个节点（`GET /api/libraries/:id/directories`）。
+///
+/// 后端把书库里前 `seriesDepth - 1` 层目录当作**虚拟分类**返回，
+/// 不创建真实的分类记录 —— 和网页端的「目录分类」是同一套数据。
+class LibraryDirectoryNode {
+  const LibraryDirectoryNode({
+    required this.name,
+    required this.path,
+    this.depth = 1,
+    this.workCount = 0,
+    this.hasChildren = false,
+    this.coverUrl = '',
+  });
+
+  final String name;
+
+  /// 书库相对路径，下钻时当 `parent` 传回去
+  final String path;
+  final int depth;
+
+  /// 这个目录下有多少部作品（后端精确统计，不是本数）
+  final int workCount;
+
+  /// 还有下一层目录可下钻
+  final bool hasChildren;
+
+  /// 代表封面（该目录下第一本），可能为空
+  final String coverUrl;
+
+  factory LibraryDirectoryNode.fromJson(Map<String, dynamic> json) =>
+      LibraryDirectoryNode(
+        name: '${json['name'] ?? ''}',
+        path: '${json['path'] ?? ''}',
+        depth: _asInt(json['depth']) ?? 1,
+        workCount: _asInt(json['workCount']) ?? 0,
+        hasChildren: json['hasChildren'] == true,
+        coverUrl: '${json['coverUrl'] ?? ''}',
       );
+}
+
+/// 面包屑的一节（根节点不在里面，父级从第一层开始）
+class LibraryBreadcrumb {
+  const LibraryBreadcrumb({required this.name, required this.path});
+
+  final String name;
+  final String path;
+
+  factory LibraryBreadcrumb.fromJson(Map<String, dynamic> json) =>
+      LibraryBreadcrumb(
+        name: '${json['name'] ?? ''}',
+        path: '${json['path'] ?? ''}',
+      );
+}
+
+/// `GET /api/libraries/:id/directories` 的一页结果
+class LibraryDirectoryPage {
+  const LibraryDirectoryPage({
+    this.libraryId = '',
+    this.seriesDepth = 1,
+    this.maxDirectoryDepth = 0,
+    this.parent = '',
+    this.breadcrumbs = const <LibraryBreadcrumb>[],
+    this.directories = const <LibraryDirectoryNode>[],
+    this.total = 0,
+    this.page = 1,
+    this.pageSize = 100,
+    this.totalPages = 1,
+  });
+
+  final String libraryId;
+  final int seriesDepth;
+
+  /// 分类层数上限 = `seriesDepth - 1`；0 表示这个库没有目录分类
+  final int maxDirectoryDepth;
+  final String parent;
+  final List<LibraryBreadcrumb> breadcrumbs;
+  final List<LibraryDirectoryNode> directories;
+  final int total;
+  final int page;
+  final int pageSize;
+  final int totalPages;
+
+  /// 已经下钻到最深一层：这一层目录就是「作品」，不再往下
+  bool get atLeaf => maxDirectoryDepth > 0 && breadcrumbs.length >= maxDirectoryDepth;
+
+  bool get hasMore => page < totalPages;
+
+  static const empty = LibraryDirectoryPage();
+
+  factory LibraryDirectoryPage.fromJson(Map<String, dynamic> json) {
+    final dirs = json['directories'];
+    final crumbs = json['breadcrumbs'];
+    return LibraryDirectoryPage(
+      libraryId: '${json['libraryId'] ?? ''}',
+      seriesDepth: _asInt(json['seriesDepth']) ?? 1,
+      maxDirectoryDepth: _asInt(json['maxDirectoryDepth']) ?? 0,
+      parent: '${json['parent'] ?? ''}',
+      breadcrumbs: crumbs is List
+          ? crumbs
+                .whereType<Map<String, dynamic>>()
+                .map(LibraryBreadcrumb.fromJson)
+                .toList(growable: false)
+          : const <LibraryBreadcrumb>[],
+      directories: dirs is List
+          ? dirs
+                .whereType<Map<String, dynamic>>()
+                .map(LibraryDirectoryNode.fromJson)
+                .toList(growable: false)
+          : const <LibraryDirectoryNode>[],
+      total: _asInt(json['total']) ?? 0,
+      page: _asInt(json['page']) ?? 1,
+      pageSize: _asInt(json['pageSize']) ?? 100,
+      totalPages: _asInt(json['totalPages']) ?? 1,
+    );
+  }
 }
 
 /// P10 的一次阅读会话（`GET /api/stats` 的 recentSessions）。
@@ -124,17 +338,18 @@ class ReadingSession {
   /// 这次读了几页（后端给的 endPage 是 0 基页号，同一页时不加）
   int get pages => (endPage - startPage).abs() + 1;
 
-  DateTime? get startedTime => startedAt == null ? null : DateTime.tryParse(startedAt!)?.toLocal();
+  DateTime? get startedTime =>
+      startedAt == null ? null : DateTime.tryParse(startedAt!)?.toLocal();
 
   factory ReadingSession.fromJson(Map<String, dynamic> json) => ReadingSession(
-        id: _asInt(json['id']) ?? 0,
-        comicId: '${json['comicId'] ?? ''}',
-        comicTitle: _firstString(json, const ['comicTitle', 'title']) ?? '未知作品',
-        startedAt: _firstString(json, const ['startedAt', 'endedAt']),
-        duration: _asInt(json['duration']) ?? 0,
-        startPage: _asInt(json['startPage']) ?? 0,
-        endPage: _asInt(json['endPage']) ?? 0,
-      );
+    id: _asInt(json['id']) ?? 0,
+    comicId: '${json['comicId'] ?? ''}',
+    comicTitle: _firstString(json, const ['comicTitle', 'title']) ?? '未知作品',
+    startedAt: _firstString(json, const ['startedAt', 'endedAt']),
+    duration: _asInt(json['duration']) ?? 0,
+    startPage: _asInt(json['startPage']) ?? 0,
+    endPage: _asInt(json['endPage']) ?? 0,
+  );
 }
 
 /// P10 阅读统计总览。
@@ -162,9 +377,9 @@ class ReadingStats {
       totalComicsRead: _asInt(json['totalComicsRead']) ?? 0,
       recentSessions: raw is List
           ? raw
-              .whereType<Map<String, dynamic>>()
-              .map(ReadingSession.fromJson)
-              .toList(growable: false)
+                .whereType<Map<String, dynamic>>()
+                .map(ReadingSession.fromJson)
+                .toList(growable: false)
           : const <ReadingSession>[],
     );
   }
@@ -213,7 +428,10 @@ class EnhancedReadingStats {
           .toList(growable: false);
     }
 
-    final sessions = list<ReadingSession>('recentSessions', ReadingSession.fromJson);
+    final sessions = list<ReadingSession>(
+      'recentSessions',
+      ReadingSession.fromJson,
+    );
     return EnhancedReadingStats(
       totalReadTime: _asInt(json['totalReadTime']) ?? 0,
       totalSessions: _asInt(json['totalSessions']) ?? 0,
@@ -224,25 +442,34 @@ class EnhancedReadingStats {
       longestStreak: _asInt(json['longestStreak']) ?? 0,
       avgPagesPerHour: _asDouble(json['avgPagesPerHour']) ?? 0,
       daily: list<DailyReadingStat>('dailyStats', DailyReadingStat.fromJson),
-      monthly: list<MonthlyReadingStat>('monthlyStats', MonthlyReadingStat.fromJson),
+      monthly: list<MonthlyReadingStat>(
+        'monthlyStats',
+        MonthlyReadingStat.fromJson,
+      ),
       genres: list<GenreReadingStat>('genreStats', GenreReadingStat.fromJson),
       recentSessions: sessions,
     );
   }
 
   /// 本地日期字符串 `YYYY-MM-DD` → `date` 的 Map，前端按周/月取数用。
-  Map<String, DailyReadingStat> get dailyByDate =>
-      <String, DailyReadingStat>{for (final d in daily) d.date: d};
+  Map<String, DailyReadingStat> get dailyByDate => <String, DailyReadingStat>{
+    for (final d in daily) d.date: d,
+  };
 }
 
 class DailyReadingStat {
-  const DailyReadingStat({required this.date, this.duration = 0, this.sessions = 0});
+  const DailyReadingStat({
+    required this.date,
+    this.duration = 0,
+    this.sessions = 0,
+  });
 
   final String date;
   final int duration;
   final int sessions;
 
-  factory DailyReadingStat.fromJson(Map<String, dynamic> json) => DailyReadingStat(
+  factory DailyReadingStat.fromJson(Map<String, dynamic> json) =>
+      DailyReadingStat(
         date: '${json['date'] ?? ''}',
         duration: _asInt(json['duration']) ?? 0,
         sessions: _asInt(json['sessions']) ?? 0,
@@ -264,7 +491,8 @@ class MonthlyReadingStat {
   final int sessions;
   final int comics;
 
-  factory MonthlyReadingStat.fromJson(Map<String, dynamic> json) => MonthlyReadingStat(
+  factory MonthlyReadingStat.fromJson(Map<String, dynamic> json) =>
+      MonthlyReadingStat(
         month: '${json['month'] ?? ''}',
         duration: _asInt(json['duration']) ?? 0,
         sessions: _asInt(json['sessions']) ?? 0,
@@ -273,13 +501,18 @@ class MonthlyReadingStat {
 }
 
 class GenreReadingStat {
-  const GenreReadingStat({required this.genre, this.totalTime = 0, this.comicCount = 0});
+  const GenreReadingStat({
+    required this.genre,
+    this.totalTime = 0,
+    this.comicCount = 0,
+  });
 
   final String genre;
   final int totalTime;
   final int comicCount;
 
-  factory GenreReadingStat.fromJson(Map<String, dynamic> json) => GenreReadingStat(
+  factory GenreReadingStat.fromJson(Map<String, dynamic> json) =>
+      GenreReadingStat(
         genre: '${json['genre'] ?? ''}',
         totalTime: _asInt(json['totalTime']) ?? 0,
         comicCount: _asInt(json['comicCount']) ?? 0,
@@ -308,9 +541,9 @@ class YearlyReadingReport {
     final raw = json['monthlyStats'];
     final months = raw is List
         ? raw
-            .whereType<Map<String, dynamic>>()
-            .map(YearlyMonthStat.fromJson)
-            .toList(growable: false)
+              .whereType<Map<String, dynamic>>()
+              .map(YearlyMonthStat.fromJson)
+              .toList(growable: false)
         : const <YearlyMonthStat>[];
     return YearlyReadingReport(
       year: _asInt(json['year']) ?? DateTime.now().year,
@@ -324,14 +557,20 @@ class YearlyReadingReport {
 }
 
 class YearlyMonthStat {
-  const YearlyMonthStat({required this.month, this.duration = 0, this.sessions = 0, this.comics = 0});
+  const YearlyMonthStat({
+    required this.month,
+    this.duration = 0,
+    this.sessions = 0,
+    this.comics = 0,
+  });
 
   final int month;
   final int duration;
   final int sessions;
   final int comics;
 
-  factory YearlyMonthStat.fromJson(Map<String, dynamic> json) => YearlyMonthStat(
+  factory YearlyMonthStat.fromJson(Map<String, dynamic> json) =>
+      YearlyMonthStat(
         month: _asInt(json['month']) ?? 0,
         duration: _asInt(json['duration']) ?? 0,
         sessions: _asInt(json['sessions']) ?? 0,
@@ -354,11 +593,11 @@ class UploadResult {
   final String error;
 
   factory UploadResult.fromJson(Map<String, dynamic> json) => UploadResult(
-        filename: '${json['filename'] ?? ''}',
-        success: json['success'] == true,
-        recovered: json['recovered'] == true,
-        error: '${json['error'] ?? ''}',
-      );
+    filename: '${json['filename'] ?? ''}',
+    success: json['success'] == true,
+    recovered: json['recovered'] == true,
+    error: '${json['error'] ?? ''}',
+  );
 }
 
 /// 一次批量上传的汇总。
@@ -382,9 +621,14 @@ class UploadSummary {
     return UploadSummary(
       message: '${json['message'] ?? ''}',
       results: list is List
-          ? list.whereType<Map<String, dynamic>>().map(UploadResult.fromJson).toList(growable: false)
+          ? list
+                .whereType<Map<String, dynamic>>()
+                .map(UploadResult.fromJson)
+                .toList(growable: false)
           : const <UploadResult>[],
-      successCount: json['successCount'] is int ? json['successCount'] as int : 0,
+      successCount: json['successCount'] is int
+          ? json['successCount'] as int
+          : 0,
       totalCount: json['totalCount'] is int ? json['totalCount'] as int : 0,
       libraryId: json['libraryId']?.toString(),
     );
@@ -423,11 +667,15 @@ class OnlineHistoryItem {
   final String sourceName;
   final bool inLibrary;
 
-  bool get isNovel => type.toLowerCase().contains('novel') || type.toLowerCase().contains('text');
+  bool get isNovel =>
+      type.toLowerCase().contains('novel') ||
+      type.toLowerCase().contains('text');
 
-  DateTime? get lastReadTime => lastReadAt == null ? null : DateTime.tryParse(lastReadAt!)?.toLocal();
+  DateTime? get lastReadTime =>
+      lastReadAt == null ? null : DateTime.tryParse(lastReadAt!)?.toLocal();
 
-  factory OnlineHistoryItem.fromJson(Map<String, dynamic> json) => OnlineHistoryItem(
+  factory OnlineHistoryItem.fromJson(Map<String, dynamic> json) =>
+      OnlineHistoryItem(
         id: '${json['id'] ?? ''}',
         title: _firstString(json, const ['title', 'name']) ?? '未命名',
         author: '${json['author'] ?? ''}',
@@ -459,6 +707,8 @@ class ReadingRecord {
     this.duration = 0,
     this.lastReadAt,
     this.sourceName = '',
+    this.relativePath = '',
+    this.volumeCount = 0,
   });
 
   final String id;
@@ -475,21 +725,37 @@ class ReadingRecord {
   final DateTime? lastReadAt;
   final String sourceName;
 
+  /// 书在书库里的相对路径（`目录/子目录/文件.cbz`）。
+  /// 记录页要按系列合并，只能靠它和系列的 `rootRelativePath` 做前缀匹配，
+  /// 因为后端单本接口不返回 seriesId。
+  final String relativePath;
+
+  /// 系列合并行的总卷数；普通单本记录为 0。
+  final int volumeCount;
+
+  /// 这条是不是「整个系列」而不是单卷
+  bool get isSeries => id.startsWith('series-');
+
+  /// 去掉 `series-` 前缀的系列 id
+  String get seriesId => isSeries ? id.substring(7) : '';
+
   ReadingRecord copyWith({int? duration}) => ReadingRecord(
-        id: id,
-        title: title,
-        coverUrl: coverUrl,
-        author: author,
-        isNovel: isNovel,
-        isOnline: isOnline,
-        finished: finished,
-        total: total,
-        position: position,
-        progress: progress,
-        duration: duration ?? this.duration,
-        lastReadAt: lastReadAt,
-        sourceName: sourceName,
-      );
+    id: id,
+    title: title,
+    coverUrl: coverUrl,
+    author: author,
+    isNovel: isNovel,
+    isOnline: isOnline,
+    finished: finished,
+    total: total,
+    position: position,
+    progress: progress,
+    duration: duration ?? this.duration,
+    lastReadAt: lastReadAt,
+    sourceName: sourceName,
+    relativePath: relativePath,
+    volumeCount: volumeCount,
+  );
 }
 
 /// 书架条目。列表和详情共用同一份解析逻辑，详情多出来的字段放在 [ComicDetail]。
@@ -589,34 +855,45 @@ class ComicBrief {
   bool get isReading => readingStatus == 'reading' || hasProgress;
 
   /// 收藏这类轻操作用乐观更新时会用到
-  ComicBrief copyWith({bool? isFavorite, double? positionRatio, int? lastReadPage}) => ComicBrief(
-        id: id,
-        title: title,
-        author: author,
-        pageCount: pageCount,
-        chapterCount: chapterCount,
-        lastReadPage: lastReadPage ?? this.lastReadPage,
-        positionRatio: positionRatio ?? this.positionRatio,
-        isNovel: isNovel,
-        isFavorite: isFavorite ?? this.isFavorite,
-        readingStatus: readingStatus,
-        lastReadAt: lastReadAt,
-        totalReadTime: totalReadTime,
-        coverAspectRatio: coverAspectRatio,
-        tags: tags,
-        comicCount: comicCount,
-        coverUrl: coverUrl,
-        relativePath: relativePath,
-        description: description,
-        genre: genre,
-        sourceName: sourceName,
-      );
+  ComicBrief copyWith({
+    bool? isFavorite,
+    double? positionRatio,
+    int? lastReadPage,
+  }) => ComicBrief(
+    id: id,
+    title: title,
+    author: author,
+    pageCount: pageCount,
+    chapterCount: chapterCount,
+    lastReadPage: lastReadPage ?? this.lastReadPage,
+    positionRatio: positionRatio ?? this.positionRatio,
+    isNovel: isNovel,
+    isFavorite: isFavorite ?? this.isFavorite,
+    readingStatus: readingStatus,
+    lastReadAt: lastReadAt,
+    totalReadTime: totalReadTime,
+    coverAspectRatio: coverAspectRatio,
+    tags: tags,
+    comicCount: comicCount,
+    coverUrl: coverUrl,
+    relativePath: relativePath,
+    description: description,
+    genre: genre,
+    sourceName: sourceName,
+  );
 
   factory ComicBrief.fromJson(Map<String, dynamic> json) {
     final type = '${json['type'] ?? json['comicType'] ?? ''}'.toLowerCase();
     return ComicBrief(
       id: '${json['id'] ?? ''}',
-      title: _firstString(json, const ['title', 'displayLabel', 'name', 'filename']) ?? '未命名',
+      title:
+          _firstString(json, const [
+            'title',
+            'displayLabel',
+            'name',
+            'filename',
+          ]) ??
+          '未命名',
       author: _firstString(json, const ['author', 'writer']),
       pageCount: _asInt(json['pageCount']),
       chapterCount: _asInt(json['chapterCount']),
@@ -666,17 +943,17 @@ class ComicDetail {
   final bool canDownload;
 
   factory ComicDetail.fromJson(Map<String, dynamic> json) => ComicDetail(
-        brief: ComicBrief.fromJson(json),
-        description: _firstString(json, const ['description', 'summary']) ?? '',
-        categories: _tagNames(json['categories']),
-        year: _asInt(json['year']),
-        publisher: _firstString(json, const ['publisher']),
-        fileSize: _asInt(json['fileSize']),
-        addedAt: _firstString(json, const ['addedAt']),
-        metadataSource: _firstString(json, const ['metadataSource']) ?? '',
-        canManage: json['canManage'] == true,
-        canDownload: json['canDownload'] == true,
-      );
+    brief: ComicBrief.fromJson(json),
+    description: _firstString(json, const ['description', 'summary']) ?? '',
+    categories: _tagNames(json['categories']),
+    year: _asInt(json['year']),
+    publisher: _firstString(json, const ['publisher']),
+    fileSize: _asInt(json['fileSize']),
+    addedAt: _firstString(json, const ['addedAt']),
+    metadataSource: _firstString(json, const ['metadataSource']) ?? '',
+    canManage: json['canManage'] == true,
+    canDownload: json['canDownload'] == true,
+  );
 }
 
 /// 一页书架数据。后端返回 `{comics, total, page, pageSize, totalPages, hasMore, nextCursor}`。
@@ -744,14 +1021,17 @@ class SeriesSummary {
   /// 系列总字节数；0 表示后端没给
   final int fileSize;
 
-  bool get hasProgress => completedItemCount > 0 || progressRatio > 0 || totalReadTime > 0;
+  bool get hasProgress =>
+      completedItemCount > 0 || progressRatio > 0 || totalReadTime > 0;
 
   /// 已读话数的整体进度：各卷 positionRatio 之和 / 卷数，读到一半也算。
   /// 书架系列卡与系列详情页共用这一口径；老后端不给这个字段时退回
   /// 「已读完卷数 / 总卷数」。
   double get progress {
     if (progressRatio > 0) return progressRatio.clamp(0.0, 1.0);
-    return itemCount <= 0 ? 0 : (completedItemCount / itemCount).clamp(0.0, 1.0);
+    return itemCount <= 0
+        ? 0
+        : (completedItemCount / itemCount).clamp(0.0, 1.0);
   }
 
   /// 副标题：`共 12 卷 · 作者 · 出版商`，空项自动省略
@@ -763,26 +1043,26 @@ class SeriesSummary {
   }
 
   factory SeriesSummary.fromJson(Map<String, dynamic> json) => SeriesSummary(
-        id: '${json['id'] ?? ''}',
-        title: _firstString(json, const ['title', 'name']) ?? '未命名系列',
-        libraryId: '${json['libraryId'] ?? ''}',
-        coverComicId: '${json['coverComicId'] ?? ''}',
-        rootRelativePath: '${json['rootRelativePath'] ?? ''}',
-        author: '${json['author'] ?? ''}',
-        publisher: '${json['publisher'] ?? ''}',
-        description: '${json['description'] ?? ''}',
-        genre: '${json['genre'] ?? ''}',
-        status: '${json['status'] ?? ''}',
-        itemCount: _asInt(json['itemCount']) ?? 0,
-        completedItemCount: _asInt(json['completedItemCount']) ?? 0,
-        progressRatio: _asDouble(json['progressRatio']) ?? 0,
-        totalReadTime: _asInt(json['totalReadTime']) ?? 0,
-        lastReadAt: _firstString(json, const ['lastReadAt']),
-        isFavorite: json['isFavorite'] == true,
-        tags: _tagNames(json['tags']),
-        categories: _tagNames(json['categories']),
-        fileSize: _asInt(json['fileSize']) ?? 0,
-      );
+    id: '${json['id'] ?? ''}',
+    title: _firstString(json, const ['title', 'name']) ?? '未命名系列',
+    libraryId: '${json['libraryId'] ?? ''}',
+    coverComicId: '${json['coverComicId'] ?? ''}',
+    rootRelativePath: '${json['rootRelativePath'] ?? ''}',
+    author: '${json['author'] ?? ''}',
+    publisher: '${json['publisher'] ?? ''}',
+    description: '${json['description'] ?? ''}',
+    genre: '${json['genre'] ?? ''}',
+    status: '${json['status'] ?? ''}',
+    itemCount: _asInt(json['itemCount']) ?? 0,
+    completedItemCount: _asInt(json['completedItemCount']) ?? 0,
+    progressRatio: _asDouble(json['progressRatio']) ?? 0,
+    totalReadTime: _asInt(json['totalReadTime']) ?? 0,
+    lastReadAt: _firstString(json, const ['lastReadAt']),
+    isFavorite: json['isFavorite'] == true,
+    tags: _tagNames(json['tags']),
+    categories: _tagNames(json['categories']),
+    fileSize: _asInt(json['fileSize']) ?? 0,
+  );
 }
 
 /// 系列里的一卷。`comic` 就是普通的书架条目，复用 [ComicBrief] 的解析和进度算法。
@@ -806,7 +1086,9 @@ class SeriesVolume {
   factory SeriesVolume.fromJson(Map<String, dynamic> json) {
     final raw = json['comic'];
     return SeriesVolume(
-      comic: ComicBrief.fromJson(raw is Map<String, dynamic> ? raw : const <String, dynamic>{}),
+      comic: ComicBrief.fromJson(
+        raw is Map<String, dynamic> ? raw : const <String, dynamic>{},
+      ),
       label: '${json['displayLabel'] ?? ''}',
       format: '${json['format'] ?? ''}',
       sortIndex: _asInt(json['sortIndex']) ?? 0,
@@ -819,7 +1101,10 @@ class SeriesVolume {
 /// 后端会按 section 分组返回，这里摊平成一条卷列表 —— 客户端目前只按卷序展示，
 /// 分组信息（[sectionCount]）留在 [SeriesSummary] 里，将来要做分章再展开。
 class SeriesDetail {
-  const SeriesDetail({required this.series, this.volumes = const <SeriesVolume>[]});
+  const SeriesDetail({
+    required this.series,
+    this.volumes = const <SeriesVolume>[],
+  });
 
   final SeriesSummary series;
   final List<SeriesVolume> volumes;
@@ -832,7 +1117,9 @@ class SeriesDetail {
     return volumes.isEmpty ? null : volumes.last;
   }
 
-  static const empty = SeriesDetail(series: SeriesSummary(id: '', title: ''));
+  static const empty = SeriesDetail(
+    series: SeriesSummary(id: '', title: ''),
+  );
 
   factory SeriesDetail.fromJson(Map<String, dynamic> json) {
     final rawSeries = json['series'];
@@ -845,19 +1132,22 @@ class SeriesDetail {
       for (final sec in sections.whereType<Map<String, dynamic>>()) {
         final items = sec['items'];
         if (items is List) {
-          volumes.addAll(items.whereType<Map<String, dynamic>>().map(SeriesVolume.fromJson));
+          volumes.addAll(
+            items.whereType<Map<String, dynamic>>().map(SeriesVolume.fromJson),
+          );
         }
       }
     }
     final loose = json['unsectioned'];
     if (loose is List) {
-      volumes.addAll(loose.whereType<Map<String, dynamic>>().map(SeriesVolume.fromJson));
+      volumes.addAll(
+        loose.whereType<Map<String, dynamic>>().map(SeriesVolume.fromJson),
+      );
     }
     volumes.sort((a, b) => a.sortIndex.compareTo(b.sortIndex));
     return SeriesDetail(series: series, volumes: volumes);
   }
 }
-
 
 /// 一本书在所属系列里的位置（P8 工具栏的「上一话 / 下一话」）。
 ///
@@ -890,22 +1180,31 @@ class SeriesNav {
   /// 有上下话可跳
   bool get canNavigate => volumes.isNotEmpty && currentIndex >= 0;
 
-
   /// 是否系列漫画（属于某个系列）
   bool get hasSeries => seriesId.isNotEmpty && volumes.isNotEmpty;
 
   SeriesVolume? get current =>
-      (currentIndex >= 0 && currentIndex < volumes.length) ? volumes[currentIndex] : null;
+      (currentIndex >= 0 && currentIndex < volumes.length)
+      ? volumes[currentIndex]
+      : null;
 
   /// 上一话（上一卷）；已经在第一卷或不属于系列时为 null
   SeriesVolume? get previous =>
-      (currentIndex > 0 && currentIndex - 1 < volumes.length) ? volumes[currentIndex - 1] : null;
+      (currentIndex > 0 && currentIndex - 1 < volumes.length)
+      ? volumes[currentIndex - 1]
+      : null;
 
   /// 下一话（下一卷）；已经在最后一卷或不属于系列时为 null
   SeriesVolume? get next =>
-      (currentIndex >= 0 && currentIndex + 1 < volumes.length) ? volumes[currentIndex + 1] : null;
+      (currentIndex >= 0 && currentIndex + 1 < volumes.length)
+      ? volumes[currentIndex + 1]
+      : null;
 
-  static const empty = SeriesNav(seriesId: '', seriesTitle: '', volumes: <SeriesVolume>[]);
+  static const empty = SeriesNav(
+    seriesId: '',
+    seriesTitle: '',
+    volumes: <SeriesVolume>[],
+  );
 }
 
 class ComicPage {
@@ -923,7 +1222,12 @@ class ComicPage {
   final bool hasMore;
   final String? nextCursor;
 
-  static const empty = ComicPage(items: <ComicBrief>[], total: 0, page: 1, hasMore: false);
+  static const empty = ComicPage(
+    items: <ComicBrief>[],
+    total: 0,
+    page: 1,
+    hasMore: false,
+  );
 }
 
 /// P3 筛选页的一个可选分面项（标签 / 分类 / 原作）。
@@ -948,7 +1252,10 @@ class FacetItem {
 
   static const empty = <FacetItem>[];
 
-  factory FacetItem.fromJson(Map<String, dynamic> json, {String keyField = 'name'}) {
+  factory FacetItem.fromJson(
+    Map<String, dynamic> json, {
+    String keyField = 'name',
+  }) {
     final name = '${json['name'] ?? json[keyField] ?? ''}';
     return FacetItem(
       key: '${json[keyField] ?? name}',
@@ -961,6 +1268,49 @@ class FacetItem {
 }
 
 /// 系列列表的一页，字段与 [ComicPage] 对齐，方便两个页面共用翻页逻辑。
+/// 一条推荐（`GET /api/recommendations` 的 recommendations 元素）。
+class RecommendationItem {
+  const RecommendationItem({
+    required this.id,
+    required this.title,
+    this.author = '',
+    this.genre = '',
+    this.coverUrl = '',
+    this.reasons = const <String>[],
+    this.aiReason = '',
+    this.score = 0,
+  });
+
+  factory RecommendationItem.fromJson(Map<String, dynamic> j) =>
+      RecommendationItem(
+        id: '${j['id'] ?? ''}',
+        title: '${j['title'] ?? ''}',
+        author: '${j['author'] ?? ''}',
+        genre: '${j['genre'] ?? ''}',
+        coverUrl: '${j['coverUrl'] ?? ''}',
+        reasons: (j['reasons'] as List<dynamic>? ?? const <dynamic>[])
+            .map((e) => '$e')
+            .toList(),
+        aiReason: '${j['aiReason'] ?? ''}',
+        score: (j['score'] as num?)?.toDouble() ?? 0,
+      );
+
+  final String id;
+  final String title;
+  final String author;
+  final String genre;
+
+  /// 相对路径（`/api/comics/.../thumbnail`），要拼成完整地址再取图
+  final String coverUrl;
+
+  /// 推荐理由的机器标识（tag_match / same_author…），展示名在 UI 层映射
+  final List<String> reasons;
+
+  /// AI 生成的自然语言推荐理由，可能为空
+  final String aiReason;
+  final double score;
+}
+
 class SeriesPage {
   const SeriesPage({
     required this.items,
@@ -974,7 +1324,12 @@ class SeriesPage {
   final int page;
   final bool hasMore;
 
-  static const empty = SeriesPage(items: <SeriesSummary>[], total: 0, page: 1, hasMore: false);
+  static const empty = SeriesPage(
+    items: <SeriesSummary>[],
+    total: 0,
+    page: 1,
+    hasMore: false,
+  );
 }
 
 /// 合集（后端 `/api/groups`）。
@@ -1039,17 +1394,17 @@ class ComicGroup {
   String get subtitle => '$comicCount 本 · $typeLabel';
 
   factory ComicGroup.fromJson(Map<String, dynamic> json) => ComicGroup(
-        id: _asInt(json['id']) ?? 0,
-        name: _firstString(json, const ['name', 'title']) ?? '未命名合集',
-        coverUrl: '${json['coverUrl'] ?? ''}',
-        comicCount: _asInt(json['comicCount']) ?? 0,
-        contentType: '${json['contentType'] ?? ''}',
-        description: '${json['description'] ?? ''}',
-        author: '${json['author'] ?? ''}',
-        tags: '${json['tags'] ?? ''}',
-        shelfSeries: json['shelfSeries'] == true,
-        sortOrder: _asInt(json['sortOrder']) ?? 0,
-      );
+    id: _asInt(json['id']) ?? 0,
+    name: _firstString(json, const ['name', 'title']) ?? '未命名合集',
+    coverUrl: '${json['coverUrl'] ?? ''}',
+    comicCount: _asInt(json['comicCount']) ?? 0,
+    contentType: '${json['contentType'] ?? ''}',
+    description: '${json['description'] ?? ''}',
+    author: '${json['author'] ?? ''}',
+    tags: '${json['tags'] ?? ''}',
+    shelfSeries: json['shelfSeries'] == true,
+    sortOrder: _asInt(json['sortOrder']) ?? 0,
+  );
 }
 
 /// 合集详情：合集本身 + 里面装的单本 + 里面装的系列。
@@ -1082,10 +1437,10 @@ class ComicGroupDetail {
   }
 
   String get typeLabel => switch (contentType) {
-        'comic' => '漫画',
-        'novel' => '小说',
-        _ => '混装',
-      };
+    'comic' => '漫画',
+    'novel' => '小说',
+    _ => '混装',
+  };
 
   factory ComicGroupDetail.fromJson(Map<String, dynamic> json) {
     final rawComics = json['comics'];
@@ -1094,17 +1449,17 @@ class ComicGroupDetail {
       group: ComicGroup.fromJson(json),
       comics: rawComics is List
           ? rawComics
-              .whereType<Map<String, dynamic>>()
-              .map(ComicBrief.fromJson)
-              .where((c) => c.id.isNotEmpty)
-              .toList(growable: false)
+                .whereType<Map<String, dynamic>>()
+                .map(ComicBrief.fromJson)
+                .where((c) => c.id.isNotEmpty)
+                .toList(growable: false)
           : const <ComicBrief>[],
       series: rawSeries is List
           ? rawSeries
-              .whereType<Map<String, dynamic>>()
-              .map(SeriesSummary.fromJson)
-              .where((s) => s.id.isNotEmpty)
-              .toList(growable: false)
+                .whereType<Map<String, dynamic>>()
+                .map(SeriesSummary.fromJson)
+                .where((s) => s.id.isNotEmpty)
+                .toList(growable: false)
           : const <SeriesSummary>[],
     );
   }
@@ -1160,13 +1515,18 @@ class ComicFilter {
   bool get hasLibrary => libraryIds.isNotEmpty;
 
   bool get hasScope =>
-      tags.isNotEmpty || category != null || author != null || publisher != null;
+      tags.isNotEmpty ||
+      category != null ||
+      author != null ||
+      publisher != null;
 
   /// 标签的展示名（已选多个时只显示第一个 + 剩余数量）
   String? get tagLabel {
     if (tags.isEmpty) return null;
     final names = tagNames.isEmpty ? tags : tagNames;
-    return names.length == 1 ? '标签 · ${names.first}' : '标签 · ${names.first} +${names.length - 1}';
+    return names.length == 1
+        ? '标签 · ${names.first}'
+        : '标签 · ${names.first} +${names.length - 1}';
   }
 
   /// 收窄条件的中文描述，用在书架的筛选条上
@@ -1182,7 +1542,9 @@ class ComicFilter {
       return null;
     }
     final raw = (category ?? author ?? publisher)!;
-    final shown = (scopeName != null && scopeName!.isNotEmpty) ? scopeName! : raw;
+    final shown = (scopeName != null && scopeName!.isNotEmpty)
+        ? scopeName!
+        : raw;
     return '$kindLabel · $shown';
   }
 
@@ -1192,20 +1554,19 @@ class ComicFilter {
     Object? status = _unset,
     ComicSort? sort,
     List<String>? libraryIds,
-  }) =>
-      ComicFilter(
-        kind: kind ?? this.kind,
-        favoritesOnly: favoritesOnly ?? this.favoritesOnly,
-        status: status == _unset ? this.status : status as ReadingStatus?,
-        sort: sort ?? this.sort,
-        tags: tags,
-        tagNames: tagNames,
-        category: category,
-        author: author,
-        publisher: publisher,
-        scopeName: scopeName,
-        libraryIds: libraryIds ?? this.libraryIds,
-      );
+  }) => ComicFilter(
+    kind: kind ?? this.kind,
+    favoritesOnly: favoritesOnly ?? this.favoritesOnly,
+    status: status == _unset ? this.status : status as ReadingStatus?,
+    sort: sort ?? this.sort,
+    tags: tags,
+    tagNames: tagNames,
+    category: category,
+    author: author,
+    publisher: publisher,
+    scopeName: scopeName,
+    libraryIds: libraryIds ?? this.libraryIds,
+  );
 
   /// 改分面条件。`null` 表示清空，所以不能直接用 `??` —— 用哨兵值区分
   /// 「没传」和「显式传 null」。
@@ -1215,10 +1576,15 @@ class ComicFilter {
     Object? publisher = _unset,
     String? name,
   }) {
-    final nextCategory = category == _unset ? this.category : category as String?;
+    final nextCategory = category == _unset
+        ? this.category
+        : category as String?;
     final nextAuthor = author == _unset ? this.author : author as String?;
-    final nextPublisher = publisher == _unset ? this.publisher : publisher as String?;
-    final stillScoped = nextCategory != null || nextAuthor != null || nextPublisher != null;
+    final nextPublisher = publisher == _unset
+        ? this.publisher
+        : publisher as String?;
+    final stillScoped =
+        nextCategory != null || nextAuthor != null || nextPublisher != null;
     return ComicFilter(
       kind: kind,
       favoritesOnly: favoritesOnly,
@@ -1259,12 +1625,12 @@ class ComicFilter {
 
   /// 只清掉收窄条件，其余筛选保留
   ComicFilter clearScope() => ComicFilter(
-        kind: kind,
-        favoritesOnly: favoritesOnly,
-        status: status,
-        sort: sort,
-        libraryIds: libraryIds,
-      );
+    kind: kind,
+    favoritesOnly: favoritesOnly,
+    status: status,
+    sort: sort,
+    libraryIds: libraryIds,
+  );
 
   /// 切换某一个标签（多选开关用）
   ComicFilter toggleTag(String name) {
@@ -1275,10 +1641,10 @@ class ComicFilter {
 
   /// 后端 `contentType` 取值：comic / novel / 空
   String? get contentType => switch (kind) {
-        ComicKind.all => null,
-        ComicKind.comic => 'comic',
-        ComicKind.novel => 'novel',
-      };
+    ComicKind.all => null,
+    ComicKind.comic => 'comic',
+    ComicKind.novel => 'novel',
+  };
 
   @override
   bool operator ==(Object other) =>
@@ -1303,16 +1669,16 @@ class ComicFilter {
 
   @override
   int get hashCode => Object.hash(
-        kind,
-        favoritesOnly,
-        status,
-        sort,
-        Object.hashAll(tags),
-        category,
-        author,
-        publisher,
-        Object.hashAll(libraryIds),
-      );
+    kind,
+    favoritesOnly,
+    status,
+    sort,
+    Object.hashAll(tags),
+    category,
+    author,
+    publisher,
+    Object.hashAll(libraryIds),
+  );
 }
 
 enum ComicKind {
@@ -1383,13 +1749,13 @@ class PageEntry {
   String get label => title.isNotEmpty ? title : name;
 
   factory PageEntry.fromJson(Map<String, dynamic> json) => PageEntry(
-        index: _asInt(json['index']) ?? 0,
-        name: _firstString(json, const ['name']) ?? '',
-        title: _firstString(json, const ['title']) ?? '',
-        url: _firstString(json, const ['url']),
-        level: _asInt(json['level']) ?? 0,
-        hasChildren: json['hasChildren'] == true,
-      );
+    index: _asInt(json['index']) ?? 0,
+    name: _firstString(json, const ['name']) ?? '',
+    title: _firstString(json, const ['title']) ?? '',
+    url: _firstString(json, const ['url']),
+    level: _asInt(json['level']) ?? 0,
+    hasChildren: json['hasChildren'] == true,
+  );
 }
 
 /// `GET /api/comics/:id/pages` 的完整结果。
@@ -1459,7 +1825,8 @@ class ReadingBookmark {
   /// 书签落在哪一条目录项上
   int get index => pageIndex ?? chapterIndex ?? 0;
 
-  factory ReadingBookmark.fromJson(Map<String, dynamic> json) => ReadingBookmark(
+  factory ReadingBookmark.fromJson(Map<String, dynamic> json) =>
+      ReadingBookmark(
         id: '${json['id'] ?? ''}',
         pageIndex: _asInt(json['pageIndex']),
         chapterIndex: _asInt(json['chapterIndex']),
@@ -1488,10 +1855,11 @@ class ChapterContent {
   bool get isHtml => mimeType.contains('html');
 
   factory ChapterContent.fromJson(Map<String, dynamic> json) => ChapterContent(
-        content: '${json['content'] ?? ''}',
-        title: _firstString(json, const ['title']) ?? '',
-        mimeType: _firstString(json, const ['mimeType']) ?? 'text/plain; charset=utf-8',
-      );
+    content: '${json['content'] ?? ''}',
+    title: _firstString(json, const ['title']) ?? '',
+    mimeType:
+        _firstString(json, const ['mimeType']) ?? 'text/plain; charset=utf-8',
+  );
 }
 
 /// 全书搜索的一处命中（后端 `/api/comics/:id/search` 按「章」聚合）。
@@ -1512,11 +1880,11 @@ class NovelSearchHit {
   final int matchCount;
 
   factory NovelSearchHit.fromJson(Map<String, dynamic> json) => NovelSearchHit(
-        chapterIndex: _asInt(json['chapterIndex']) ?? 0,
-        chapterTitle: _firstString(json, const ['chapterTitle']) ?? '',
-        matchText: _firstString(json, const ['matchText']) ?? '',
-        matchCount: _asInt(json['matchCount']) ?? 1,
-      );
+    chapterIndex: _asInt(json['chapterIndex']) ?? 0,
+    chapterTitle: _firstString(json, const ['chapterTitle']) ?? '',
+    matchText: _firstString(json, const ['matchText']) ?? '',
+    matchCount: _asInt(json['matchCount']) ?? 1,
+  );
 }
 
 /// 全书搜索结果。后端边扫边返回，一次最多 500 条章节命中。
@@ -1551,7 +1919,8 @@ class NovelBookSearch {
     final list = <NovelSearchHit>[];
     if (raw is List) {
       for (final item in raw) {
-        if (item is Map<String, dynamic>) list.add(NovelSearchHit.fromJson(item));
+        if (item is Map<String, dynamic>)
+          list.add(NovelSearchHit.fromJson(item));
       }
     }
     return NovelBookSearch(
@@ -1615,7 +1984,9 @@ class SourceInstance {
           : const <String>[],
       provider: _firstString(json, const ['provider']) ?? '',
       baseUrl: _firstString(json, const ['baseUrl']) ?? '',
-      failures: health is Map ? (_asInt(health['consecutiveFailures']) ?? 0) : 0,
+      failures: health is Map
+          ? (_asInt(health['consecutiveFailures']) ?? 0)
+          : 0,
       lastError: health is Map<String, dynamic>
           ? (_firstString(health, const ['lastError']) ?? '')
           : '',
@@ -1637,7 +2008,8 @@ class SourceGroupInfo {
   final int total;
   final int disabled;
 
-  factory SourceGroupInfo.fromJson(Map<String, dynamic> json) => SourceGroupInfo(
+  factory SourceGroupInfo.fromJson(Map<String, dynamic> json) =>
+      SourceGroupInfo(
         name: _firstString(json, const ['name']) ?? '',
         count: _asInt(json['count']) ?? 0,
         total: _asInt(json['total']) ?? 0,
@@ -1652,7 +2024,8 @@ class ExploreCategory {
   final String title;
   final String url;
 
-  factory ExploreCategory.fromJson(Map<String, dynamic> json) => ExploreCategory(
+  factory ExploreCategory.fromJson(Map<String, dynamic> json) =>
+      ExploreCategory(
         title: _firstString(json, const ['title', 'name']) ?? '',
         url: _firstString(json, const ['url']) ?? '',
       );
@@ -1821,12 +2194,12 @@ class OnlineCacheJob {
   bool get isRunning => status == 'running';
 
   factory OnlineCacheJob.fromJson(Map<String, dynamic> json) => OnlineCacheJob(
-        status: '${json['status'] ?? ''}',
-        total: _asInt(json['total']) ?? 0,
-        done: _asInt(json['done']) ?? 0,
-        failed: _asInt(json['failed']) ?? 0,
-        message: '${json['message'] ?? ''}',
-      );
+    status: '${json['status'] ?? ''}',
+    total: _asInt(json['total']) ?? 0,
+    done: _asInt(json['done']) ?? 0,
+    failed: _asInt(json['failed']) ?? 0,
+    message: '${json['message'] ?? ''}',
+  );
 }
 
 /// 在线书「导出到书库」后台任务进度（`/api/sources/import/:id`）。
@@ -1857,7 +2230,8 @@ class OnlineImportJob {
 
   bool get isRunning => status == 'running';
 
-  factory OnlineImportJob.fromJson(Map<String, dynamic> json) => OnlineImportJob(
+  factory OnlineImportJob.fromJson(Map<String, dynamic> json) =>
+      OnlineImportJob(
         status: '${json['status'] ?? ''}',
         stage: '${json['stage'] ?? ''}',
         total: _asInt(json['total']) ?? 0,
@@ -1901,7 +2275,11 @@ List<String> _tagNames(Object? raw) {
     if (item is String && item.trim().isNotEmpty) {
       out.add(item.trim());
     } else if (item is Map) {
-      final name = _firstString(item.cast<String, dynamic>(), const ['name', 'title', 'label']);
+      final name = _firstString(item.cast<String, dynamic>(), const [
+        'name',
+        'title',
+        'label',
+      ]);
       if (name != null) out.add(name);
     }
   }

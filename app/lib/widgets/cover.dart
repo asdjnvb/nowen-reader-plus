@@ -58,7 +58,10 @@ class TypeBadge extends StatelessWidget {
         color: const Color(0x99000000),
         borderRadius: BorderRadius.circular(4),
       ),
-      child: const Text('小说', style: TextStyle(fontSize: 10, color: Color(0xFFFFFFFF))),
+      child: const Text(
+        '小说',
+        style: TextStyle(fontSize: 10, color: Color(0xFFFFFFFF)),
+      ),
     );
   }
 }

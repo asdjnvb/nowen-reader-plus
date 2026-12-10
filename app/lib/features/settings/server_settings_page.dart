@@ -4,6 +4,7 @@ import '../../core/api.dart';
 import '../../core/app_config.dart';
 import '../../core/session_scope.dart';
 import '../../core/theme.dart';
+import '../../widgets/ui.dart';
 
 /// 服务器设置（原型 P12）。
 ///
@@ -64,7 +65,9 @@ class _ServerSettingsPageState extends State<ServerSettingsPage> {
       _primaryMs = results[0];
       _altMs = results[1];
       _probing = false;
-      _hint = (results[0] == null && results[1] == null) ? '两个地址都连不上，检查网络或服务是否在跑' : null;
+      _hint = (results[0] == null && results[1] == null)
+          ? '两个地址都连不上，检查网络或服务是否在跑'
+          : null;
     });
   }
 
@@ -110,7 +113,10 @@ class _ServerSettingsPageState extends State<ServerSettingsPage> {
     return Scaffold(
       appBar: AppBar(
         titleSpacing: 0,
-        title: const Text('服务器', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
+        title: const Text(
+          '服务器',
+          style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
+        ),
       ),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 4, 16, 28),
@@ -121,7 +127,7 @@ class _ServerSettingsPageState extends State<ServerSettingsPage> {
             padding: const EdgeInsets.fromLTRB(14, 13, 14, 13),
             decoration: BoxDecoration(
               color: c.accentWash,
-              borderRadius: BorderRadius.circular(13),
+              borderRadius: BorderRadius.circular(12),
               border: Border.all(color: c.accent.withValues(alpha: 0.18)),
             ),
             child: Row(
@@ -129,7 +135,10 @@ class _ServerSettingsPageState extends State<ServerSettingsPage> {
                 Container(
                   width: 8,
                   height: 8,
-                  decoration: const BoxDecoration(color: Color(0xFF22C55E), shape: BoxShape.circle),
+                  decoration: const BoxDecoration(
+                    color: Color(0xFF22C55E),
+                    shape: BoxShape.circle,
+                  ),
                 ),
                 const SizedBox(width: 10),
                 Expanded(
@@ -138,7 +147,11 @@ class _ServerSettingsPageState extends State<ServerSettingsPage> {
                     children: <Widget>[
                       Text(
                         active.replaceFirst(RegExp(r'^https?://'), ''),
-                        style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: c.ink),
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          color: c.ink,
+                        ),
                       ),
                       const SizedBox(height: 2),
                       Text(
@@ -172,7 +185,9 @@ class _ServerSettingsPageState extends State<ServerSettingsPage> {
                   style: OutlinedButton.styleFrom(
                     padding: const EdgeInsets.symmetric(vertical: 13),
                     side: BorderSide(color: c.line),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
                   ),
                   child: _probing
                       ? const SizedBox(
@@ -180,7 +195,10 @@ class _ServerSettingsPageState extends State<ServerSettingsPage> {
                           height: 16,
                           child: CircularProgressIndicator(strokeWidth: 2),
                         )
-                      : Text('测试两个', style: TextStyle(fontSize: 13, color: c.ink)),
+                      : Text(
+                          '测试两个',
+                          style: TextStyle(fontSize: 13, color: c.ink),
+                        ),
                 ),
               ),
               const SizedBox(width: 8),
@@ -190,13 +208,18 @@ class _ServerSettingsPageState extends State<ServerSettingsPage> {
                   style: FilledButton.styleFrom(
                     backgroundColor: c.accent,
                     padding: const EdgeInsets.symmetric(vertical: 13),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
                   ),
                   child: _saving
                       ? const SizedBox(
                           width: 16,
                           height: 16,
-                          child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white,
+                          ),
                         )
                       : const Text('保存', style: TextStyle(fontSize: 13)),
                 ),
@@ -244,8 +267,14 @@ class _ServerSettingsPageState extends State<ServerSettingsPage> {
                   title: const Text('清除登录状态？'),
                   content: const Text('会退出当前账号并删掉本机保存的 Cookie，需要重新登录。'),
                   actions: <Widget>[
-                    TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('取消')),
-                    TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('清除')),
+                    TextButton(
+                      onPressed: () => Navigator.pop(ctx, false),
+                      child: const Text('取消'),
+                    ),
+                    TextButton(
+                      onPressed: () => Navigator.pop(ctx, true),
+                      child: const Text('清除'),
+                    ),
                   ],
                 ),
               );
@@ -255,7 +284,9 @@ class _ServerSettingsPageState extends State<ServerSettingsPage> {
             style: OutlinedButton.styleFrom(
               padding: const EdgeInsets.symmetric(vertical: 13),
               side: BorderSide(color: c.line),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
             ),
             child: Text('清除登录状态', style: TextStyle(fontSize: 13, color: c.ink)),
           ),
@@ -271,17 +302,23 @@ class _ServerSettingsPageState extends State<ServerSettingsPage> {
   }
 
   Widget _label(AppColors c, String text) => Padding(
-        padding: const EdgeInsets.fromLTRB(0, 18, 0, 7),
-        child: Text(text, style: TextStyle(fontSize: 11.5, color: c.muted)),
-      );
+    padding: const EdgeInsets.fromLTRB(0, 18, 0, 7),
+    child: Text(text, style: TextStyle(fontSize: 11.5, color: c.muted)),
+  );
 
-  Widget _field(AppColors c, TextEditingController ctrl, {String? hint, int? ms}) {
+  Widget _field(
+    AppColors c,
+    TextEditingController ctrl, {
+    String? hint,
+    int? ms,
+  }) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 13),
       decoration: BoxDecoration(
         color: c.card,
-        borderRadius: BorderRadius.circular(13),
+        borderRadius: BorderRadius.circular(12),
         border: Border.all(color: c.line),
+        boxShadow: c.cardShadow,
       ),
       child: Row(
         children: <Widget>[
@@ -303,7 +340,10 @@ class _ServerSettingsPageState extends State<ServerSettingsPage> {
           if (ms != null)
             Text(
               '${ms}ms',
-              style: TextStyle(fontSize: 11.5, color: ms < 120 ? const Color(0xFF22C55E) : c.sub),
+              style: TextStyle(
+                fontSize: 11.5,
+                color: ms < 120 ? const Color(0xFF22C55E) : c.sub,
+              ),
             ),
         ],
       ),
@@ -319,9 +359,12 @@ class _ServerSettingsPageState extends State<ServerSettingsPage> {
             padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
             decoration: BoxDecoration(
               color: c.accentWash,
-              borderRadius: BorderRadius.circular(5),
+              borderRadius: BorderRadius.circular(6),
             ),
-            child: Text(badge, style: TextStyle(fontSize: 10.5, color: c.accent)),
+            child: Text(
+              badge,
+              style: TextStyle(fontSize: 10.5, color: c.accent),
+            ),
           ),
           const SizedBox(width: 8),
           Text(note, style: TextStyle(fontSize: 11.5, color: c.muted)),
@@ -331,19 +374,20 @@ class _ServerSettingsPageState extends State<ServerSettingsPage> {
   }
 
   Widget _section(AppColors c, String title) => Padding(
-        padding: const EdgeInsets.fromLTRB(0, 20, 0, 8),
-        child: Text(
-          title,
-          style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: c.ink),
-        ),
-      );
+    padding: const EdgeInsets.fromLTRB(0, 20, 0, 8),
+    child: Text(
+      title,
+      style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: c.ink),
+    ),
+  );
 
   Widget _card(AppColors c, List<Widget> children) {
     return Container(
       decoration: BoxDecoration(
         color: c.card,
-        borderRadius: BorderRadius.circular(13),
+        borderRadius: BorderRadius.circular(12),
         border: Border.all(color: c.line),
+        boxShadow: c.cardShadow,
       ),
       child: Column(children: children),
     );
@@ -361,7 +405,9 @@ class _ServerSettingsPageState extends State<ServerSettingsPage> {
     return Container(
       padding: const EdgeInsets.fromLTRB(14, 12, 10, 12),
       decoration: BoxDecoration(
-        border: last ? null : Border(bottom: BorderSide(color: c.line, width: 0.8)),
+        border: last
+            ? null
+            : Border(bottom: BorderSide(color: c.line, width: 0.8)),
       ),
       child: Row(
         children: <Widget>[
@@ -381,11 +427,9 @@ class _ServerSettingsPageState extends State<ServerSettingsPage> {
               ],
             ),
           ),
-          Switch(
+          UiSwitch(
             value: value,
             onChanged: onChanged,
-            activeThumbColor: Colors.white,
-            activeTrackColor: c.accent,
           ),
         ],
       ),
@@ -396,7 +440,9 @@ class _ServerSettingsPageState extends State<ServerSettingsPage> {
     return Container(
       padding: const EdgeInsets.fromLTRB(14, 13, 14, 13),
       decoration: BoxDecoration(
-        border: last ? null : Border(bottom: BorderSide(color: c.line, width: 0.8)),
+        border: last
+            ? null
+            : Border(bottom: BorderSide(color: c.line, width: 0.8)),
       ),
       child: Row(
         children: <Widget>[

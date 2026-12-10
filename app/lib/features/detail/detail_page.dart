@@ -11,6 +11,7 @@ import '../../core/session_scope.dart';
 import '../../core/theme.dart';
 import '../../widgets/cover_progress.dart';
 import '../../widgets/ui.dart';
+import 'taxonomy_picker.dart';
 
 /// 详情页（原型 P6）。
 ///
@@ -155,7 +156,10 @@ class _DetailPageState extends State<DetailPage> {
 
   void _startPolling() {
     if (_jobTimer != null) return;
-    _jobTimer = Timer.periodic(const Duration(seconds: 2), (_) => _refreshJobs());
+    _jobTimer = Timer.periodic(
+      const Duration(seconds: 2),
+      (_) => _refreshJobs(),
+    );
   }
 
   Future<void> _startCacheAll() async {
@@ -165,7 +169,11 @@ class _DetailPageState extends State<DetailPage> {
       final job = await api.startOnlineCacheAll(widget.comicId);
       if (!mounted) return;
       setState(() => _cacheJob = job);
-      _toast(job.isRunning ? '已开始缓存全本' : (job.message.isNotEmpty ? job.message : '缓存任务已提交'));
+      _toast(
+        job.isRunning
+            ? '已开始缓存全本'
+            : (job.message.isNotEmpty ? job.message : '缓存任务已提交'),
+      );
       _startPolling();
     } on ApiException catch (e) {
       if (!mounted) return;
@@ -203,23 +211,25 @@ class _DetailPageState extends State<DetailPage> {
   String get _importTrailing {
     final job = _importJob;
     if (job != null && job.isRunning) {
-      if (job.total > 0) return '${job.done}/${job.total} · ${_stageLabel(job.stage)}';
+      if (job.total > 0)
+        return '${job.done}/${job.total} · ${_stageLabel(job.stage)}';
       return _stageLabel(job.stage);
     }
     if (job != null && job.status == 'done') return '已入库';
     if (job != null && job.status == 'failed') return '失败 · ${job.message}';
-    if (_importLibrary != null) return '${_importLibrary!.name} · ${_importFormat.toUpperCase()}';
+    if (_importLibrary != null)
+      return '${_importLibrary!.name} · ${_importFormat.toUpperCase()}';
     return '选书库';
   }
 
   String _stageLabel(String stage) => switch (stage) {
-        'fetching' => '抓取章节',
-        'merging' => '合并',
-        'writing' => '写入',
-        'scanning' => '扫描入库',
-        'finished' => '完成',
-        _ => '处理中',
-      };
+    'fetching' => '抓取章节',
+    'merging' => '合并',
+    'writing' => '写入',
+    'scanning' => '扫描入库',
+    'finished' => '完成',
+    _ => '处理中',
+  };
 
   /// 点「缓存全本」：跑着就取消，没跑就启动
   void _onCacheTap() {
@@ -249,12 +259,16 @@ class _DetailPageState extends State<DetailPage> {
     }
     if (!mounted) return;
     // 在线书是文字书，只允许导出到小说书库（漫画库后端会 400 拒绝）。
-    final novelLibs = libs.where((l) => l.canManage && l.isNovel).toList(growable: false);
+    final novelLibs = libs
+        .where((l) => l.canManage && l.isNovel)
+        .toList(growable: false);
     if (novelLibs.isEmpty) {
       _toast('没有可用的小说书库，请先在网页端建一个小说库');
       return;
     }
-    final initial = (_importLibrary != null && novelLibs.any((l) => l.id == _importLibrary!.id))
+    final initial =
+        (_importLibrary != null &&
+            novelLibs.any((l) => l.id == _importLibrary!.id))
         ? _importLibrary
         : novelLibs.first;
     final picked = await showDialog<_ExportChoice>(
@@ -282,9 +296,9 @@ class _DetailPageState extends State<DetailPage> {
       _startPolling();
     } on ApiException catch (e) {
       if (!mounted) return;
-      _toast(e.isUnauthorized
-          ? '登录已过期，请重新登录'
-          : '导出失败：${e.message}（需要对该书库有管理权限）');
+      _toast(
+        e.isUnauthorized ? '登录已过期，请重新登录' : '导出失败：${e.message}（需要对该书库有管理权限）',
+      );
     }
   }
 
@@ -327,7 +341,9 @@ class _DetailPageState extends State<DetailPage> {
       await api.setOnlineLibrary(widget.comicId, inLibrary: false);
       if (!mounted) return;
       setState(() => _switchBusy = false);
-      _toast('已换到「${picked.instanceName}」${warning.isNotEmpty ? '（目录：$warning）' : ''}');
+      _toast(
+        '已换到「${picked.instanceName}」${warning.isNotEmpty ? '（目录：$warning）' : ''}',
+      );
       // 当前详情页指向的旧源已移出书架，退回书架让用户重新进
       context.pop();
     } on ApiException catch (e) {
@@ -386,7 +402,9 @@ class _DetailPageState extends State<DetailPage> {
       comicId: widget.comicId,
       title: _detail?.brief.title ?? _brief?.title ?? '未命名作品',
       coverUrl: api != null ? api.thumbnailUrl(widget.comicId) : '',
-      kind: (_detail?.brief.isNovel ?? _brief?.isNovel ?? false) ? 'novel' : 'comic',
+      kind: (_detail?.brief.isNovel ?? _brief?.isNovel ?? false)
+          ? 'novel'
+          : 'comic',
     );
     if (mounted) _toast('已加入下载队列，可在下载管理查看');
   }
@@ -415,6 +433,112 @@ class _DetailPageState extends State<DetailPage> {
     }
     if (!mounted) return;
     _openFilter(ComicFilter(category: key, scopeName: name));
+  }
+
+  // ---------------------------------------------------------------- 分类 / 标签维护
+
+  bool get _canManage => _detail?.canManage ?? false;
+
+  /// 移除前的确认框。分类和标签都是「只解绑本书」，说清楚免得以为会删词条。
+  Future<bool> _confirmRemove(String kind, String name) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('移除$kind'),
+        content: Text('确定从本书移除$kind「$name」吗？\n只解除这本书的关联，不会删除$kind本身。'),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('取消'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('移除', style: TextStyle(color: Color(0xFFE5484D))),
+          ),
+        ],
+      ),
+    );
+    return ok == true;
+  }
+
+  Future<void> _removeCategory(String name) async {
+    final api = _api;
+    if (api == null) return;
+    if (!await _confirmRemove('分类', name)) return;
+    try {
+      // 后端按 slug 解绑，详情里只有中文名，先反查
+      final slug = await api.categorySlug(name) ?? name;
+      await api.removeComicCategory(widget.comicId, slug);
+      if (!mounted) return;
+      _toast('已移除分类「$name」');
+      await _load();
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      _toast(e.message);
+    }
+  }
+
+  Future<void> _removeTag(String name) async {
+    final api = _api;
+    if (api == null) return;
+    if (!await _confirmRemove('标签', name)) return;
+    try {
+      await api.removeComicTag(widget.comicId, name);
+      if (!mounted) return;
+      _toast('已移除标签「$name」');
+      await _load();
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      _toast(e.message);
+    }
+  }
+
+  Future<void> _addTag() async {
+    final api = _api;
+    if (api == null) return;
+    final picked = await TagPicker.show(
+      context,
+      api: api,
+      current: _brief?.tags ?? const <String>[],
+    );
+    if (picked == null || picked.isEmpty) return;
+    try {
+      await api.addComicTags(widget.comicId, picked);
+      if (!mounted) return;
+      _toast('已添加 ${picked.length} 个标签');
+      await _load();
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      _toast(e.message);
+    }
+  }
+
+  Future<void> _addCategory() async {
+    final api = _api;
+    if (api == null) return;
+    final result = await CategoryPicker.show(
+      context,
+      api: api,
+      current: _detail?.categories ?? const <String>[],
+    );
+    if (result == null || result.isEmpty) return;
+    try {
+      final slugs = <String>[...result.slugs];
+      // 新建的分类要先落库拿到 slug，再挂到书上
+      for (final name in result.created) {
+        final cat = await api.createCategory(name);
+        if (cat.key.isNotEmpty) slugs.add(cat.key);
+      }
+      if (slugs.isEmpty) return;
+      await api.addComicCategories(widget.comicId, slugs);
+      if (!mounted) return;
+      final total = result.slugs.length + result.created.length;
+      _toast('已添加 $total 个分类');
+      await _load();
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      _toast(e.message);
+    }
   }
 
   Future<void> _startReading() async {
@@ -565,24 +689,34 @@ class _DetailPageState extends State<DetailPage> {
                 onTap: _startReading,
               ),
             ),
-            if (categories.isNotEmpty)
+            // 分类 / 标签：管理员可长按胶囊移除，末尾「添加」胶囊用于新增。
+            // 一本书可能一个分类都没有，管理员仍要能加，所以条件带上 _canManage。
+            if (categories.isNotEmpty || _canManage)
               _InfoCard(
                 title: '分类',
-                trailing: detail?.canManage == true ? '管理 ›' : null,
-                onTrailing: () => _toast('分类管理在 P6b 元数据编辑里做'),
+                trailing: _canManage ? '长按可移除' : null,
                 child: Wrap(
                   spacing: 7,
                   runSpacing: 7,
                   children: <Widget>[
                     for (final name in categories)
-                      _Pill(label: name, onTap: () => _openCategory(name)),
+                      _Pill(
+                        label: name,
+                        onTap: () => _openCategory(name),
+                        onLongPress: _canManage
+                            ? () => _removeCategory(name)
+                            : null,
+                      ),
+                    if (_canManage) _AddPill(label: '添加', onTap: _addCategory),
                   ],
                 ),
               ),
-            if (tags.isNotEmpty)
+            if (tags.isNotEmpty || _canManage)
               _InfoCard(
                 title: '标签',
-                trailing: '共 ${tags.length} 个',
+                trailing: _canManage
+                    ? '共 ${tags.length} 个 · 长按可移除'
+                    : '共 ${tags.length} 个',
                 child: Wrap(
                   spacing: 7,
                   runSpacing: 7,
@@ -591,9 +725,14 @@ class _DetailPageState extends State<DetailPage> {
                       _Pill(
                         label: name,
                         onTap: () => _openFilter(
-                          ComicFilter(tags: <String>[name], tagNames: <String>[name]),
+                          ComicFilter(
+                            tags: <String>[name],
+                            tagNames: <String>[name],
+                          ),
                         ),
+                        onLongPress: _canManage ? () => _removeTag(name) : null,
                       ),
+                    if (_canManage) _AddPill(label: '添加', onTap: _addTag),
                   ],
                 ),
               ),
@@ -640,7 +779,9 @@ class _DetailPageState extends State<DetailPage> {
                     icon: Icons.swap_horiz_outlined,
                     label: '换源',
                     trailing: _switchBusy ? '查询中' : '切换书源',
-                    onTap: () { if (!_switchBusy) _onSwitchSource(); },
+                    onTap: () {
+                      if (!_switchBusy) _onSwitchSource();
+                    },
                   ),
                   _ActionRow(
                     icon: (_cacheJob?.isRunning ?? false)
@@ -684,7 +825,9 @@ class _DetailPageState extends State<DetailPage> {
                             : Icons.download_outlined,
                         label: label,
                         trailing: trailing,
-                        onTap: () { _onDownloadTap(); },
+                        onTap: () {
+                          _onDownloadTap();
+                        },
                       );
                     },
                   ),
@@ -695,7 +838,23 @@ class _DetailPageState extends State<DetailPage> {
                   onTap: detail?.canManage != true
                       ? () => _toast('你没有这本书的管理权限')
                       : () async {
-                          final changed = await context.push<bool>('/comic/${widget.comicId}/edit-meta');
+                          final changed = await context.push<bool>(
+                            '/comic/${widget.comicId}/edit-meta',
+                          );
+                          if (changed == true && mounted) _load();
+                        },
+                ),
+                _ActionRow(
+                  icon: Icons.travel_explore_outlined,
+                  label: '刮削元数据',
+                  trailing: detail?.canManage == true ? '在线搜索' : '无权限',
+                  onTap: detail?.canManage != true
+                      ? () => _toast('你没有这本书的管理权限')
+                      : () async {
+                          final changed = await context.push<bool>(
+                            '/scrape?id=${Uri.encodeComponent(widget.comicId)}'
+                            '&title=${Uri.encodeComponent(brief.title)}',
+                          );
                           if (changed == true && mounted) _load();
                         },
                 ),
@@ -1126,17 +1285,17 @@ class _ReadButton extends StatelessWidget {
     return GestureDetector(
       onTap: onTap,
       child: Container(
-        height: 50,
+        // 主 CTA：三段渐变 + 12 圆角 + 主色柔阴影
+        height: 48,
         alignment: Alignment.center,
         decoration: BoxDecoration(
-          // 用户要纯色：原来 accentLight → accent → accentDeep 的渐变太花
-          color: c.accent,
-          borderRadius: BorderRadius.circular(14),
+          gradient: c.brandGradient,
+          borderRadius: BorderRadius.circular(AppRadii.lg),
           boxShadow: <BoxShadow>[
             BoxShadow(
               color: c.accent.withValues(alpha: 0.28),
-              blurRadius: 22,
-              offset: const Offset(0, 10),
+              offset: const Offset(0, 4),
+              blurRadius: 14,
             ),
           ],
         ),
@@ -1148,7 +1307,7 @@ class _ReadButton extends StatelessWidget {
               size: 20,
               color: Color(0xFFFFFFFF),
             ),
-            const SizedBox(width: 4),
+            const SizedBox(width: 5),
             Text(
               '$label$suffix',
               style: const TextStyle(
@@ -1166,17 +1325,11 @@ class _ReadButton extends StatelessWidget {
 
 /// 详情页信息分区卡片：标题（左侧竖向渐变刻度）+ 内容，统一背景卡片。
 class _InfoCard extends StatelessWidget {
-  const _InfoCard({
-    required this.title,
-    required this.child,
-    this.trailing,
-    this.onTrailing,
-  });
+  const _InfoCard({required this.title, required this.child, this.trailing});
 
   final String title;
   final Widget child;
   final String? trailing;
-  final VoidCallback? onTrailing;
 
   @override
   Widget build(BuildContext context) {
@@ -1187,6 +1340,7 @@ class _InfoCard extends StatelessWidget {
         color: c.card,
         borderRadius: BorderRadius.circular(16),
         border: Border.all(color: c.line),
+        boxShadow: c.cardShadow,
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1198,8 +1352,9 @@ class _InfoCard extends StatelessWidget {
                 Container(
                   width: 3,
                   height: 12,
+                  margin: const EdgeInsets.only(right: 7),
                   decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(2),
+                    borderRadius: BorderRadius.circular(4),
                     gradient: LinearGradient(
                       begin: Alignment.topCenter,
                       end: Alignment.bottomCenter,
@@ -1207,7 +1362,6 @@ class _InfoCard extends StatelessWidget {
                     ),
                   ),
                 ),
-                const SizedBox(width: 6),
                 Text(
                   title,
                   style: TextStyle(
@@ -1218,13 +1372,7 @@ class _InfoCard extends StatelessWidget {
                 ),
                 const Spacer(),
                 if (trailing != null)
-                  GestureDetector(
-                    onTap: onTrailing,
-                    child: Text(
-                      trailing!,
-                      style: TextStyle(fontSize: 12, color: c.sub),
-                    ),
-                  ),
+                  Text(trailing!, style: TextStyle(fontSize: 12, color: c.sub)),
               ],
             ),
           ),
@@ -1239,16 +1387,20 @@ class _InfoCard extends StatelessWidget {
 }
 
 class _Pill extends StatelessWidget {
-  const _Pill({required this.label, required this.onTap});
+  const _Pill({required this.label, required this.onTap, this.onLongPress});
 
   final String label;
   final VoidCallback onTap;
+
+  /// 管理员长按移除（分类 / 标签）
+  final VoidCallback? onLongPress;
 
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
     return GestureDetector(
       onTap: onTap,
+      onLongPress: onLongPress,
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
         decoration: BoxDecoration(
@@ -1257,6 +1409,46 @@ class _Pill extends StatelessWidget {
           border: Border.all(color: c.outer),
         ),
         child: Text(label, style: TextStyle(fontSize: 12, color: c.text2)),
+      ),
+    );
+  }
+}
+
+/// 「+ 添加」胶囊：跟在分类 / 标签后面，虚线感的浅紫描边，和可点标签区分开。
+class _AddPill extends StatelessWidget {
+  const _AddPill({required this.label, required this.onTap});
+
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(8, 5, 10, 5),
+        decoration: BoxDecoration(
+          color: c.accent.withValues(alpha: 0.07),
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(color: c.accent.withValues(alpha: 0.45)),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            Icon(Icons.add_rounded, size: 13, color: c.accent),
+            const SizedBox(width: 3),
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w500,
+                color: c.accent,
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -1276,6 +1468,7 @@ class _ActionCard extends StatelessWidget {
         color: c.card,
         borderRadius: BorderRadius.circular(16),
         border: Border.all(color: c.line),
+        boxShadow: c.cardShadow,
       ),
       clipBehavior: Clip.antiAlias,
       child: Column(
@@ -1324,7 +1517,7 @@ class _ActionRow extends StatelessWidget {
               height: 27,
               decoration: BoxDecoration(
                 color: c.fill,
-                borderRadius: BorderRadius.circular(9),
+                borderRadius: BorderRadius.circular(8),
               ),
               alignment: Alignment.center,
               child: Icon(icon, size: 15, color: c.accent),
@@ -1377,7 +1570,7 @@ class _SheetPanel extends StatelessWidget {
     return Container(
       decoration: BoxDecoration(
         color: c.bg,
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
       ),
       child: SafeArea(
         top: false,
@@ -1393,7 +1586,7 @@ class _SheetPanel extends StatelessWidget {
                   height: 4,
                   decoration: BoxDecoration(
                     color: c.line,
-                    borderRadius: BorderRadius.circular(2),
+                    borderRadius: BorderRadius.circular(4),
                   ),
                 ),
               ),
@@ -1436,7 +1629,7 @@ class _SheetRow extends StatelessWidget {
     final c = context.colors;
     return InkWell(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(10),
+      borderRadius: BorderRadius.circular(8),
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 13),
         child: Row(
@@ -1520,15 +1713,17 @@ class _ExportDialogState extends State<_ExportDialog> {
             ),
             const SizedBox(height: 16),
             if (libs.isEmpty)
-              Text('没有可写的书库，请先在网页端建一个书库。',
-                  style: TextStyle(fontSize: 12.5, color: c.sub))
+              Text(
+                '没有可写的书库，请先在网页端建一个书库。',
+                style: TextStyle(fontSize: 12.5, color: c.sub),
+              )
             else ...<Widget>[
               Text('目标书库', style: TextStyle(fontSize: 12, color: c.muted)),
               const SizedBox(height: 6),
               Container(
                 decoration: BoxDecoration(
                   color: c.fill,
-                  borderRadius: BorderRadius.circular(10),
+                  borderRadius: BorderRadius.circular(8),
                   border: Border.all(color: c.line),
                 ),
                 child: DropdownButton<LibraryInfo>(
@@ -1579,11 +1774,8 @@ class _ExportDialogState extends State<_ExportDialog> {
           onPressed: libs.isEmpty
               ? null
               : () => Navigator.of(context).pop(
-                    _ExportChoice(
-                      library: _lib ?? libs.first,
-                      format: _format,
-                    ),
-                  ),
+                  _ExportChoice(library: _lib ?? libs.first, format: _format),
+                ),
           child: const Text('开始导出'),
         ),
       ],
@@ -1605,73 +1797,94 @@ class _SourceSwitchSheet extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Container(
-        decoration: BoxDecoration(
-          color: c.card,
-          borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
+    decoration: BoxDecoration(
+      color: c.card,
+      border: Border.all(color: c.line),
+      boxShadow: c.cardShadow,
+      borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+    ),
+    padding: const EdgeInsets.fromLTRB(20, 12, 20, 28),
+    child: Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        Center(
+          child: Container(
+            width: 36,
+            height: 4,
+            decoration: BoxDecoration(
+              color: c.line,
+              borderRadius: BorderRadius.circular(4),
+            ),
+          ),
         ),
-        padding: const EdgeInsets.fromLTRB(20, 12, 20, 28),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: <Widget>[
-            Center(
-              child: Container(
-                width: 36,
-                height: 4,
-                decoration: BoxDecoration(
-                  color: c.line,
-                  borderRadius: BorderRadius.circular(2),
+        const SizedBox(height: 14),
+        Text(
+          '切换书源',
+          style: TextStyle(
+            fontSize: 16,
+            fontWeight: FontWeight.w600,
+            color: c.ink,
+          ),
+        ),
+        const SizedBox(height: 4),
+        Text('选中的源会加入书架并替换当前源', style: TextStyle(fontSize: 12, color: c.sub)),
+        const SizedBox(height: 12),
+        ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.of(context).size.height * 0.55,
+          ),
+          child: ListView.builder(
+            shrinkWrap: true,
+            itemCount: candidates.length,
+            itemBuilder: (context, i) {
+              final hit = candidates[i];
+              final isCurrent = hit.virtualId == currentId;
+              return ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: Container(
+                  width: 34,
+                  height: 34,
+                  decoration: BoxDecoration(
+                    color: isCurrent ? c.accentWash : c.fill,
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Icon(
+                    Icons.cloud_outlined,
+                    size: 17,
+                    color: isCurrent ? c.accent : c.sub,
+                  ),
                 ),
-              ),
-            ),
-            const SizedBox(height: 14),
-            Text('切换书源', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: c.ink)),
-            const SizedBox(height: 4),
-            Text('选中的源会加入书架并替换当前源', style: TextStyle(fontSize: 12, color: c.sub)),
-            const SizedBox(height: 12),
-            ConstrainedBox(
-              constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.55),
-              child: ListView.builder(
-                shrinkWrap: true,
-                itemCount: candidates.length,
-                itemBuilder: (context, i) {
-                  final hit = candidates[i];
-                  final isCurrent = hit.virtualId == currentId;
-                  return ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    leading: Container(
-                      width: 34,
-                      height: 34,
-                      decoration: BoxDecoration(
-                        color: isCurrent ? c.accentWash : c.fill,
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: Icon(Icons.cloud_outlined,
-                          size: 17, color: isCurrent ? c.accent : c.sub),
-                    ),
-                    title: Text(
-                      hit.instanceName,
-                      style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: c.ink),
-                    ),
-                    subtitle: Text(
-                      [
-                        if (hit.latencyMs > 0) '${hit.latencyMs}ms',
-                        if (hit.chapterCount > 0) '${hit.chapterCount} 章',
-                        if (hit.latestChapter.isNotEmpty) hit.latestChapter,
-                      ].join(' · '),
-                      style: TextStyle(fontSize: 11, color: c.sub),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    trailing: isCurrent
-                        ? Text('当前', style: TextStyle(fontSize: 12, color: c.accent))
-                        : Icon(Icons.chevron_right, size: 18, color: c.muted),
-                    onTap: isCurrent ? null : () => Navigator.pop(context, hit),
-                  );
-                },
-              ),
-            ),
-          ],
+                title: Text(
+                  hit.instanceName,
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w500,
+                    color: c.ink,
+                  ),
+                ),
+                subtitle: Text(
+                  [
+                    if (hit.latencyMs > 0) '${hit.latencyMs}ms',
+                    if (hit.chapterCount > 0) '${hit.chapterCount} 章',
+                    if (hit.latestChapter.isNotEmpty) hit.latestChapter,
+                  ].join(' · '),
+                  style: TextStyle(fontSize: 11, color: c.sub),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                trailing: isCurrent
+                    ? Text(
+                        '当前',
+                        style: TextStyle(fontSize: 12, color: c.accent),
+                      )
+                    : Icon(Icons.chevron_right, size: 18, color: c.muted),
+                onTap: isCurrent ? null : () => Navigator.pop(context, hit),
+              );
+            },
+          ),
         ),
-      );
+      ],
+    ),
+  );
 }

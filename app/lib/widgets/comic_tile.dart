@@ -18,11 +18,23 @@ class ComicTile extends StatefulWidget {
     required this.comic,
     required this.headers,
     required this.onTap,
+    this.onLongPress,
+    this.selected = false,
+    this.selecting = false,
   });
 
   final ComicBrief comic;
   final Map<String, String> headers;
   final VoidCallback onTap;
+
+  /// 长按进入多选（书架批量操作）
+  final VoidCallback? onLongPress;
+
+  /// 多选模式下本张是否被选中
+  final bool selected;
+
+  /// 是否处于多选模式：盖一层遮罩、右上角出勾、隐藏收藏按钮
+  final bool selecting;
 
   @override
   State<ComicTile> createState() => _ComicTileState();
@@ -45,13 +57,17 @@ class _ComicTileState extends State<ComicTile> {
     if (_busy) return;
     final api = SessionScope.of(context).apiOrNull;
     if (api == null) return;
+    final comic = widget.comic;
     final next = !_fav;
     setState(() {
       _fav = next;
       _busy = true;
     });
     try {
-      final result = await api.toggleFavorite(widget.comic.id);
+      // 系列折叠卡的 id 是 `series-xxx`，单本接口认不出，必须走系列收藏
+      final result = comic.isSeries
+          ? (await api.toggleSeriesFavorite(comic.seriesId)).favorite
+          : await api.toggleFavorite(comic.id);
       if (!mounted) return;
       setState(() {
         _fav = result;
@@ -75,89 +91,152 @@ class _ComicTileState extends State<ComicTile> {
     final api = SessionScope.of(context).apiOrNull;
     final coverUrl = api == null
         ? ''
-        : (comic.coverUrl.isNotEmpty ? api.absolute(comic.coverUrl) : api.thumbnailUrl(comic.id));
+        : (comic.coverUrl.isNotEmpty
+              ? api.absolute(comic.coverUrl)
+              : api.thumbnailUrl(comic.id));
 
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: widget.onTap,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+      onLongPress: widget.onLongPress,
+      child: Stack(
         children: <Widget>[
-          Expanded(
-            child: Stack(
-              fit: StackFit.expand,
-              children: <Widget>[
-                if (coverUrl.isEmpty)
-                  Container(
-                    decoration: BoxDecoration(
-                      color: c.line.withValues(alpha: 0.55),
-                      borderRadius: BorderRadius.circular(10),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Expanded(
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: <Widget>[
+                    if (coverUrl.isEmpty)
+                      Container(
+                        decoration: BoxDecoration(
+                          color: c.line.withValues(alpha: 0.55),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                      )
+                    else
+                      CoverImage(url: coverUrl, headers: widget.headers),
+                    Positioned(
+                      left: 5,
+                      top: 5,
+                      child: CoverBadge(label: _badgeText(comic)),
                     ),
-                  )
-                else
-                  CoverImage(url: coverUrl, headers: widget.headers),
-                Positioned(left: 5, top: 5, child: CoverBadge(label: _badgeText(comic))),
-                // 在线书：封面左下角标显示来源书源名（原型 `.olbadge`）
-                if (comic.isOnline && comic.sourceName.isNotEmpty)
-                  Positioned(
-                    left: 5,
-                    bottom: (progress > 0.001) ? 9 : 5,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
-                      decoration: BoxDecoration(
-                        color: const Color(0x85171115),
-                        borderRadius: BorderRadius.circular(4),
+                    // 在线书：封面左下角标显示来源书源名（原型 `.olbadge`）
+                    if (comic.isOnline && comic.sourceName.isNotEmpty)
+                      Positioned(
+                        left: 5,
+                        bottom: (progress > 0.001) ? 9 : 5,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 5,
+                            vertical: 2,
+                          ),
+                          decoration: BoxDecoration(
+                            color: const Color(0x85171115),
+                            borderRadius: BorderRadius.circular(4),
+                          ),
+                          child: Text(
+                            comic.sourceName,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 9,
+                              color: Colors.white,
+                            ),
+                          ),
+                        ),
                       ),
-                      child: Text(
-                        comic.sourceName,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontSize: 9, color: Colors.white),
+                    // 系列卡的收藏是系列级（后端批量写到全部卷），走
+                    // toggleSeriesFavorite；_toggleFav 里按 comic.isSeries 分流。
+                    // 多选模式下心形让位给勾选角标，不再显示。
+                    if (!widget.selecting)
+                      Positioned(
+                        right: 4,
+                        top: 4,
+                        child: _FavButton(active: _fav, onTap: _toggleFav),
                       ),
-                    ),
-                  ),
-                // 系列条的收藏是系列级的，客户端没有系列收藏接口，先不给按钮
-                if (!comic.isSeries)
-                  Positioned(
-                    right: 4,
-                    top: 4,
-                    child: _FavButton(active: _fav, onTap: _toggleFav),
-                  ),
-                if (progress > 0.001)
-                  Positioned(
-                    left: 0,
-                    right: 0,
-                    bottom: 0,
-                    // 封面是 10 圆角，进度条跟着裁一下，否则底角会露出直角
-                    child: ClipRRect(
-                      borderRadius: const BorderRadius.vertical(
-                        bottom: Radius.circular(10),
+                    if (progress > 0.001)
+                      Positioned(
+                        left: 0,
+                        right: 0,
+                        bottom: 0,
+                        // 封面是 10 圆角，进度条跟着裁一下，否则底角会露出直角
+                        child: ClipRRect(
+                          borderRadius: const BorderRadius.vertical(
+                            bottom: Radius.circular(8),
+                          ),
+                          // 网格卡只有 115 宽，8dp 的条 + 圆点会显得很笨重：
+                          // 压到 5dp、去掉把手、最小可见宽度收到 10dp
+                          child: CoverProgressBar(
+                            progress: progress,
+                            height: 5,
+                            showThumb: false,
+                            minVisible: 10,
+                          ),
+                        ),
                       ),
-                      // 网格卡只有 115 宽，8dp 的条 + 圆点会显得很笨重：
-                      // 压到 5dp、去掉把手、最小可见宽度收到 10dp
-                      child: CoverProgressBar(
-                        progress: progress,
-                        height: 5,
-                        showThumb: false,
-                        minVisible: 10,
-                      ),
-                    ),
-                  ),
-              ],
-            ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 7),
+              Text(
+                comic.title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w500,
+                  color: c.ink,
+                  height: 1.3,
+                ),
+              ),
+            ],
           ),
-          const SizedBox(height: 7),
-          Text(
-            comic.title,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: 12.5,
-              fontWeight: FontWeight.w500,
-              color: c.ink,
-              height: 1.3,
+          // 多选：不描边、不铺色块，只把封面压暗一点，再在右上角放一枚
+          // 白底勾（未选中是空心白圈）。彩色封面上描紫边会显得很脏，
+          // 白底勾在任何封面上都清晰。
+          if (widget.selecting)
+            Positioned.fill(
+              child: IgnorePointer(
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 120),
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(12),
+                    color: widget.selected
+                        ? Colors.black.withValues(alpha: 0.18)
+                        : Colors.transparent,
+                  ),
+                ),
+              ),
             ),
-          ),
+          if (widget.selecting)
+            Positioned(
+              right: 6,
+              top: 6,
+              child: IgnorePointer(
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 120),
+                  width: 20,
+                  height: 20,
+                  decoration: BoxDecoration(
+                    color: widget.selected
+                        ? Colors.white
+                        : const Color(0x4D000000),
+                    shape: BoxShape.circle,
+                    border: Border.all(
+                      color: widget.selected
+                          ? Colors.white
+                          : const Color(0xD9FFFFFF),
+                      width: 1.3,
+                    ),
+                  ),
+                  child: widget.selected
+                      ? Icon(Icons.check_rounded, size: 14, color: c.accent)
+                      : null,
+                ),
+              ),
+            ),
         ],
       ),
     );
@@ -231,7 +310,11 @@ class CoverBadge extends StatelessWidget {
       ),
       child: Text(
         label,
-        style: const TextStyle(fontSize: 10, height: 1, color: Color(0xFFFFFFFF)),
+        style: const TextStyle(
+          fontSize: 10,
+          height: 1,
+          color: Color(0xFFFFFFFF),
+        ),
       ),
     );
   }
@@ -246,7 +329,10 @@ class FavDot extends StatelessWidget {
     return Container(
       width: 20,
       height: 20,
-      decoration: const BoxDecoration(color: Color(0x6615171B), shape: BoxShape.circle),
+      decoration: const BoxDecoration(
+        color: Color(0x6615171B),
+        shape: BoxShape.circle,
+      ),
       alignment: Alignment.center,
       child: const Icon(Icons.favorite, size: 11, color: Color(0xFFF43F5E)),
     );

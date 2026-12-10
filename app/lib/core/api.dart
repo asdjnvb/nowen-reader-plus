@@ -177,7 +177,8 @@ class ApiClient {
   Future<void> clearCookies() => _jar.deleteAll();
 
   /// 图片控件用的请求头（自动带会话 Cookie）
-  Future<Map<String, String>> cookieHeaders() async {    final cookies = await _jar.loadForRequest(Uri.parse('$baseUrl/'));
+  Future<Map<String, String>> cookieHeaders() async {
+    final cookies = await _jar.loadForRequest(Uri.parse('$baseUrl/'));
     if (cookies.isEmpty) return const <String, String>{};
     return <String, String>{
       'Cookie': cookies.map((c) => '${c.name}=${c.value}').join('; '),
@@ -218,27 +219,48 @@ class ApiClient {
     String path, {
     Map<String, dynamic>? query,
     Object? body,
+    Duration? timeout,
   }) async {
     Response<dynamic> res;
     try {
-      res = await _request(method, path, query: query, body: body);
+      res = await _request(
+        method,
+        path,
+        query: query,
+        body: body,
+        timeout: timeout,
+      );
     } on DioException catch (e) {
       // 主地址连不上（换网、回家/出门）时自动换备用地址重试一次
-      final retried = await _retryOnAlternate(method, path, query: query, body: body, error: e);
+      final retried = await _retryOnAlternate(
+        method,
+        path,
+        query: query,
+        body: body,
+        timeout: timeout,
+        error: e,
+      );
       if (retried == null) throw _mapDioException(e);
       res = retried;
     }
 
     final code = res.statusCode ?? 0;
     if (code >= 200 && code < 300) return res.data;
-    throw ApiException(_kindOf(code), _messageFrom(res.data, code), statusCode: code);
+    throw ApiException(
+      _kindOf(code),
+      _messageFrom(res.data, code),
+      statusCode: code,
+    );
   }
 
+  /// [timeout] 用于少数「后端要跑几十秒」的接口（刮削、批量任务），
+  /// 不传就沿用 Dio 默认的 20 秒。
   Future<Response<dynamic>> _request(
     String method,
     String path, {
     Map<String, dynamic>? query,
     Object? body,
+    Duration? timeout,
   }) {
     return _dio.request<dynamic>(
       path,
@@ -247,6 +269,8 @@ class ApiClient {
       options: Options(
         method: method,
         contentType: body == null ? null : Headers.jsonContentType,
+        receiveTimeout: timeout,
+        sendTimeout: timeout,
       ),
     );
   }
@@ -257,10 +281,12 @@ class ApiClient {
     String path, {
     Map<String, dynamic>? query,
     Object? body,
+    Duration? timeout,
     required DioException error,
   }) async {
     final alt = altBaseUrl;
-    if (!autoFallback || alt == null || alt.isEmpty || alt == baseUrl) return null;
+    if (!autoFallback || alt == null || alt.isEmpty || alt == baseUrl)
+      return null;
     switch (error.type) {
       case DioExceptionType.connectionTimeout:
       case DioExceptionType.sendTimeout:
@@ -275,7 +301,13 @@ class ApiClient {
     final previous = baseUrl;
     await switchBase(alt);
     try {
-      final res = await _request(method, path, query: query, body: body);
+      final res = await _request(
+        method,
+        path,
+        query: query,
+        body: body,
+        timeout: timeout,
+      );
       onBaseSwitched?.call(baseUrl);
       return res;
     } on DioException {
@@ -345,11 +377,14 @@ class ApiClient {
   }
 
   /// 同时承担两件事：验证地址可用 + 判断当前登录状态
-  Future<MeResult> me() async {    final data = await _send('GET', '/api/auth/me');
+  Future<MeResult> me() async {
+    final data = await _send('GET', '/api/auth/me');
     final map = data is Map<String, dynamic> ? data : <String, dynamic>{};
     final userJson = map['user'];
     return MeResult(
-      user: userJson is Map<String, dynamic> ? AuthUser.fromJson(userJson) : null,
+      user: userJson is Map<String, dynamic>
+          ? AuthUser.fromJson(userJson)
+          : null,
       needsSetup: map['needsSetup'] == true,
     );
   }
@@ -391,11 +426,13 @@ class ApiClient {
     if (list is! List) return const <LibraryInfo>[];
     return list
         .whereType<Map<String, dynamic>>()
-        .map((m) => LibraryInfo.fromJson(<String, dynamic>{
-              ...m,
-              // admin 接口不回 canManage，但 admin 一定能管
-              'canManage': true,
-            }))
+        .map(
+          (m) => LibraryInfo.fromJson(<String, dynamic>{
+            ...m,
+            // admin 接口不回 canManage，但 admin 一定能管
+            'canManage': true,
+          }),
+        )
         .toList(growable: false);
   }
 
@@ -407,11 +444,20 @@ class ApiClient {
   }
 
   /// 新建书库。`POST /api/admin/libraries`
+  ///
+  /// 后端除 name/type/rootPath 外还认 layout、seriesDepth、editionMergeScope、
+  /// locked、scanEnabled、defaultAccess，这里一并透传，省得建完再改一遍。
   Future<dynamic> createLibrary({
     required String name,
     required String type,
     required String rootPath,
     String? layout,
+    List<String>? rootPaths,
+    int? seriesDepth,
+    String? editionMergeScope,
+    bool? locked,
+    bool? scanEnabled,
+    String? defaultAccess,
   }) async {
     final body = <String, dynamic>{
       'name': name,
@@ -419,22 +465,35 @@ class ApiClient {
       'rootPath': rootPath,
     };
     if (layout != null) body['layout'] = layout;
+    if (rootPaths != null && rootPaths.isNotEmpty) body['rootPaths'] = rootPaths;
+    if (seriesDepth != null) body['seriesDepth'] = seriesDepth;
+    if (editionMergeScope != null) {
+      body['editionMergeScope'] = editionMergeScope;
+    }
+    if (locked != null) body['locked'] = locked;
+    if (scanEnabled != null) body['scanEnabled'] = scanEnabled;
+    if (defaultAccess != null) body['defaultAccess'] = defaultAccess;
     return _send('POST', '/api/admin/libraries', body: body);
   }
 
   /// 更新书库（启停 / 改名 / 排序值）。`PUT /api/admin/libraries/:id`
   Future<dynamic> updateLibrary(String id, Map<String, dynamic> fields) =>
-      _send('PUT', '/api/admin/libraries/${Uri.encodeComponent(id)}', body: fields);
+      _send(
+        'PUT',
+        '/api/admin/libraries/${Uri.encodeComponent(id)}',
+        body: fields,
+      );
 
   /// 删除书库。`DELETE /api/admin/libraries/:id`
   Future<dynamic> deleteLibrary(String id) =>
       _send('DELETE', '/api/admin/libraries/${Uri.encodeComponent(id)}');
 
   /// 保存书库顺序。`PUT /api/admin/library-order` body `{ids:[...]}`
-  Future<dynamic> reorderLibraries(List<String> ids) =>
-      _send('PUT', '/api/admin/library-order', body: <String, dynamic>{
-        'ids': ids,
-      });
+  Future<dynamic> reorderLibraries(List<String> ids) => _send(
+    'PUT',
+    '/api/admin/library-order',
+    body: <String, dynamic>{'ids': ids},
+  );
 
   // ── P11b 上传到书库 ────────────────────────────────────────────
 
@@ -478,7 +537,11 @@ class ApiClient {
 
     final code = res.statusCode ?? 0;
     if (code < 200 || code >= 300) {
-      throw ApiException(_kindOf(code), _messageFrom(res.data, code), statusCode: code);
+      throw ApiException(
+        _kindOf(code),
+        _messageFrom(res.data, code),
+        statusCode: code,
+      );
     }
     final data = res.data;
     if (data is! Map<String, dynamic>) {
@@ -524,7 +587,9 @@ class ApiClient {
   }
 
   /// 在线书阅读历史。后端已经去重并优先挑可用书源，这里只取数量。
-  Future<List<OnlineHistoryItem>> onlineReadingHistory({int limit = 200}) async {
+  Future<List<OnlineHistoryItem>> onlineReadingHistory({
+    int limit = 200,
+  }) async {
     final data = await _send(
       'GET',
       '/api/reading/online-history',
@@ -543,11 +608,37 @@ class ApiClient {
   ///
   /// 三个接口都是「全库全量表 + count」，标签可能上千条，
   /// 界面自己截断 + 提供搜索框，不要在这里做过滤。
+  /// 个性化推荐。`shuffle=true` + `seed` 可换一批；`contentType` 传
+  /// `comic` / `novel`（空 = 全部）。
+  Future<List<RecommendationItem>> recommendations({
+    int limit = 24,
+    bool excludeRead = false,
+    String contentType = '',
+    bool shuffle = false,
+    int seed = 0,
+  }) async {
+    final query = <String, String>{'limit': '$limit'};
+    if (excludeRead) query['excludeRead'] = 'true';
+    if (contentType.isNotEmpty) query['contentType'] = contentType;
+    if (shuffle) {
+      query['shuffle'] = 'true';
+      if (seed > 0) query['seed'] = '$seed';
+    }
+    final data = await _send('GET', '/api/recommendations', query: query);
+    final list = (data['recommendations'] as List<dynamic>? ?? const <dynamic>[])
+        .whereType<Map<String, dynamic>>()
+        .map(RecommendationItem.fromJson)
+        .toList();
+    return list;
+  }
+
   Future<List<FacetItem>> tags() => _facets('/api/tags', 'tags', 'name');
 
-  Future<List<FacetItem>> categories() => _facets('/api/categories', 'categories', 'slug');
+  Future<List<FacetItem>> categories() =>
+      _facets('/api/categories', 'categories', 'slug');
 
-  Future<List<FacetItem>> publishers() => _facets('/api/publishers', 'publishers', 'name');
+  Future<List<FacetItem>> publishers() =>
+      _facets('/api/publishers', 'publishers', 'name');
 
   List<FacetItem>? _categoryCache;
 
@@ -562,7 +653,11 @@ class ApiClient {
     return null;
   }
 
-  Future<List<FacetItem>> _facets(String path, String field, String keyField) async {
+  Future<List<FacetItem>> _facets(
+    String path,
+    String field,
+    String keyField,
+  ) async {
     final data = await _send('GET', path);
     final list = data is Map ? data[field] : data;
     if (list is! List) return FacetItem.empty;
@@ -578,91 +673,99 @@ class ApiClient {
   // ------------------------------------------------------------ P11d 词条管理
 
   Future<void> renameTag(String oldName, String newName) => _send(
-        'PUT',
-        '/api/tags/rename',
-        body: <String, dynamic>{'oldName': oldName, 'newName': newName},
-      );
+    'PUT',
+    '/api/tags/rename',
+    body: <String, dynamic>{'oldName': oldName, 'newName': newName},
+  );
 
-  Future<void> deleteTag(String name) => _send(
-        'DELETE',
-        '/api/tags',
-        body: <String, dynamic>{'name': name},
-      );
+  Future<void> deleteTag(String name) =>
+      _send('DELETE', '/api/tags', body: <String, dynamic>{'name': name});
 
   Future<void> setTagColor(String name, String color) => _send(
-        'PUT',
-        '/api/tags/color',
-        body: <String, dynamic>{'name': name, 'color': color},
-      );
+    'PUT',
+    '/api/tags/color',
+    body: <String, dynamic>{'name': name, 'color': color},
+  );
 
   Future<void> mergeTags(List<String> sourceNames, String targetName) => _send(
-        'POST',
-        '/api/tags/merge',
-        body: <String, dynamic>{'sourceNames': sourceNames, 'targetName': targetName},
-      );
+    'POST',
+    '/api/tags/merge',
+    body: <String, dynamic>{
+      'sourceNames': sourceNames,
+      'targetName': targetName,
+    },
+  );
 
   /// 繁简统一。mode 传 t2s / s2t 等；后端未启用时返回 400。
   Future<dynamic> convertTagScript(String mode) => _send(
-        'POST',
-        '/api/tags/convert-script',
-        body: <String, dynamic>{'mode': mode},
-      );
+    'POST',
+    '/api/tags/convert-script',
+    body: <String, dynamic>{'mode': mode},
+  );
 
-  Future<void> createCategory(String name, {String? slug, String? icon}) => _send(
-        'POST',
-        '/api/categories/create',
-        body: <String, dynamic>{
-          'name': name,
-          if (slug != null && slug.isNotEmpty) 'slug': slug,
-          if (icon != null && icon.isNotEmpty) 'icon': icon,
-        },
-      );
+  /// 新建分类。slug 留空由后端按名字生成，返回项的 `key` 就是可用的 slug。
+  Future<FacetItem> createCategory(
+    String name, {
+    String? slug,
+    String? icon,
+  }) async {
+    final data = await _send(
+      'POST',
+      '/api/categories/create',
+      body: <String, dynamic>{
+        'name': name,
+        if (slug != null && slug.isNotEmpty) 'slug': slug,
+        if (icon != null && icon.isNotEmpty) 'icon': icon,
+      },
+    );
+    final map = (data is Map && data['category'] is Map)
+        ? Map<String, dynamic>.from(data['category'] as Map)
+        : <String, dynamic>{'name': name, 'slug': ?slug};
+    return FacetItem.fromJson(map, keyField: 'slug');
+  }
 
-  Future<void> updateCategory(String slug, {String? name, String? icon}) => _send(
+  Future<void> updateCategory(String slug, {String? name, String? icon}) =>
+      _send(
         'PUT',
         '/api/categories/${Uri.encodeComponent(slug)}',
-        body: <String, dynamic>{
-          'name': ?name,
-          'icon': ?icon,
-        },
+        body: <String, dynamic>{'name': ?name, 'icon': ?icon},
       );
 
-  Future<void> deleteCategory(String slug) => _send(
-        'DELETE',
-        '/api/categories/${Uri.encodeComponent(slug)}',
-      );
+  Future<void> deleteCategory(String slug) =>
+      _send('DELETE', '/api/categories/${Uri.encodeComponent(slug)}');
 
   Future<void> renamePublisher(String oldName, String newName) => _send(
-        'PUT',
-        '/api/publishers/rename',
-        body: <String, dynamic>{'oldName': oldName, 'newName': newName},
-      );
+    'PUT',
+    '/api/publishers/rename',
+    body: <String, dynamic>{'oldName': oldName, 'newName': newName},
+  );
 
-  Future<void> deletePublisher(String name) => _send(
-        'DELETE',
-        '/api/publishers',
-        body: <String, dynamic>{'name': name},
-      );
+  Future<void> deletePublisher(String name) =>
+      _send('DELETE', '/api/publishers', body: <String, dynamic>{'name': name});
 
-  Future<void> mergePublishers(List<String> sourceNames, String targetName) => _send(
+  Future<void> mergePublishers(List<String> sourceNames, String targetName) =>
+      _send(
         'POST',
         '/api/publishers/merge',
-        body: <String, dynamic>{'sourceNames': sourceNames, 'targetName': targetName},
+        body: <String, dynamic>{
+          'sourceNames': sourceNames,
+          'targetName': targetName,
+        },
       );
 
   /// 标签由书的元数据生成，没有独立的 create 接口：给一本书挂上即创建。
   Future<void> addComicTags(String comicId, List<String> names) => _send(
-        'POST',
-        '/api/comics/${Uri.encodeComponent(comicId)}/tags',
-        body: <String, dynamic>{'tags': names},
-      );
+    'POST',
+    '/api/comics/${Uri.encodeComponent(comicId)}/tags',
+    body: <String, dynamic>{'tags': names},
+  );
 
   /// 原作同理，写在 Comic.publisher 上。
   Future<void> setComicPublisher(String comicId, String publisher) => _send(
-        'PUT',
-        '/api/comics/${Uri.encodeComponent(comicId)}/metadata',
-        body: <String, dynamic>{'publisher': publisher},
-      );
+    'PUT',
+    '/api/comics/${Uri.encodeComponent(comicId)}/metadata',
+    body: <String, dynamic>{'publisher': publisher},
+  );
 
   // ------------------------------------------------------------ P6b 编辑元数据
 
@@ -677,40 +780,150 @@ class ApiClient {
     String? description,
     String? language,
     String? genre,
-  }) =>
-      _send(
-        'PUT',
-        '/api/comics/${Uri.encodeComponent(comicId)}/metadata',
-        body: <String, dynamic>{
-          'title': ?title,
-          'author': ?author,
-          'publisher': ?publisher,
-          'year': ?year,
-          'description': ?description,
-          'language': ?language,
-          'genre': ?genre,
-        },
-      );
+  }) => _send(
+    'PUT',
+    '/api/comics/${Uri.encodeComponent(comicId)}/metadata',
+    body: <String, dynamic>{
+      'title': ?title,
+      'author': ?author,
+      'publisher': ?publisher,
+      'year': ?year,
+      'description': ?description,
+      'language': ?language,
+      'genre': ?genre,
+    },
+  );
 
   /// 把库里的元数据反向写回原文件（cbz 的 ComicInfo.xml / epub 的 OPF）。
   Future<dynamic> writeMetadataBack(String comicId) => _send(
-        'POST',
-        '/api/comics/${Uri.encodeComponent(comicId)}/metadata/write-back',
-      );
+    'POST',
+    '/api/comics/${Uri.encodeComponent(comicId)}/metadata/write-back',
+  );
 
   /// 移除单本的一个标签（标签不存在于全局表时不影响其它书）。
   Future<void> removeComicTag(String comicId, String tag) => _send(
-        'DELETE',
-        '/api/comics/${Uri.encodeComponent(comicId)}/tags',
-        body: <String, dynamic>{'tag': tag},
-      );
+    'DELETE',
+    '/api/comics/${Uri.encodeComponent(comicId)}/tags',
+    body: <String, dynamic>{'tag': tag},
+  );
 
   /// 分类按 slug 关联；分类名要先经 [categorySlug] 反查。
   Future<void> setComicCategories(String comicId, List<String> slugs) => _send(
-        'PUT',
-        '/api/comics/${Uri.encodeComponent(comicId)}/categories',
-        body: <String, dynamic>{'categorySlugs': slugs},
-      );
+    'PUT',
+    '/api/comics/${Uri.encodeComponent(comicId)}/categories',
+    body: <String, dynamic>{'categorySlugs': slugs},
+  );
+
+  /// 给单本追加分类（同样是 slug，且分类必须已存在）。
+  Future<void> addComicCategories(String comicId, List<String> slugs) => _send(
+    'POST',
+    '/api/comics/${Uri.encodeComponent(comicId)}/categories',
+    body: <String, dynamic>{'categorySlugs': slugs},
+  );
+
+  /// 从单本移除一个分类。
+  Future<void> removeComicCategory(String comicId, String slug) => _send(
+    'DELETE',
+    '/api/comics/${Uri.encodeComponent(comicId)}/categories',
+    body: <String, dynamic>{'categorySlug': slug},
+  );
+
+  /// 批量删除。`comicIds` 里可以是单本 id，也可以是系列折叠卡的 `series-xxx`，
+  /// 后端会把系列展开成全部卷。返回真正删掉的条数。
+  /// `deleteFiles` 打开时连磁盘文件一起删，不可恢复。
+  Future<int> batchDelete(
+    List<String> comicIds, {
+    bool deleteFiles = false,
+  }) async {
+    final data = await _send(
+      'POST',
+      '/api/comics/batch',
+      body: <String, dynamic>{
+        'action': 'delete',
+        'comicIds': comicIds,
+        'deleteFiles': deleteFiles,
+      },
+    );
+    final map = data is Map ? data : const <String, dynamic>{};
+    return (map['deletedCount'] as num?)?.toInt() ?? comicIds.length;
+  }
+
+  /// 批量收藏 / 取消收藏，系列卡会被展开到全部卷。
+  Future<void> batchFavorite(List<String> comicIds, bool favorite) => _send(
+    'POST',
+    '/api/comics/batch',
+    body: <String, dynamic>{
+      'action': favorite ? 'favorite' : 'unfavorite',
+      'comicIds': comicIds,
+    },
+  );
+
+  // ------------------------------------------------------------ 刮削（P13）
+
+  /// 可用的刮削数据源，后端返回 `{providers: [{id, displayName, contentType, enabled, adult}]}`。
+  /// 这个接口挂在 admin + scraper 双中间件下，非管理员会 403。
+  Future<List<Map<String, dynamic>>> metadataProviders() async {
+    final data = await _send('GET', '/api/metadata/providers');
+    final list = data is Map ? data['providers'] : null;
+    if (list is! List) return const <Map<String, dynamic>>[];
+    return list.whereType<Map<String, dynamic>>().toList(growable: false);
+  }
+
+  /// 在线搜元数据，返回按匹配度排好序的结果（每项平铺 ComicMetadata + `score`）。
+  /// [proxy] 为 true 时这一次请求临时走站点已保存的代理地址。
+  ///
+  /// 多源并发时 Bangumi 一家就可能要 10 秒以上，所以这里单独放宽到 150 秒，
+  /// 不然默认的 20 秒会在慢源上直接报「连接超时」。
+  Future<List<Map<String, dynamic>>> searchMetadata(
+    String query, {
+    List<String> sources = const <String>[],
+    bool proxy = false,
+    String contentType = '',
+  }) async {
+    final data = await _send(
+      'POST',
+      '/api/metadata/search',
+      body: <String, dynamic>{
+        'query': query,
+        'sources': sources,
+        'proxy': proxy,
+        if (contentType.isNotEmpty) 'contentType': contentType,
+      },
+      timeout: const Duration(seconds: 150),
+    );
+    final list = data is Map ? data['results'] : null;
+    if (list is! List) return const <Map<String, dynamic>>[];
+    return list.whereType<Map<String, dynamic>>().toList(growable: false);
+  }
+
+  /// 把一条刮削结果写到书上。[fields] 为空表示全写，否则只写列出的字段。
+  Future<void> applyMetadata(
+    String comicId,
+    Map<String, dynamic> metadata, {
+    List<String> fields = const <String>[],
+    bool overwrite = true,
+    bool skipCover = true,
+  }) => _send(
+    'POST',
+    '/api/metadata/apply',
+    body: <String, dynamic>{
+      'comicId': comicId,
+      'metadata': metadata,
+      'fields': fields,
+      'overwrite': overwrite,
+      'skipCover': skipCover,
+    },
+  );
+
+  /// 站点设置。刮削开关、代理地址与开关都在这里。
+  Future<Map<String, dynamic>> siteSettings() async {
+    final data = await _send('GET', '/api/site-settings');
+    return data is Map<String, dynamic> ? data : <String, dynamic>{};
+  }
+
+  /// 局部更新站点设置，只传要改的键（后端按指针字段合并）。
+  Future<void> updateSiteSettings(Map<String, dynamic> body) =>
+      _send('PUT', '/api/site-settings', body: body);
 
   // ------------------------------------------------------------ 在线书源（P5）
 
@@ -770,7 +983,10 @@ class ApiClient {
     final data = StringBuffer();
     try {
       await for (final line
-          in body.stream.cast<List<int>>().transform(utf8.decoder).transform(const LineSplitter())) {
+          in body.stream
+              .cast<List<int>>()
+              .transform(utf8.decoder)
+              .transform(const LineSplitter())) {
         if (line.isNotEmpty) {
           if (line.startsWith('event:')) {
             event = line.substring(6).trim();
@@ -936,11 +1152,16 @@ class ApiClient {
   }
 
   /// 在线封面走服务端代理：源站图片基本都校验 Referer，直连必 403。
-  String onlineCoverUrl(String instanceId, String rawUrl, {String referer = ''}) {
+  String onlineCoverUrl(
+    String instanceId,
+    String rawUrl, {
+    String referer = '',
+  }) {
     if (rawUrl.isEmpty) return '';
     final buf = StringBuffer('$baseUrl/api/sources/instances/$instanceId/image')
       ..write('?url=${Uri.encodeQueryComponent(rawUrl)}');
-    if (referer.isNotEmpty) buf.write('&referer=${Uri.encodeQueryComponent(referer)}');
+    if (referer.isNotEmpty)
+      buf.write('&referer=${Uri.encodeQueryComponent(referer)}');
     return buf.toString();
   }
 
@@ -971,14 +1192,20 @@ class ApiClient {
 
   /// 启停单个书源。
   Future<void> setSourceEnabled(String id, bool enabled) async {
-    await _send('PUT', '/api/sources/instances/${Uri.encodeComponent(id)}/enabled',
-        body: <String, dynamic>{'enabled': enabled});
+    await _send(
+      'PUT',
+      '/api/sources/instances/${Uri.encodeComponent(id)}/enabled',
+      body: <String, dynamic>{'enabled': enabled},
+    );
   }
 
   /// 改书源分组。
   Future<void> setSourceGroup(String id, String group) async {
-    await _send('PUT', '/api/sources/instances/${Uri.encodeComponent(id)}/group',
-        body: <String, dynamic>{'group': group});
+    await _send(
+      'PUT',
+      '/api/sources/instances/${Uri.encodeComponent(id)}/group',
+      body: <String, dynamic>{'group': group},
+    );
   }
 
   /// 删除书源。
@@ -988,15 +1215,20 @@ class ApiClient {
 
   /// 导入书源：粘贴 legado JSON（数组）。返回导入条数等结果。
   Future<Map<String, dynamic>> importSourcesText(String text) async {
-    final data = await _send('POST', '/api/sources/import',
-        body: <String, dynamic>{'content': text, 'withGroup': true});
+    final data = await _send(
+      'POST',
+      '/api/sources/import',
+      body: <String, dynamic>{'content': text, 'withGroup': true},
+    );
     return data is Map<String, dynamic> ? data : <String, dynamic>{};
   }
 
   /// 校验单个书源。
   Future<Map<String, dynamic>> verifySource(String id) async {
-    final data = await _send('POST',
-        '/api/sources/instances/${Uri.encodeComponent(id)}/verify');
+    final data = await _send(
+      'POST',
+      '/api/sources/instances/${Uri.encodeComponent(id)}/verify',
+    );
     return data is Map<String, dynamic> ? data : <String, dynamic>{};
   }
 
@@ -1005,18 +1237,22 @@ class ApiClient {
     final data = await _send('GET', '/api/sources/health');
     final list = data is Map ? data['health'] : null;
     if (list is! List) return const <SourceInstance>[];
-    return list.whereType<Map<String, dynamic>>().map((h) {
-      return SourceInstance(
-        id: '${h['instanceId'] ?? ''}',
-        name: '${h['name'] ?? ''}',
-        group: '${h['group'] ?? ''}',
-        enabled: h['enabled'] != false,
-        adult: false,
-        capabilities: const <String>[],
-        failures: _intOf(h['consecutiveFailures']) ?? 0,
-        lastError: '${h['lastError'] ?? ''}',
-      );
-    }).where((s) => s.id.isNotEmpty).toList(growable: false);
+    return list
+        .whereType<Map<String, dynamic>>()
+        .map((h) {
+          return SourceInstance(
+            id: '${h['instanceId'] ?? ''}',
+            name: '${h['name'] ?? ''}',
+            group: '${h['group'] ?? ''}',
+            enabled: h['enabled'] != false,
+            adult: false,
+            capabilities: const <String>[],
+            failures: _intOf(h['consecutiveFailures']) ?? 0,
+            lastError: '${h['lastError'] ?? ''}',
+          );
+        })
+        .where((s) => s.id.isNotEmpty)
+        .toList(growable: false);
   }
 
   /// 缓存统计：contents/details/images/manifests 各 {bytes, entries}。
@@ -1036,7 +1272,9 @@ class ApiClient {
   Future<List<ExploreCategory>> exploreCategories(String instanceId) async {
     try {
       final data = await _send(
-          'GET', '/api/sources/instances/${Uri.encodeComponent(instanceId)}/explore');
+        'GET',
+        '/api/sources/instances/${Uri.encodeComponent(instanceId)}/explore',
+      );
       final list = data is Map ? data['categories'] : null;
       if (list is! List) return const <ExploreCategory>[];
       return list
@@ -1078,7 +1316,9 @@ class ApiClient {
     final data = await _send(
       'GET',
       '/api/groups',
-      query: contentType.isEmpty ? null : <String, dynamic>{'contentType': contentType},
+      query: contentType.isEmpty
+          ? null
+          : <String, dynamic>{'contentType': contentType},
     );
     final map = data is Map ? data : <String, dynamic>{};
     final raw = map['groups'] ?? const <dynamic>[];
@@ -1112,7 +1352,10 @@ class ApiClient {
     final map = data is Map ? data : <String, dynamic>{};
     final raw = map['series'] ?? const <dynamic>[];
     final items = raw is List
-        ? raw.whereType<Map<String, dynamic>>().map(SeriesSummary.fromJson).toList(growable: false)
+        ? raw
+              .whereType<Map<String, dynamic>>()
+              .map(SeriesSummary.fromJson)
+              .toList(growable: false)
         : const <SeriesSummary>[];
     final total = _intOf(map['total']) ?? items.length;
     return SeriesPage(
@@ -1130,7 +1373,6 @@ class ApiClient {
     return SeriesDetail.fromJson(map);
   }
 
-
   /// 反查「这本书属于哪个系列、在系列里排第几卷」（P8 工具栏的上一话/下一话）。
   ///
   /// 后端单本详情**没有 seriesId**，只能客户端反查：
@@ -1144,7 +1386,10 @@ class ApiClient {
       // 优先用调用方已知的路径，省掉一次详情请求
       var path = relativePath ?? '';
       if (path.isEmpty) {
-        final detail = await _send('GET', '/api/comics/${Uri.encodeComponent(comicId)}');
+        final detail = await _send(
+          'GET',
+          '/api/comics/${Uri.encodeComponent(comicId)}',
+        );
         if (detail is Map) path = '${detail['relativePath'] ?? ''}';
       }
       if (path.isEmpty) return SeriesNav.empty;
@@ -1174,7 +1419,6 @@ class ApiClient {
     }
   }
 
-
   /// 按目录路径找系列：分页拉全部系列，用 `rootRelativePath` 做前缀匹配。
   ///
   /// 后端上限 pageSize=200，系列多的时候要翻页；找到第一个命中的就停。
@@ -1196,6 +1440,27 @@ class ApiClient {
   }
 
   /// 书架列表。后端 page 从 1 开始（offset = (page-1) * pageSize）。
+  /// 书库「目录分类」导航（`GET /api/libraries/:id/directories`）。
+  ///
+  /// 后端把书库前 `seriesDepth - 1` 层目录当虚拟分类返回，带精确作品数和
+  /// 代表封面；`parent` 传上一级的 `path` 往下钻。不创建任何分类记录。
+  Future<LibraryDirectoryPage> libraryDirectories(
+    String libraryId, {
+    String parent = '',
+    int page = 1,
+    int pageSize = 200,
+  }) async {
+    final query = <String, dynamic>{'page': page, 'pageSize': pageSize};
+    if (parent.isNotEmpty) query['parent'] = parent;
+    final data = await _send(
+      'GET',
+      '/api/libraries/${Uri.encodeComponent(libraryId)}/directories',
+      query: query,
+    );
+    final map = data is Map<String, dynamic> ? data : <String, dynamic>{};
+    return LibraryDirectoryPage.fromJson(map);
+  }
+
   Future<ComicPage> comics({
     int page = 1,
     int pageSize = 24,
@@ -1206,6 +1471,10 @@ class ApiClient {
     /// 覆盖筛选器算出的 contentType。书架的「在线小说」是一个虚拟书库，
     /// 不走 libraryIds，而是直接按 `contentType=online` 列出已加入的在线书。
     String? contentTypeOverride,
+
+    /// 目录分类下钻到最底层后，按书库相对目录列书。
+    /// 后端要求此时 `libraryIds` 只能有一个书库。
+    String? directoryPath,
   }) async {
     final query = <String, dynamic>{
       'page': page,
@@ -1225,9 +1494,13 @@ class ApiClient {
     if (filter.author != null) query['author'] = filter.author;
     if (filter.publisher != null) query['publisher'] = filter.publisher;
     // P2 书库筛选：后端收逗号分隔的 id 列表
-    if (filter.libraryIds.isNotEmpty) query['libraryIds'] = filter.libraryIds.join(',');
+    if (filter.libraryIds.isNotEmpty)
+      query['libraryIds'] = filter.libraryIds.join(',');
     // 书架走「按系列折叠」：同系列合成一条，id 形如 `series-ser_xxx`，pageCount 变成卷数
     if (seriesView) query['seriesView'] = 'true';
+    if (directoryPath != null && directoryPath.trim().isNotEmpty) {
+      query['directoryPath'] = directoryPath.trim();
+    }
 
     final data = await _send('GET', '/api/comics', query: query);
     final map = data is Map ? data : <String, dynamic>{};
@@ -1237,12 +1510,21 @@ class ApiClient {
           .whereType<Map<String, dynamic>>()
           .map(ComicBrief.fromJson)
           .toList(growable: false);
-      return ComicPage(items: items, total: items.length, page: page, hasMore: false);
+      return ComicPage(
+        items: items,
+        total: items.length,
+        page: page,
+        hasMore: false,
+      );
     }
 
-    final raw = map['comics'] ?? map['items'] ?? map['items'] ?? const <dynamic>[];
+    final raw =
+        map['comics'] ?? map['items'] ?? map['items'] ?? const <dynamic>[];
     final items = raw is List
-        ? raw.whereType<Map<String, dynamic>>().map(ComicBrief.fromJson).toList(growable: false)
+        ? raw
+              .whereType<Map<String, dynamic>>()
+              .map(ComicBrief.fromJson)
+              .toList(growable: false)
         : const <ComicBrief>[];
     final total = _intOf(map['total']) ?? items.length;
     final hasMoreField = map['hasMore'];
@@ -1251,8 +1533,12 @@ class ApiClient {
       items: items,
       total: total,
       page: _intOf(map['page']) ?? page,
-      hasMore: hasMoreField is bool ? hasMoreField : items.isNotEmpty && page * pageSize < total,
-      nextCursor: nextCursor is String && nextCursor.isNotEmpty ? nextCursor : null,
+      hasMore: hasMoreField is bool
+          ? hasMoreField
+          : items.isNotEmpty && page * pageSize < total,
+      nextCursor: nextCursor is String && nextCursor.isNotEmpty
+          ? nextCursor
+          : null,
     );
   }
 
@@ -1264,9 +1550,29 @@ class ApiClient {
 
   /// 返回切换后的收藏状态
   Future<bool> toggleFavorite(String id) async {
-    final data = await _send('PUT', '/api/comics/${Uri.encodeComponent(id)}/favorite');
+    final data = await _send(
+      'PUT',
+      '/api/comics/${Uri.encodeComponent(id)}/favorite',
+    );
     final map = data is Map ? data : const <String, dynamic>{};
     return map['isFavorite'] == true;
+  }
+
+  /// 系列收藏：后端把新状态批量写到该系列的全部卷（任一卷已收藏 => 全部取消），
+  /// 返回切换后的状态和受影响的卷数。系列在书架上是折叠条目（`series-xxx`），
+  /// 不能走单本的 [toggleFavorite]。
+  Future<({bool favorite, int count})> toggleSeriesFavorite(
+    String seriesId,
+  ) async {
+    final data = await _send(
+      'PUT',
+      '/api/series/${Uri.encodeComponent(seriesId)}/favorite',
+    );
+    final map = data is Map ? data : const <String, dynamic>{};
+    return (
+      favorite: map['isFavorite'] == true,
+      count: (map['count'] as num?)?.toInt() ?? 0,
+    );
   }
 
   /// 标记阅读状态：want / reading / finished / shelved / ''（清空）
@@ -1292,7 +1598,8 @@ class ApiClient {
       body: <String, dynamic>{
         'page': page,
         if (totalPages != null && totalPages > 0) 'totalPages': totalPages,
-        if (positionRatio != null) 'positionRatio': positionRatio.clamp(0.0, 1.0),
+        if (positionRatio != null)
+          'positionRatio': positionRatio.clamp(0.0, 1.0),
       },
     );
   }
@@ -1301,12 +1608,18 @@ class ApiClient {
   /// 再在本地筛出有进度的。服务端没有 /api/history 这个路由，
   /// 用 /api/comics + sortBy=lastReadAt 是最稳的做法。
   Future<List<ComicBrief>> continueReading({int limit = 10}) async {
+    // 走 seriesView：同系列的各卷合并成一条（series-ser_xxx），
+    // 否则「继续阅读」里一个系列会占好几格。折叠卡的 progress 取各卷均值。
     final page = await comics(
       page: 1,
       pageSize: limit * 3,
       filter: const ComicFilter(sort: ComicSort.lastReadAt),
+      seriesView: true,
     );
-    return page.items.where((c) => c.hasProgress).take(limit).toList(growable: false);
+    return page.items
+        .where((c) => c.hasProgress)
+        .take(limit)
+        .toList(growable: false);
   }
 
   // ---------------------------------------------------------------
@@ -1319,7 +1632,10 @@ class ApiClient {
       final local = await OfflineLibrary.instance.pages(comicId);
       if (local != null) return local;
     }
-    final data = await _send('GET', '/api/comics/${Uri.encodeComponent(comicId)}/pages');
+    final data = await _send(
+      'GET',
+      '/api/comics/${Uri.encodeComponent(comicId)}/pages',
+    );
     if (data is! Map<String, dynamic>) {
       throw ApiException(ApiErrorKind.server, '目录返回格式不对');
     }
@@ -1378,8 +1694,10 @@ class ApiClient {
     if (isLocal(comicId)) {
       return OfflineLibrary.instance.pageUri(comicId, pageIndex);
     }
-    final b = StringBuffer('$baseUrl/api/comics/${Uri.encodeComponent(comicId)}'
-        '/page/$pageIndex?client=1');
+    final b = StringBuffer(
+      '$baseUrl/api/comics/${Uri.encodeComponent(comicId)}'
+      '/page/$pageIndex?client=1',
+    );
     if (thresholdKB != null && thresholdKB > 0) {
       b.write('&cz=1&cth=$thresholdKB');
       if (maxWidth != null && maxWidth > 0) b.write('&cw=$maxWidth');
