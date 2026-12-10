@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState, useEffect, useCallback } from "react";
+import { createPortal } from "react-dom";
 import {
   Library,
   Plus,
@@ -1497,7 +1498,7 @@ export function LibraryManagementPanel() {
           })}
         </div>
       )}
-      {deletingTarget && (
+      {deletingTarget && createPortal(
         <div className="fixed inset-0 z-[80] flex items-center justify-center">
           <div className="absolute inset-0 bg-black/50 backdrop-blur-sm" onClick={() => { if (!deleting) setDeletingTarget(null); }} />
           <div className="relative mx-4 w-full max-w-md overflow-hidden rounded-2xl border border-border bg-card shadow-2xl">
@@ -1527,7 +1528,8 @@ export function LibraryManagementPanel() {
               </InlineButton>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       <FolderBrowser

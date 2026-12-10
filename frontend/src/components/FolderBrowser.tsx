@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useCallback } from "react";
+import { createPortal } from "react-dom";
 import { Folder, ChevronRight, CornerLeftUp, Check, AlertCircle, Loader2, HardDrive, FolderOpen, Home, X } from "lucide-react";
 import { apiPath } from "@/lib/base-path";
 
@@ -69,7 +70,9 @@ export function FolderBrowser({
 
   if (!open) return null;
 
-  return (
+  // 渲染到 document.body，避免被设置页等容器的 transform/filter 创建的新包含块影响，
+  // 否则 position: fixed 会相对该容器定位，弹窗会“掉到页面下方”。
+  return createPortal(
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
       <div className="w-full max-w-lg rounded-xl bg-card border border-border shadow-2xl">
         <div className="flex items-center justify-between border-b border-border px-4 py-3">
@@ -147,6 +150,7 @@ export function FolderBrowser({
           </button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }
