@@ -12,6 +12,7 @@ import '../../core/notice_center.dart';
 import '../../core/session_scope.dart';
 import '../../core/theme.dart';
 import '../../core/ui_prefs.dart';
+import '../reader_comic/comic_settings.dart';
 import '../../widgets/ui.dart';
 
 /// P11 设置总页。
@@ -53,6 +54,9 @@ class _SettingsPageState extends State<SettingsPage> {
   /// CachedNetworkImage 的职责只是封面，500MB 足够放下几千张缩略图
   static const int _cacheLimit = 500 * 1024 * 1024;
 
+  /// 漫画阅读器设置（预取范围在这里改）
+  ComicSettings _comic = const ComicSettings();
+
   bool _started = false;
 
   @override
@@ -68,6 +72,11 @@ class _SettingsPageState extends State<SettingsPage> {
     final bytes = await _cacheSize();
     if (!mounted) return;
     setState(() => _cacheBytes = bytes);
+
+    // 漫画预取配置是本地 SharedPreferences，顺手读出来
+    ComicSettings.load().then((v) {
+      if (mounted) setState(() => _comic = v);
+    });
 
     final api = SessionScope.of(context).apiOrNull;
     if (api == null) return;
@@ -171,6 +180,155 @@ class _SettingsPageState extends State<SettingsPage> {
     final ok = await _confirm('退出登录', '退出后需要重新输入用户名密码。');
     if (ok != true || !mounted) return;
     SessionScope.of(context).logout();
+  }
+
+  /// 漫画预取设置：翻页预取范围（前/后页数）+ 下一话预取页数。
+  void _editComicPrecache() {
+    var back = _comic.precacheBack;
+    var forward = _comic.precacheForward;
+    var volume = _comic.volumePrecache;
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (sheetCtx) => StatefulBuilder(
+        builder: (sheetCtx, setSheet) {
+          final c = context.colors;
+          Widget stepper(
+            String label,
+            String hint,
+            int value,
+            int min,
+            int max,
+            ValueChanged<int> set,
+          ) => Padding(
+            padding: const EdgeInsets.symmetric(vertical: 9),
+            child: Row(
+              children: <Widget>[
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Text(
+                        label,
+                        style: TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w500,
+                          color: c.ink,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        hint,
+                        style: TextStyle(fontSize: 11, color: c.muted),
+                      ),
+                    ],
+                  ),
+                ),
+                _RoundBtn(
+                  icon: Icons.remove_rounded,
+                  enabled: value > min,
+                  c: c,
+                  onTap: () => set(value - 1),
+                ),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  child: Text(
+                    value <= 0 ? '关' : '$value 页',
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                      color: value <= 0 ? c.muted : c.accent,
+                    ),
+                  ),
+                ),
+                _RoundBtn(
+                  icon: Icons.add_rounded,
+                  enabled: value < max,
+                  c: c,
+                  onTap: () => set(value + 1),
+                ),
+              ],
+            ),
+          );
+
+          Future<void> persist() async {
+            final v = _comic.copyWith(
+              precacheBack: back,
+              precacheForward: forward,
+              volumePrecache: volume,
+            );
+            await v.save();
+            if (mounted) setState(() => _comic = v);
+          }
+
+          return Container(
+            decoration: BoxDecoration(
+              color: c.card,
+              borderRadius: const BorderRadius.vertical(
+                top: Radius.circular(16),
+              ),
+            ),
+            padding: const EdgeInsets.fromLTRB(18, 16, 18, 10),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                Center(
+                  child: Text(
+                    '漫画预取',
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                      color: c.ink,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                stepper(
+                  '翻页预取 · 向后',
+                  '已看过方向保留几页缓存',
+                  back,
+                  0,
+                  4,
+                  (v) async {
+                    setSheet(() => back = v);
+                    await persist();
+                  },
+                ),
+                stepper(
+                  '翻页预取 · 向前',
+                  '即将阅读方向预取几页，翻页不用等',
+                  forward,
+                  1,
+                  10,
+                  (v) async {
+                    setSheet(() => forward = v);
+                    await persist();
+                  },
+                ),
+                stepper(
+                  '下一话预取',
+                  '快读完一话时提前拉下一话的前几页',
+                  volume,
+                  0,
+                  10,
+                  (v) async {
+                    setSheet(() => volume = v);
+                    await persist();
+                  },
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  '仅对系列漫画生效「下一话预取」；预取只走流量缓存，不占下载空间',
+                  style: TextStyle(fontSize: 10.5, color: c.muted),
+                ),
+                const SizedBox(height: 10),
+              ],
+            ),
+          );
+        },
+      ),
+    );
   }
 
   void _toast(String msg) {
@@ -403,6 +561,17 @@ class _SettingsPageState extends State<SettingsPage> {
                     onChanged: UiPrefs.setCoverProgress,
                   ),
                 ),
+              ),
+              _SetRow(
+                icon: Icons.burst_mode_rounded,
+                tone: _Tone.teal,
+                dark: dark,
+                label: '漫画预取',
+                hint: '翻页时提前加载后面几页，快读完一话时提前拉下一话',
+                value:
+                    '后${_comic.precacheBack} · 前${_comic.precacheForward}'
+                    '${_comic.volumePrecache > 0 ? ' · 下一话${_comic.volumePrecache}页' : ' · 下一话关'}',
+                onTap: _editComicPrecache,
               ),
               ValueListenableBuilder<ThemeMode>(
                 valueListenable: config.themeMode,
@@ -1008,5 +1177,43 @@ class _SetRow extends StatelessWidget {
       ),
     );
     return row;
+  }
+}
+
+/// 底部弹层里的圆形加减按钮
+class _RoundBtn extends StatelessWidget {
+  const _RoundBtn({
+    required this.icon,
+    required this.enabled,
+    required this.c,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final bool enabled;
+  final AppColors c;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: enabled ? onTap : null,
+      borderRadius: BorderRadius.circular(999),
+      child: Container(
+        width: 32,
+        height: 32,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: enabled ? c.accentWash : Colors.transparent,
+          shape: BoxShape.circle,
+          border: Border.all(color: enabled ? c.accent : c.line, width: 1),
+        ),
+        child: Icon(
+          icon,
+          size: 17,
+          color: enabled ? c.accent : c.muted,
+        ),
+      ),
+    );
   }
 }

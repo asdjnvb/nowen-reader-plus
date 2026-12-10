@@ -9,6 +9,7 @@ import 'package:go_router/go_router.dart';
 import '../../core/api.dart';
 import '../../core/offline_library.dart';
 import '../../core/session_scope.dart';
+import '../../core/theme.dart';
 import 'comic_settings.dart';
 import '../../widgets/ui.dart';
 
@@ -80,6 +81,12 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
 
   /// 正在由计时器触发翻页，用来区分「手动翻」和「自动翻」
   bool _autoTicking = false;
+
+  /// 已经做过章节级预取的下一话 comicId（防重复拉）
+  final Set<String> _volumePrecached = <String>{};
+
+  /// 正在跳下一话：到底后的继续滑动只触发一次
+  bool _jumpingVolume = false;
 
   @override
   void initState() {
@@ -204,20 +211,75 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
   void _precacheAround(int pos) {
     final pages = _pages;
     if (pages == null || _pages == null) return;
-    for (var d = 1; d <= 2; d++) {
-      for (final p in <int>[pos + d, pos - d]) {
-        if (p < 0 || p >= _spreads.length) continue;
-        for (final page in _spreads[p]) {
-          if (page >= pages.entries.length) continue;
+
+    void precacheSpread(int s) {
+      if (s < 0 || s >= _spreads.length) return;
+      for (final page in _spreads[s]) {
+        if (page >= pages.entries.length) continue;
+        unawaited(
+          precacheImage(
+            CachedNetworkImageProvider(_urlFor(page), headers: _headers),
+            context,
+          ).catchError((_) {}),
+        );
+      }
+    }
+
+    // 向后：保留已看过方向的 precacheBack 页
+    var need = _settings.precacheBack;
+    for (var s = pos - 1; s >= 0 && need > 0; s--) {
+      precacheSpread(s);
+      need -= _spreads[s].length;
+    }
+    // 向前：预取即将阅读方向的 precacheForward 页
+    need = _settings.precacheForward;
+    for (var s = pos + 1; s < _spreads.length && need > 0; s++) {
+      precacheSpread(s);
+      need -= _spreads[s].length;
+    }
+    _maybePrecacheNextVolume();
+  }
+
+  /// 章节级预取：快读完本话时，后台拉下一话的前 N 页。
+  /// 只在系列漫画且 volumePrecache > 0 时生效；每话只触发一次。
+  void _maybePrecacheNextVolume() {
+    final pages = _pages;
+    final next = _nav.next;
+    if (pages == null || pages.entries.isEmpty || next == null) return;
+    final count = _settings.volumePrecache;
+    if (count <= 0) return;
+    // 剩余 ≤ 3 页时开始预取
+    if (pages.entries.length - 1 - _index > 3) return;
+    if (!_volumePrecached.add(next.comic.id)) return;
+    final api = _api;
+    if (api == null) return;
+    unawaited(() async {
+      try {
+        final np = await api.pages(next.comic.id);
+        if (!mounted || _pages == null) return;
+        final q = _settings.quality;
+        for (var i = 0; i < np.entries.length && i < count; i++) {
           unawaited(
             precacheImage(
-              CachedNetworkImageProvider(_urlFor(page), headers: _headers),
+              CachedNetworkImageProvider(
+                api.pageUrl(
+                  next.comic.id,
+                  i,
+                  thresholdKB: q.thresholdKB,
+                  maxWidth: q.maxWidth,
+                  quality: q.quality,
+                ),
+                headers: _headers,
+              ),
               context,
             ).catchError((_) {}),
           );
         }
+      } catch (_) {
+        // 失败允许之后重试
+        _volumePrecached.remove(next.comic.id);
       }
-    }
+    }());
   }
 
   String _urlFor(int pageIndex) => _api!.pageUrl(
@@ -278,6 +340,11 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
   }
 
   void _onSpreadChanged(int pos) {
+    // PageView 末尾多挂了一屏「下一话」，滑到它就等于要继续看
+    if (pos >= _spreads.length) {
+      _jumpNextVolume();
+      return;
+    }
     final pageIndex = _spreads.isEmpty
         ? 0
         : _spreads[pos.clamp(0, _spreads.length - 1)].first;
@@ -297,6 +364,11 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
     if (_spreads.isEmpty) return;
     final pos = _currentPos;
     if (pos >= _spreads.length - 1) {
+      // 本话读完：有下一话就直接进，没有才提示
+      if (_nav.next != null) {
+        _jumpNextVolume();
+        return;
+      }
       _toast('已经是最后一页');
       return;
     }
@@ -511,13 +583,17 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
       return _buildStrip(pages);
     }
 
+    final hasNext = _nav.next != null;
     return PageView.builder(
       controller: _pc,
       reverse: _settings.direction == ComicDirection.rtl,
       physics: _zoomed ? const NeverScrollableScrollPhysics() : null,
-      itemCount: _spreads.length,
+      itemCount: _spreads.length + (hasNext ? 1 : 0),
       onPageChanged: _onSpreadChanged,
       itemBuilder: (_, i) {
+        if (hasNext && i == _spreads.length) {
+          return _NextVolumePage(volume: _nav.next!);
+        }
         final group = _spreads[i];
         if (group.length == 1) {
           return _ZoomablePage(
@@ -591,6 +667,11 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
     final position = _stripCtrl.position;
     if (position.maxScrollExtent <= 0) return;
     final ratio = position.pixels / position.maxScrollExtent;
+    // 滚到底还继续往上拉：进下一话
+    if (ratio >= 0.998 && _nav.next != null) {
+      _jumpNextVolume();
+      return;
+    }
     final page = (ratio * pages.entries.length).round().clamp(
       0,
       pages.entries.length - 1,
@@ -598,6 +679,7 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
     if (page == _index) return;
     setState(() => _index = page);
     _scheduleSave();
+    _maybePrecacheNextVolume();
   }
 
   /// 长条模式左右点击时的滚动：向下/向上滚一屏
@@ -610,6 +692,10 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
       position.maxScrollExtent,
     );
     if ((target - position.pixels).abs() < 1) {
+      if (dir > 0 && _nav.next != null) {
+        _jumpNextVolume();
+        return;
+      }
       _toast(dir > 0 ? '已经是最后一页' : '已经是第一页');
       return;
     }
@@ -899,6 +985,15 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
   // ---------------------------------------------------------------
   // 交互
   // ---------------------------------------------------------------
+
+  /// 读到本话最后一屏还继续翻/拉 → 自动进下一话。
+  Future<void> _jumpNextVolume() async {
+    final next = _nav.next;
+    if (next == null || _jumpingVolume) return;
+    _jumpingVolume = true;
+    _toast('下一话：${next.label.isEmpty ? next.title : next.label}');
+    await _gotoVolume(next);
+  }
 
   /// 跳到系列里的相邻一话（上一话 / 下一话）。
   ///
@@ -1812,6 +1907,61 @@ class _ErrorView extends StatelessWidget {
               child: const Text(
                 '返回详情',
                 style: TextStyle(fontSize: 12, color: Color(0x80FFFFFF)),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// PageView 末尾的「下一话」过渡屏：滑到这一屏就自动切下一话。
+/// 只出现一瞬间，主要给滑动一个「到底了、正在换话」的视觉反馈。
+class _NextVolumePage extends StatelessWidget {
+  const _NextVolumePage({required this.volume});
+
+  final SeriesVolume volume;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final label = volume.label.isEmpty ? volume.title : volume.label;
+    return ColoredBox(
+      color: c.bg,
+      child: Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            Icon(Icons.auto_stories_rounded, size: 34, color: c.accent),
+            const SizedBox(height: 12),
+            Text(
+              '下一话',
+              style: TextStyle(
+                fontSize: 12,
+                color: c.muted,
+                letterSpacing: 2,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              label,
+              maxLines: 2,
+              textAlign: TextAlign.center,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 15,
+                fontWeight: FontWeight.w600,
+                color: c.ink,
+              ),
+            ),
+            const SizedBox(height: 14),
+            SizedBox(
+              width: 22,
+              height: 22,
+              child: CircularProgressIndicator(
+                strokeWidth: 2.2,
+                color: c.accent,
               ),
             ),
           ],

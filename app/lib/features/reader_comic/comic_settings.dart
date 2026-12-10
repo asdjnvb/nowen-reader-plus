@@ -92,6 +92,9 @@ class ComicSettings {
     this.backdrop = ComicBackdrop.graphite,
     this.autoSeconds = 0,
     this.immersive = true,
+    this.precacheBack = 2,
+    this.precacheForward = 4,
+    this.volumePrecache = 4,
   });
 
   final bool doublePage;
@@ -114,6 +117,15 @@ class ComicSettings {
   /// 沉浸阅读：隐藏状态栏和导航栏
   final bool immersive;
 
+  /// 翻页预取：当前屏**后方**（已看过方向）保留几页
+  final int precacheBack;
+
+  /// 翻页预取：当前屏**前方**（即将阅读方向）预取几页
+  final int precacheForward;
+
+  /// 章节级预取：快读完一话时，提前拉下一话的前 N 页。0 = 关
+  final int volumePrecache;
+
   /// 遮罩不透明度：亮度越低盖得越黑
   double get dimOpacity => (1 - brightness).clamp(0.0, 0.55);
 
@@ -126,6 +138,9 @@ class ComicSettings {
     ComicBackdrop? backdrop,
     int? autoSeconds,
     bool? immersive,
+    int? precacheBack,
+    int? precacheForward,
+    int? volumePrecache,
   }) => ComicSettings(
     doublePage: doublePage ?? this.doublePage,
     pageMode: pageMode ?? this.pageMode,
@@ -135,6 +150,9 @@ class ComicSettings {
     backdrop: backdrop ?? this.backdrop,
     autoSeconds: autoSeconds ?? this.autoSeconds,
     immersive: immersive ?? this.immersive,
+    precacheBack: precacheBack ?? this.precacheBack,
+    precacheForward: precacheForward ?? this.precacheForward,
+    volumePrecache: volumePrecache ?? this.volumePrecache,
   );
 
   static const _kDouble = 'comic.reader.doublePage';
@@ -145,6 +163,9 @@ class ComicSettings {
   static const _kBackdrop = 'comic.reader.backdrop';
   static const _kAuto = 'comic.reader.autoSeconds';
   static const _kImmersive = 'comic.reader.immersive';
+  static const _kPrecacheBack = 'comic.reader.precacheBack';
+  static const _kPrecacheForward = 'comic.reader.precacheForward';
+  static const _kVolumePrecache = 'comic.reader.volumePrecache';
 
   /// 老版本只有「夜间减亮」开关，迁移成 0.62 的亮度
   static const _kNightLegacy = 'comic.reader.nightDim';
@@ -164,6 +185,12 @@ class ComicSettings {
       backdrop: ComicBackdrop.fromName(sp.getString(_kBackdrop)),
       autoSeconds: sp.getInt(_kAuto) ?? def.autoSeconds,
       immersive: sp.getBool(_kImmersive) ?? def.immersive,
+      precacheBack:
+          (sp.getInt(_kPrecacheBack) ?? def.precacheBack).clamp(0, 4),
+      precacheForward:
+          (sp.getInt(_kPrecacheForward) ?? def.precacheForward).clamp(1, 10),
+      volumePrecache:
+          (sp.getInt(_kVolumePrecache) ?? def.volumePrecache).clamp(0, 10),
     );
   }
 
@@ -177,6 +204,9 @@ class ComicSettings {
     await sp.setString(_kBackdrop, backdrop.name);
     await sp.setInt(_kAuto, autoSeconds);
     await sp.setBool(_kImmersive, immersive);
+    await sp.setInt(_kPrecacheBack, precacheBack);
+    await sp.setInt(_kPrecacheForward, precacheForward);
+    await sp.setInt(_kVolumePrecache, volumePrecache);
     // 老 key 清掉，免得以后又被读回来
     await sp.remove(_kNightLegacy);
   }
