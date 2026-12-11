@@ -64,6 +64,8 @@ import { loadVerifySnapshot, saveVerifySnapshot } from "@/lib/source-verify-cach
 import { useSiteSettings } from "@/hooks/useSiteSettings";
 
 interface FormState {
+  /** 适配器类型：legado（开源阅读书源）或 bika（哔咔内置源）。 */
+  provider: "legado" | "bika";
   name: string;
   baseUrl: string;
   enabled: boolean;
@@ -73,6 +75,7 @@ interface FormState {
 }
 
 const EMPTY_FORM: FormState = {
+  provider: "legado",
   name: "",
   baseUrl: "",
   enabled: true,
@@ -276,15 +279,29 @@ function SourceEditorSection({ editingId, initial, saving, onSubmit, onCancel }:
 
       <div className="mt-4 grid gap-4 sm:grid-cols-2">
         <label className="text-sm text-foreground">
+          类型
+          <select
+            value={form.provider}
+            onChange={(event) => updateForm("provider", event.target.value as FormState["provider"])}
+            className="mt-2 h-10 w-full rounded-lg border border-border bg-background px-3 text-sm outline-none focus:border-accent"
+          >
+            <option value="legado">开源阅读 3.0 书源（JSON）</option>
+            <option value="bika">哔咔（内置源）</option>
+          </select>
+        </label>
+        <label className="text-sm text-foreground">
           名称
           <input
             value={form.name}
             onChange={(event) => updateForm("name", event.target.value)}
-            placeholder="例如：我的书源"
+            placeholder={form.provider === "bika" ? "例如：哔咔" : "例如：我的书源"}
             className="mt-2 h-10 w-full rounded-lg border border-border bg-background px-3 text-sm outline-none focus:border-accent"
           />
         </label>
-        <label className="text-sm text-foreground">
+      </div>
+
+      {form.provider === "legado" ? (
+        <label className="mt-4 block text-sm text-foreground">
           书源地址（bookSourceUrl）
           <input
             value={form.baseUrl}
@@ -293,7 +310,12 @@ function SourceEditorSection({ editingId, initial, saving, onSubmit, onCancel }:
             className="mt-2 h-10 w-full rounded-lg border border-border bg-background px-3 text-sm outline-none focus:border-accent"
           />
         </label>
-      </div>
+      ) : (
+        <p className="mt-4 rounded-lg border border-border bg-background/60 px-3 py-2 text-xs leading-5 text-muted">
+          哔咔使用站点里已配置的账号（设置 → 刮削 → 哔咔），线路默认自动选择中转 / 官方，
+          不需要填写地址。此源仅供在线阅读，不会下载书籍。
+        </p>
+      )}
 
       <div className="mt-5 grid gap-5 sm:grid-cols-2">
         <Toggle
@@ -324,21 +346,23 @@ function SourceEditorSection({ editingId, initial, saving, onSubmit, onCancel }:
         </span>
       </label>
 
-      <div className="mt-5 border-t border-border/50 pt-4">
-        <h4 className="text-sm font-medium text-foreground">书源 JSON</h4>
-        <p className="mt-1 text-xs leading-5 text-muted">
-          粘贴开源阅读 3.0 书源 JSON（含 searchUrl、ruleSearch、ruleToc、ruleContent 等字段）。
-        </p>
-        <textarea
-          value={form.sourceJson}
-          onChange={(event) => updateForm("sourceJson", event.target.value)}
-          placeholder={'{"bookSourceName":"...","bookSourceUrl":"...","bookSourceType":0,"enabled":true,"searchUrl":"...","ruleSearch":{...},"ruleToc":{...},"ruleContent":{...}}'}
-          rows={8}
-          spellCheck={false}
-          autoComplete="off"
-          className="mt-3 w-full rounded-lg border border-border bg-background px-3 py-2 font-mono text-xs text-foreground outline-none focus:border-accent"
-        />
-      </div>
+      {form.provider === "legado" && (
+        <div className="mt-5 border-t border-border/50 pt-4">
+          <h4 className="text-sm font-medium text-foreground">书源 JSON</h4>
+          <p className="mt-1 text-xs leading-5 text-muted">
+            粘贴开源阅读 3.0 书源 JSON（含 searchUrl、ruleSearch、ruleToc、ruleContent 等字段）。
+          </p>
+          <textarea
+            value={form.sourceJson}
+            onChange={(event) => updateForm("sourceJson", event.target.value)}
+            placeholder={'{"bookSourceName":"...","bookSourceUrl":"...","bookSourceType":0,"enabled":true,"searchUrl":"...","ruleSearch":{...},"ruleToc":{...},"ruleContent":{...}}'}
+            rows={8}
+            spellCheck={false}
+            autoComplete="off"
+            className="mt-3 w-full rounded-lg border border-border bg-background px-3 py-2 font-mono text-xs text-foreground outline-none focus:border-accent"
+          />
+        </div>
+      )}
 
       <div className="mt-5 flex justify-end gap-2">
         <button
@@ -660,6 +684,7 @@ export function SourceManagementPanel() {
     setEditor({
       id: instance.id,
       initial: {
+        provider: instance.provider === "bika" ? "bika" : "legado",
         name: instance.name,
         baseUrl: instance.baseUrl,
         enabled: instance.enabled,
@@ -677,32 +702,39 @@ export function SourceManagementPanel() {
   };
 
   const handleSave = async (form: FormState) => {
-    if (!form.name.trim() || !form.baseUrl.trim()) {
-      toast.error("请填写书源名称和地址");
+    const isBika = form.provider === "bika";
+    if (!form.name.trim()) {
+      toast.error("请填写书源名称");
       return;
     }
-    if (!/^https?:\/\//i.test(form.baseUrl.trim())) {
-      toast.error("地址必须以 http:// 或 https:// 开头");
-      return;
-    }
-    if (!form.sourceJson.trim()) {
-      toast.error("请粘贴开源阅读 3.0 书源 JSON");
-      return;
-    }
-    try {
-      JSON.parse(form.sourceJson);
-    } catch {
-      toast.error("书源 JSON 格式不正确");
-      return;
+    if (!isBika) {
+      if (!form.baseUrl.trim()) {
+        toast.error("请填写书源地址");
+        return;
+      }
+      if (!/^https?:\/\//i.test(form.baseUrl.trim())) {
+        toast.error("地址必须以 http:// 或 https:// 开头");
+        return;
+      }
+      if (!form.sourceJson.trim()) {
+        toast.error("请粘贴开源阅读 3.0 书源 JSON");
+        return;
+      }
+      try {
+        JSON.parse(form.sourceJson);
+      } catch {
+        toast.error("书源 JSON 格式不正确");
+        return;
+      }
     }
     const payload: SourceInstancePayload = {
-      provider: "legado",
+      provider: form.provider,
       name: form.name.trim(),
-      baseUrl: form.baseUrl.trim(),
+      baseUrl: isBika ? "" : form.baseUrl.trim(),
       enabled: form.enabled,
-      adult: form.adult,
+      adult: isBika ? true : form.adult,
       group: form.group.trim(),
-      options: { legadoJson: form.sourceJson.trim() },
+      options: isBika ? {} : { legadoJson: form.sourceJson.trim() },
     };
     setSaving(true);
     try {

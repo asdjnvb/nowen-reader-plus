@@ -4,6 +4,7 @@
 > 最近同步：2026-12-08 01:40 — 把 12-07 ~ 12-08 的 Calibre 书库、标签筛选计数、在线书导入一期/二期、书源面板性能与 NAS 部署同步进总览（详见「六~八」「二.11」「三」）
 > 2026-12-09 增补：系列折叠视图（`seriesView=true`）新增系列级阅读进度 `progressRatio`，供客户端书架系列卡进度条使用（详见「十」）
 > 2026-12-09 增补二：无真实封面时渲染「书名 + 作者 + 格式角标」默认封面（内嵌 Noto Sans SC 子集，详见「十一」）
+> 2026-12-11 增补：新增哔咔（Bika）在线阅读源，漫画也能走在线搜索/阅读（详见「十二」）
 > 基线：上游 `origin/main`（v1.2.6） → 本地 `main`
 > 状态：领先上游 **56 个提交**，尚未推送；当前工作区 **49 个改动文件（+2,780 / −546）+ 23 个新增文件**未提交
 
@@ -461,3 +462,53 @@ ca36706 feat: 在线书源、元数据点击跳转、刮削增强与系列信息
 - 样例图（400×560）实测：中文短/长标题自动折行、英文按单词断行、无作者时排版协调、1080×640 宽幅正常；TXT 书「大奉打更人」接口返回 400×560 PNG（19KB，带 `nowen-text-cover-v2` 与书名/作者），有真实封面的 CBZ/EPUB 仍返回 JPEG 不受影响。
 - 二进制从 51MB 增至 54.6MB（内嵌字体约 3.1MB）；已替换本机 `nowen-server.exe` 并重启（`PORT=5080`）。
 
+
+## 十二、哔咔（Bika）在线阅读源（2026-12-11，未提交）
+
+**背景**：此前 `/api/sources` 只支持 Legado 文字书源，且 `SearchAll` 明确把 `type=comic` 的结果过滤掉，漫画只能本地导入。这一版把「漫画源」变成一等公民。
+
+### 1. 新增 `internal/source/bika.go`（约 930 行）
+
+- 实现 `source.Provider`：`Descriptor/Search/Detail/Manifest/Content/Image`，能力 `search,detail,manifest,content,image`，`Adult: true`，注册为 provider 名 `bika`。
+- **签名**：`lower(path + timestamp + nonce + method + apiKey)` 做 HMAC-SHA256，固定 `api-key/app-*` 头；`auth/sign-in` 拿 JWT，进程级缓存 6 小时（`bikaTokenTTL`），401 自动重登。
+- **线路**：`https://picaapi.go2778.com`（中转，国内可用）+ `https://picaapi.picacomic.com`（官方，多数网络已不可达）。`orderedHosts()` 把最近成功过的线路提前；官方域名单独给 6s 超时（`bikaOriginTimeout`），避免每次都白等一个完整超时。
+- **重试**：`bikaRequest` 对超时/连接重置/5xx 重试一次（中转站抖动是常态，同一 URL 可能这次 20s 超时、下次 1s 返回）；4xx 不重试。
+- **目录**：中转站的 `/eps` 常返回空 body，因此 `Manifest` 改为「详情取 `epsCount` → 合成 `第 N 话` → 并发（信号量 4）拉每话 `order/{n}/pages`」，页图地址用 `bika:` + base64url 编码进 `ManifestItem.Ref`，`Content` 只解码不发请求。
+
+### 2. 图片链路（本次最费劲的部分）
+
+实测网络现状：`storage1.picacomic.com` 解析到黑洞 IP，直连/代理都不可达；`storage1.go2778.com` 可用，但**冷缓存首个请求要 30~60s 回源**，命中 CDN 缓存后 1~2s。封面还多一层：`/static/tobeimg/<token>/rs:fill:300:400:0/g:sm/<base64>` 是缩略图外壳，会 301 跳到被封的 `img.safedataplj.com`，必须把 base64 解出来取原图。
+
+- `bikaImageCandidates()`：`解包后的镜像 → 直接镜像 → 原始地址`，去重。
+- `bikaUnwrapThumb()`：从 `tobeimg` 路径末段解 base64（四种编码依次尝试）还原原图地址。
+- `bikaMirrorURL()`：`picacomic.com` → `go2778.com`（保留子域）。
+- 超时策略：图床 30s（`bikaImageTimeout`），死域名 6s；首轮跳过死域名，最后一轮才兜底；整体重试一轮 —— 首轮超时通常已把回源打热，第二轮 1~2s 返回。
+- `manager.Image` 自带内存缓存，重复阅读同一页实测 **17~40ms**。
+
+### 3. 配套改动
+
+| 文件 | 改动 |
+|:---|:---|
+| `internal/source/types.go` | 新增可选接口 `ImageHostValidator`（provider 自查图床白名单） |
+| `internal/source/manager.go` | 镜像白名单放行：`imageHostAllowed(instance) \|\| imageHostAllowedByProvider(provider)` |
+| `internal/source/instances.go` | `SaveInstance` 在 baseUrl 为空时用 `DefaultBaseURL(provider)` 兜底（哔咔不需要用户填地址） |
+| `internal/source/search_all.go` | 去掉 `type=comic` 过滤，漫画结果正常参与跨源搜索 |
+| `internal/handler/source_handler.go` | `enrichBooks` 对漫画结果强制 `inLibrary=false`，不再丢弃 |
+| `internal/source/fetch.go` | `RequestOptions` 新增 `Timeout`，允许单个请求覆盖默认 15s |
+| `internal/netproxy/netproxy.go` | **修 bug**：`ProxyFunc` 在未配置站点代理时直接走 `ProxyFromEnvironment`，跳过了 bypass 列表 → 先判 bypass 再回退环境变量 |
+| `internal/middleware/timeout.go` | 全局 30s 请求超时对 `online:` 虚拟 id 放行（图床回源会超过 30s，由 provider 自身超时兜底） |
+| `frontend/src/components/SourceManagementPanel.tsx` | 新增/编辑书源时可选「类型：Legado / 哔咔」，哔咔隐藏 baseUrl 与 JSON 输入框，保存时 `adult: true` |
+
+### 4. 验证（本机 5080）
+
+- 搜索「女」返回真实漫画（3.5s，6 条），前端已能渲染「漫画」角标并跳 `/reader/<virtualId>`。
+- `GET /api/sources/books/<virtualId>` → 200（13.3s），标题「槍械少女」、`type=comic`。
+- `GET /api/comics/<virtualId>/pages` → 357 页，`isNovel:false`。
+- `GET /api/comics/<virtualId>/thumbnail` → 200，JPEG 39,939 字节（3.6s）。
+- `GET /api/comics/<virtualId>/page/0..4` → 200，每页 187KB~273KB（7~23s，首访）；同一页第二次请求 17~40ms（内存缓存）。
+- `go build ./...`、`go test ./internal/source ./internal/handler ./internal/middleware ./internal/netproxy` 通过；`TestSearchAllExcludesComicSources` 按新契约改写为 `TestSearchAllKeepsComicSources`。
+
+### 5. 已知限制
+
+- 图床冷缓存首访就是慢（20~70s），取决于 Cloudflare 回源速度；已缓存/已预热后毫秒级。个别页两次重试仍失败时，刷新一次即可（回源已完成）。
+- 哔咔接口偶发返回空 body（中转站），已用「重试 + 详情取章数」规避，但仍可能出现单本目录拉取失败，重试即可。

@@ -41,9 +41,10 @@ func TestNormalizeBookKeyKeepsDifferentWorksApart(t *testing.T) {
 	}
 }
 
-// TestSearchAllExcludesComicSources proves the novel-only online library: a
-// source flagged as a comic (bookSourceType=1) never contributes a group.
-func TestSearchAllExcludesComicSources(t *testing.T) {
+// TestSearchAllKeepsComicSources proves comics are first-class search results:
+// a source flagged as a comic (bookSourceType=1) still contributes a group, and
+// the book keeps type=comic so the UI can route it to the comic reader.
+func TestSearchAllKeepsComicSources(t *testing.T) {
 	t.Setenv("NOWEN_ALLOW_PRIVATE_SOURCES", "1")
 	t.Setenv("DATA_DIR", t.TempDir())
 
@@ -73,8 +74,14 @@ func TestSearchAllExcludesComicSources(t *testing.T) {
 
 	manager := NewManager()
 	groups, _ := manager.SearchAll(context.Background(), "剑来", 1)
-	if len(groups) != 0 {
-		t.Fatalf("comic results must be filtered out, got %d groups: %+v", len(groups), groups)
+	if len(groups) != 1 {
+		t.Fatalf("comic results must be kept, got %d groups: %+v", len(groups), groups)
+	}
+	if got := groups[0].Type; got != "comic" {
+		t.Fatalf("group type = %q, want comic", got)
+	}
+	if len(groups[0].Sources) != 1 || groups[0].Sources[0].Book.Type != "comic" {
+		t.Fatalf("book type must stay comic: %+v", groups[0].Sources)
 	}
 }
 

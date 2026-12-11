@@ -3,6 +3,7 @@ package middleware
 import (
 	"context"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -43,6 +44,11 @@ func RequestTimeout(timeout time.Duration) gin.HandlerFunc {
 
 // isLongRunningPath 判断是否是需要长连接的路径
 func isLongRunningPath(path string) bool {
+	// 在线书源的虚拟 id（online:<instance>:<ref>）走的是跨网取图/取章节，
+	// 图床冷缓存回源可能远超默认超时，这类请求由 provider 自身的超时兜底。
+	if strings.Contains(path, "online:") {
+		return true
+	}
 	longRunningPrefixes := []string{
 		"/api/upload",
 		"/api/opds/download",

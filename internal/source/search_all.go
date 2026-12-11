@@ -389,11 +389,8 @@ func (a *searchAccumulator) addSource(instance Instance, books []Book, err error
 		}
 	}
 	for _, book := range books {
-		// The online library is novel-only. Book.Type is always set by the
-		// provider; skip comic results so they never form a search group.
-		if book.Type == "comic" {
-			continue
-		}
+		// Comic results are kept: Bika / JM adapters serve comics online. The
+		// client routes them to the comic reader by Book.Type.
 		title := TrimTitleNoise(book.Title)
 		if !plausibleBookTitle(title) {
 			continue

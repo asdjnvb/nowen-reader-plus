@@ -113,6 +113,9 @@ type RequestOptions struct {
 	Method  string
 	Body    string
 	Headers map[string]string
+	// Timeout overrides fetchTimeout for slow origins (some image CDNs need to
+	// pull from their back origin on a cold miss). Zero keeps the default.
+	Timeout time.Duration
 }
 
 // FetchResult is the full response, for callers (JS rules) that need the
@@ -140,8 +143,12 @@ func FetchDetailed(ctx context.Context, rawURL, referer string, maxBytes int64, 
 	if err := checkPublicHost(rawURL, usesProxy); err != nil {
 		return nil, err
 	}
+	timeout := fetchTimeout
+	if opts.Timeout > 0 {
+		timeout = opts.Timeout
+	}
 	client := &http.Client{
-		Timeout:   fetchTimeout,
+		Timeout:   timeout,
 		Transport: netproxy.Transport(netproxy.ScopeSource),
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) >= maxRedirects {

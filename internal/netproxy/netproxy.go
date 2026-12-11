@@ -76,11 +76,14 @@ func ProxyFunc(scope string) func(*http.Request) (*url.URL, error) {
 			}
 			return override, nil
 		}
-		if fixedURL == nil {
-			return http.ProxyFromEnvironment(req)
-		}
+		// 直连名单必须先于「回退环境变量」判断：站点没配代理地址时，
+		// 走的是 HTTP_PROXY 环境变量，此时名单仍应生效，否则国内站点
+		// （哔咔 / 禁漫）会被错误地送进无法访问它们的代理。
 		if config.ShouldBypassMetadataProxy(req.URL.Hostname()) {
 			return nil, nil
+		}
+		if fixedURL == nil {
+			return http.ProxyFromEnvironment(req)
 		}
 		return fixedURL, nil
 	}

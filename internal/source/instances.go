@@ -198,6 +198,14 @@ func SaveInstance(instance Instance) (Instance, error) {
 	if err := loadInstancesLocked(); err != nil {
 		return Instance{}, err
 	}
+	// Built-in adapters (Bika / JM) know their own default endpoint, so the
+	// admin does not have to fill a URL they cannot guess. An explicit value
+	// still wins.
+	if strings.TrimSpace(instance.BaseURL) == "" {
+		if fallback := DefaultBaseURL(instance.Provider); fallback != "" {
+			instance.BaseURL = fallback
+		}
+	}
 	if err := validateInstance(instance); err != nil {
 		return Instance{}, err
 	}

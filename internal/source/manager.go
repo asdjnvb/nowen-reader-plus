@@ -510,6 +510,14 @@ func imageHostAllowed(instance Instance, rawURL string) bool {
 	return false
 }
 
+// imageHostAllowedByProvider lets a built-in adapter (Bika / JM) validate the
+// host itself. Their image CDNs rotate, so an instance-level allowlist cannot
+// express them; the adapter keeps the set of hosts it has actually received.
+func imageHostAllowedByProvider(provider Provider, rawURL string) bool {
+	validator, ok := provider.(ImageHostValidator)
+	return ok && validator.ValidateImageHost(rawURL)
+}
+
 // Image proxies a remote image through the server so browsers never need to
 // call the source directly. Hosts are restricted to the instance or explicit
 // allowedHosts entries.
@@ -521,7 +529,7 @@ func (m *Manager) Image(ctx context.Context, id, rawURL, referer string) ([]byte
 	if !Supports(provider, CapImage) {
 		return nil, "", fmt.Errorf("source does not support image proxy")
 	}
-	if !imageHostAllowed(instance, rawURL) {
+	if !imageHostAllowed(instance, rawURL) && !imageHostAllowedByProvider(provider, rawURL) {
 		return nil, "", fmt.Errorf("image host is not allowed for this source")
 	}
 	key := cacheKindKey("image", instance.ID, rawURL)

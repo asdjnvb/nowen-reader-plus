@@ -1532,3 +1532,24 @@ PUT /api/admin/user-groups/:id/library-access
 ```
 
 拒绝条件（返回 400 与中文原因）：Calibre 布局书库、书库已锁定、书库目录不可访问、非法 virtualId、不支持的格式。`Library` 校验失败返回 404/403。
+
+## 🖼️ 哔咔（Bika）在线阅读源
+
+哔咔是内置的漫画源（provider 名 `bika`），和 Legado 文字源共用 `/api/sources` 全套接口，只是搜索结果与详情里的 `type` 为 `comic`，阅读走漫画阅读器（`/reader/<virtualId>`）。
+
+| 方法 | 路径 | 说明 |
+|:---|:---|:---|
+| GET | `/api/sources/providers` | 返回 `bika`（`capabilities: search,detail,manifest,content,image`，`adult: true`） |
+| POST | `/api/sources/instances` 🔒 | 建实例：`{"provider":"bika","name":"哔咔","baseUrl":"","adult":true}`，`baseUrl` 留空会自动填中转站地址 |
+| GET | `/api/sources/instances/:id/search?q=&page=` | 搜索；返回项 `type=comic`、`coverUrl` 指向图床 |
+| GET | `/api/sources/books/:virtualId` | 详情（标题/作者/封面/简介/标签） |
+| GET | `/api/sources/instances/:id/books/:ref/manifest` | 目录：每话一项，`kind=page` |
+| GET | `/api/sources/instances/:id/books/:ref/content/:item` | 返回该话的图片地址列表（不发图床请求） |
+| GET | `/api/sources/instances/:id/image?url=` | 图片代理，只放行图床白名单 |
+| GET | `/api/comics/:virtualId/thumbnail` 与 `/page/:index` | 漫画阅读器入口，内部转给上面的 provider |
+
+**账号**：设置页 `bikaEmail` / `bikaPassword`（也可用 `NOWEN_BIKA_EMAIL` / `NOWEN_BIKA_PASSWORD` 覆盖），需 `adultSourcesEnabled` 打开；线路可用 `bikaApi` 或 `NOWEN_BIKA_API` 覆盖。
+
+**图床说明**：`storage1.picacomic.com` 在多数国内网络已不可达，服务端会自动改用 `storage1.go2778.com` 镜像；封面会在 `tobeimg/...` 缩略图外壳里解开 base64 取原图。冷缓存首访 20~70s（回源），命中后毫秒级（`manager.Image` 有内存缓存）。
+
+**nonce/签名等协议细节**全部在服务端，调用方无需关心签名或 token。

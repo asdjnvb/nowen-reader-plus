@@ -67,6 +67,15 @@ type Provider interface {
 	Image(ctx context.Context, rawURL, referer string) ([]byte, string, error)
 }
 
+// ImageHostValidator is an optional Provider capability: the adapter itself
+// decides whether an image host may be proxied. Built-in sources (Bika / JM)
+// rotate image CDN domains at runtime, so the instance-level allowlist in
+// Options cannot describe them; they keep their own set of hosts they have
+// actually seen and reject everything else.
+type ImageHostValidator interface {
+	ValidateImageHost(rawURL string) bool
+}
+
 func hasCapability(descriptor Descriptor, capability string) bool {
 	for _, name := range descriptor.Capabilities {
 		if name == capability {
