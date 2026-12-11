@@ -49,6 +49,11 @@ func isLongRunningPath(path string) bool {
 	if strings.Contains(path, "online:") {
 		return true
 	}
+	// 书源搜索是跨站点抓取：内置漫画源（禁漫）单次搜索常超过 30s，
+	// 这类请求同样交给 provider 自己的超时与重试兜底。
+	if strings.Contains(path, "/search") {
+		return true
+	}
 	longRunningPrefixes := []string{
 		"/api/upload",
 		"/api/opds/download",

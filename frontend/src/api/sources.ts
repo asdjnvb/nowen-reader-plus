@@ -131,10 +131,11 @@ export async function deleteSourceInstance(id: string): Promise<void> {
   await apiClient.delete(`/api/sources/instances/${encodeURIComponent(id)}`);
 }
 
-export async function searchSource(id: string, query: string, page = 1): Promise<SourceBook[]> {
+export async function searchSource(id: string, query: string, page = 1, timeoutMs = 30000): Promise<SourceBook[]> {
   const params = new URLSearchParams({ q: query, page: String(page) });
   const response = await apiClient.get<{ books: SourceBook[] }>(
     `/api/sources/instances/${encodeURIComponent(id)}/search?${params.toString()}`,
+    { timeout: timeoutMs },
   );
   return response.books || [];
 }

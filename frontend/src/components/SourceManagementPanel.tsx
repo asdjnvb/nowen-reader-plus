@@ -58,6 +58,7 @@ import {
   type VerifyResult,
 } from "@/api/sources";
 import { useToast } from "@/components/Toast";
+import { ComicSourcePanel } from "@/components/ComicSourcePanel";
 import { loadSourceCatalogCache, saveSourceCatalogCache } from "@/lib/source-catalog-cache";
 import { groupBuckets } from "@/lib/source-groups";
 import { loadVerifySnapshot, saveVerifySnapshot } from "@/lib/source-verify-cache";
@@ -88,13 +89,17 @@ const EMPTY_FORM: FormState = {
 const ALL_GROUPS = "__all__";
 
 /**
- * 设置页「在线书源」的三个区块。
+ * 设置页「在线书源」的四个区块。
  * 早先用的是滚动锚点：页面十几屏长，点菜单只是滚一下，视觉上像没反应。
  * 现在改成真正的分区切换，一次只显示一块，点哪块就只有哪块。
+ *
+ * 「漫画源」是后加的一块：哔咔/禁漫没有书源 JSON、不需要分组和批量校验，
+ * 混在书源列表里只会把 Legado 那上百个源挤得更长，所以单独一页。
  */
 const TABS = [
   { id: "import", label: "导入书源", icon: FileUp },
   { id: "list", label: "书源列表", icon: Layers3 },
+  { id: "comic", label: "漫画源", icon: BookOpen },
   { id: "health", label: "搜索健康", icon: Activity },
 ] as const;
 
@@ -603,13 +608,41 @@ export function SourceManagementPanel() {
     }
   };
 
+  /**
+   * 内置漫画源（哔咔 / 禁漫）单独一页管理，不再混进「书源列表」。
+   *
+   * 判定按 provider 归属走：除 legado 之外的适配器都是内置源，这样以后再加
+   * 新的内置源也不用回来改这里。
+   */
+  const comicProviderIds = useMemo(() => {
+    const ids = new Set(providers.filter((provider) => provider.id !== "legado").map((provider) => provider.id));
+    // 快照里 provider 列表可能还没回来，先把已知的两个占上，避免漫画源闪进书源列表。
+    ids.add("bika");
+    ids.add("jm");
+    return ids;
+  }, [providers]);
+  const novelInstances = useMemo(
+    () => instances.filter((instance) => !comicProviderIds.has(instance.provider)),
+    [instances, comicProviderIds],
+  );
+  const comicInstances = useMemo(
+    () => instances.filter((instance) => comicProviderIds.has(instance.provider)),
+    [instances, comicProviderIds],
+  );
+
+  /** 只被漫画源占用的分组：在文字源的列表/下拉里不该冒出来。 */
+  const comicGroups = useMemo(
+    () => new Set(comicInstances.map((instance) => instance.group || "").filter(Boolean)),
+    [comicInstances],
+  );
+
   // 书源按分组分桶：菜单、折叠区、行内下拉都读这一份，口径一致。
   // 手动建的空分组也要占一个位置，否则「新建分组」之后页面上什么都没变。
   const buckets = useMemo(() => {
-    const base = groupBuckets(instances);
+    const base = groupBuckets(novelInstances);
     const known = new Set(base.map((bucket) => bucket.key));
     const declared = groups
-      .filter((group) => !known.has(group.name))
+      .filter((group) => !known.has(group.name) && !comicGroups.has(group.name))
       .map((group) => ({ key: group.name, label: group.name, items: [] as SourceInstance[] }));
     if (declared.length === 0) return base;
     return [...base, ...declared].sort((a, b) => {
@@ -617,18 +650,18 @@ export function SourceManagementPanel() {
       if (!b.key) return -1;
       return a.label.localeCompare(b.label, "zh-Hans-CN");
     });
-  }, [instances, groups]);
+  }, [novelInstances, groups, comicGroups]);
   const visibleBuckets = useMemo(
     () => (groupTab === ALL_GROUPS ? buckets : buckets.filter((bucket) => bucket.key === groupTab)),
     [buckets, groupTab],
   );
   const groupNames = useMemo(() => {
-    const names = new Set(groups.map((group) => group.name));
+    const names = new Set(groups.map((group) => group.name).filter((name) => !comicGroups.has(name)));
     buckets.forEach((bucket) => {
       if (bucket.key) names.add(bucket.key);
     });
     return Array.from(names).sort((a, b) => a.localeCompare(b, "zh-Hans-CN"));
-  }, [groups, buckets]);
+  }, [groups, buckets, comicGroups]);
 
   const toggleBucket = (key: string) => {
     setOpenGroups((prev) => {
@@ -752,6 +785,9 @@ export function SourceManagementPanel() {
         toast.success("书源已添加");
       }
       closeEditor();
+      // 内置漫画源保存后会从「书源列表」里消失（它归「漫画源」页），
+      // 顺手把页面切过去，免得以为没保存成功。
+      if (isBuiltin) setTab("comic");
       await load();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "保存书源失败");
@@ -873,8 +909,8 @@ export function SourceManagementPanel() {
    * 分 12 个一批既能显示进度，也能让完成的结果立刻落进表里。
    */
   const handleVerifyAll = async () => {
-    if (instances.length === 0) return;
-    const ids = instances.map((instance) => instance.id);
+    if (novelInstances.length === 0) return;
+    const ids = novelInstances.map((instance) => instance.id);
     const batchSize = 12;
     setVerifyAllBusy(true);
     setVerifyProgress({ done: 0, total: ids.length });
@@ -909,7 +945,7 @@ export function SourceManagementPanel() {
   const healthRows = useMemo(() => {
     const healthMap = new Map<string, SourceHealthInfo>();
     health.forEach((row) => healthMap.set(row.instanceId, row));
-    return instances.map((instance) => {
+    return novelInstances.map((instance) => {
       const result = verifyResults[instance.id];
       const record = healthMap.get(instance.id);
       let status: RowStatus = "unchecked";
@@ -920,7 +956,7 @@ export function SourceManagementPanel() {
       }
       return { instance, result, record, status };
     });
-  }, [instances, verifyResults, health]);
+  }, [novelInstances, verifyResults, health]);
 
   const healthCounts = useMemo(() => {
     const counts: Record<HealthFilter, number> = {
@@ -1008,13 +1044,22 @@ export function SourceManagementPanel() {
               >
                 <Icon className="h-3.5 w-3.5" />
                 {item.label}
-                {item.id === "list" && instances.length > 0 && (
+                {item.id === "list" && novelInstances.length > 0 && (
                   <span
                     className={`rounded px-1.5 py-0.5 text-[10px] font-normal ${
                       active ? "bg-white/20 text-white" : "bg-card-hover text-muted"
                     }`}
                   >
-                    {instances.length}
+                    {novelInstances.length}
+                  </span>
+                )}
+                {item.id === "comic" && comicInstances.length > 0 && (
+                  <span
+                    className={`rounded px-1.5 py-0.5 text-[10px] font-normal ${
+                      active ? "bg-white/20 text-white" : "bg-card-hover text-muted"
+                    }`}
+                  >
+                    {comicInstances.length}
                   </span>
                 )}
                 {item.id === "health" && failedCount > 0 && (
@@ -1158,7 +1203,7 @@ export function SourceManagementPanel() {
           {editor === null && (
           <section className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <h3 className="text-sm font-semibold text-foreground">已配置书源（{instances.length}）</h3>
+              <h3 className="text-sm font-semibold text-foreground">已配置书源（{novelInstances.length}）</h3>
               <div className="flex flex-wrap items-center gap-2">
                 {buckets.length > 1 && (
                   <select
@@ -1167,7 +1212,7 @@ export function SourceManagementPanel() {
                     aria-label="只看某个分组"
                     className="h-10 rounded-lg border border-border bg-background px-2 text-xs text-foreground outline-none"
                   >
-                    <option value={ALL_GROUPS}>全部分组（{instances.length}）</option>
+                    <option value={ALL_GROUPS}>全部分组（{novelInstances.length}）</option>
                     {buckets.map((bucket) => (
                       <option key={bucket.key || "__ungrouped"} value={bucket.key}>
                         {bucket.label}（{bucket.items.length}）
@@ -1185,7 +1230,7 @@ export function SourceManagementPanel() {
                 </button>
                 <button
                   type="button"
-                  disabled={verifyAllBusy || instances.length === 0}
+                  disabled={verifyAllBusy || novelInstances.length === 0}
                   onClick={() => void handleVerifyAll()}
                   className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-border px-4 text-sm text-foreground transition-colors hover:bg-card-hover disabled:opacity-40"
                 >
@@ -1205,16 +1250,16 @@ export function SourceManagementPanel() {
               </div>
             </div>
 
-            {!loading && groups.length === 0 && instances.length > 0 && (
+            {!loading && groups.length === 0 && novelInstances.length > 0 && (
               <div className="rounded-lg border border-dashed border-border px-4 py-3 text-[11px] leading-5 text-muted">
                 还没有分组。在下面任意书源右侧的分组下拉里选「+ 新建分组…」就能建一个；搜索页和发现页可以各自选一个分组，
                 选择会记在本地。校验失败的书源会自动进入「校验失败」分组并被停用。
               </div>
             )}
 
-            {loading && instances.length === 0 ? (
+            {loading && novelInstances.length === 0 ? (
               <div className="rounded-lg border border-border bg-card p-6 text-center text-sm text-muted">加载中…</div>
-            ) : instances.length === 0 ? (
+            ) : novelInstances.length === 0 ? (
               <div className="rounded-lg border border-dashed border-border px-6 py-12 text-center">
                 <Globe2 className="mx-auto h-8 w-8 text-muted" />
                 <p className="mt-3 text-sm text-foreground">还没有配置书源</p>
@@ -1537,6 +1582,15 @@ export function SourceManagementPanel() {
         </>
       )}
 
+      {tab === "comic" && (
+        <ComicSourcePanel
+          providers={providers}
+          instances={comicInstances}
+          adultEnabled={siteSettings.adultSourcesEnabled}
+          onRefresh={load}
+        />
+      )}
+
       {tab === "health" && (
         <section className="space-y-3">
           <div className="rounded-lg border border-border bg-card p-4">
@@ -1547,7 +1601,7 @@ export function SourceManagementPanel() {
               </div>
               <button
                 type="button"
-                disabled={verifyAllBusy || instances.length === 0}
+                disabled={verifyAllBusy || novelInstances.length === 0}
                 onClick={() => void handleVerifyAll()}
                 className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-accent px-4 text-sm font-medium text-white transition-colors hover:bg-accent/90 disabled:opacity-40"
               >
@@ -1618,11 +1672,11 @@ export function SourceManagementPanel() {
             </div>
           </div>
 
-          {loading && instances.length === 0 ? (
+          {loading && novelInstances.length === 0 ? (
             <div className="rounded-lg border border-border bg-card p-6 text-center text-sm text-muted">加载中…</div>
           ) : visibleHealthRows.length === 0 ? (
             <div className="rounded-lg border border-dashed border-border px-6 py-10 text-center text-xs text-muted">
-              {instances.length === 0 ? "还没有配置书源" : "当前筛选下没有书源"}
+              {novelInstances.length === 0 ? "还没有配置书源" : "当前筛选下没有书源"}
             </div>
           ) : (
             <div className="space-y-2">

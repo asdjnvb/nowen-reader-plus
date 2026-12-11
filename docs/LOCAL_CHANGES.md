@@ -555,3 +555,38 @@ num = 0                                     aid <  scramble_id
 
 - 禁漫单次接口响应常在 6~12s（跨境），多话本子的目录首次展开需要几十秒；manifest 有缓存，之后秒开。
 - 页图还原需要解码 + 重编码，单页约 100~200ms CPU（一次性，`manager.Image` 有内存缓存）。
+
+## 十四、漫画源独立页面（2026-12-11，未提交）
+
+**背景**：哔咔、禁漫上线后直接混进了「设置 → 在线书源 → 书源列表」，和上百个 Legado 文字源挤在一起。它们没有书源 JSON、没有站点地址、不需要分组，也跑不了「校验全部」，放在那页既占位置又容易误操作。
+
+### 1. 新增 `frontend/src/components/ComicSourcePanel.tsx`（约 380 行）
+
+「在线书源」新增第四个分区「漫画源」，只认内置适配器（provider ≠ `legado`）：
+
+- 每个源一张卡：名称、版本、成人向标记、可用状态、线路地址（只读）。
+- 启用/停用开关（`PUT /api/sources/instances/:id`），未建实例时给「添加」按钮，`baseUrl` 留空由后端 `DefaultBaseURL` 兜底。
+- **页内试读**：搜索框直接打 `/api/sources/instances/:id/search`，结果按封面网格铺开（封面走 `/image` 图床代理，避免防盗链），点封面进 `/online/<virtualId>` 详情页。
+- 站点未开「启用成人向刮削源」时顶部给琥珀色提示并给出跳转链接——`source.Manager.Resolve` 会直接拒绝 adult 实例，不提示会让人以为是源坏了。
+
+### 2. `SourceManagementPanel.tsx` 的口径调整
+
+| 位置 | 调整 |
+|:---|:---|
+| `TABS` | 增加 `comic`（漫画源），插在「书源列表」与「搜索健康」之间 |
+| `comicProviderIds` / `novelInstances` / `comicInstances` | 按 provider 归属拆分，非 `legado` 的一律归漫画源（以后加新内置源不用再改） |
+| 书源列表、分组下拉、分组计数、空状态 | 全部改用 `novelInstances` |
+| `comicGroups` | 只被漫画源占用的分组（如「内置源」「漫画」）不再出现在文字源的分组菜单里 |
+| 「校验全部」、搜索健康页 | 只对 `novelInstances` 生效 |
+| `handleSave` | 保存内置源后自动切到「漫画源」分区，避免「保存了但列表里没出现」 |
+
+### 3. 顺带修的超时问题
+
+- `apiClient` 默认 30s：禁漫单次搜索常 6~37s，前端会自己掐断 → `searchSource()` 增加 `timeoutMs` 参数，漫画源搜索传 120s。
+- 服务端全局 30s：`isLongRunningPath` 对含 `/search` 的路径放行（与既有的 `online:` 放行同一思路），由 provider 自身的超时与重试兜底。
+
+### 4. 验证
+
+- `npx tsc --noEmit`、`npm run build:all`、`go build ./...` 通过。
+- 本机 5080：`/settings?tab=sources` 200；实例 40 个，其中 38 个 Legado 走「书源列表」、2 个（哔咔/禁漫）只在「漫画源」；`/groups` 里的「内置源」「漫画」不再出现在文字源分组里。
+- 哔咔搜索 200 / 5.9s，禁漫搜索 200 / 14.6s（均超过旧 30s 前端上限的边缘场景不再被截断），禁漫封面经 `/image` 代理 200 / 34KB / 5.2s。
