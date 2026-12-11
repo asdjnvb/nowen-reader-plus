@@ -64,8 +64,8 @@ import { loadVerifySnapshot, saveVerifySnapshot } from "@/lib/source-verify-cach
 import { useSiteSettings } from "@/hooks/useSiteSettings";
 
 interface FormState {
-  /** 适配器类型：legado（开源阅读书源）或 bika（哔咔内置源）。 */
-  provider: "legado" | "bika";
+  /** 适配器类型：legado（开源阅读书源）、bika（哔咔）、jm（禁漫）等内置源。 */
+  provider: "legado" | "bika" | "jm";
   name: string;
   baseUrl: string;
   enabled: boolean;
@@ -287,6 +287,7 @@ function SourceEditorSection({ editingId, initial, saving, onSubmit, onCancel }:
           >
             <option value="legado">开源阅读 3.0 书源（JSON）</option>
             <option value="bika">哔咔（内置源）</option>
+            <option value="jm">禁漫（内置源）</option>
           </select>
         </label>
         <label className="text-sm text-foreground">
@@ -294,7 +295,7 @@ function SourceEditorSection({ editingId, initial, saving, onSubmit, onCancel }:
           <input
             value={form.name}
             onChange={(event) => updateForm("name", event.target.value)}
-            placeholder={form.provider === "bika" ? "例如：哔咔" : "例如：我的书源"}
+            placeholder={form.provider === "legado" ? "例如：我的书源" : form.provider === "jm" ? "例如：禁漫" : "例如：哔咔"}
             className="mt-2 h-10 w-full rounded-lg border border-border bg-background px-3 text-sm outline-none focus:border-accent"
           />
         </label>
@@ -312,8 +313,9 @@ function SourceEditorSection({ editingId, initial, saving, onSubmit, onCancel }:
         </label>
       ) : (
         <p className="mt-4 rounded-lg border border-border bg-background/60 px-3 py-2 text-xs leading-5 text-muted">
-          哔咔使用站点里已配置的账号（设置 → 刮削 → 哔咔），线路默认自动选择中转 / 官方，
-          不需要填写地址。此源仅供在线阅读，不会下载书籍。
+          {form.provider === "jm"
+            ? "禁漫使用站点里已配置的线路（设置 → 刮削 → 禁漫），API 域名与图床会自动轮询，不需要填写地址。此源仅供在线阅读，不会下载书籍。"
+            : "哔咔使用站点里已配置的账号（设置 → 刮削 → 哔咔），线路默认自动选择中转 / 官方，不需要填写地址。此源仅供在线阅读，不会下载书籍。"}
         </p>
       )}
 
@@ -684,7 +686,10 @@ export function SourceManagementPanel() {
     setEditor({
       id: instance.id,
       initial: {
-        provider: instance.provider === "bika" ? "bika" : "legado",
+        provider:
+          instance.provider === "bika" || instance.provider === "jm"
+            ? (instance.provider as "bika" | "jm")
+            : "legado",
         name: instance.name,
         baseUrl: instance.baseUrl,
         enabled: instance.enabled,
@@ -702,12 +707,13 @@ export function SourceManagementPanel() {
   };
 
   const handleSave = async (form: FormState) => {
-    const isBika = form.provider === "bika";
+    // 内置源（哔咔 / 禁漫）不需要地址与 JSON，账号与线路都在站点设置里。
+    const isBuiltin = form.provider !== "legado";
     if (!form.name.trim()) {
       toast.error("请填写书源名称");
       return;
     }
-    if (!isBika) {
+    if (!isBuiltin) {
       if (!form.baseUrl.trim()) {
         toast.error("请填写书源地址");
         return;
@@ -730,11 +736,11 @@ export function SourceManagementPanel() {
     const payload: SourceInstancePayload = {
       provider: form.provider,
       name: form.name.trim(),
-      baseUrl: isBika ? "" : form.baseUrl.trim(),
+      baseUrl: isBuiltin ? "" : form.baseUrl.trim(),
       enabled: form.enabled,
-      adult: isBika ? true : form.adult,
+      adult: isBuiltin ? true : form.adult,
       group: form.group.trim(),
-      options: isBika ? {} : { legadoJson: form.sourceJson.trim() },
+      options: isBuiltin ? {} : { legadoJson: form.sourceJson.trim() },
     };
     setSaving(true);
     try {

@@ -85,6 +85,9 @@ func DefaultBaseURL(provider string) string {
 			return override
 		}
 		return bikaRelayHost
+	case "jm":
+		// 禁漫域名变动频繁，这里只给首个内置域名，实例内部会自行轮询全部域名。
+		return defaultJMBaseURL()
 	}
 	return ""
 }

@@ -512,3 +512,46 @@ ca36706 feat: 在线书源、元数据点击跳转、刮削增强与系列信息
 
 - 图床冷缓存首访就是慢（20~70s），取决于 Cloudflare 回源速度；已缓存/已预热后毫秒级。个别页两次重试仍失败时，刷新一次即可（回源已完成）。
 - 哔咔接口偶发返回空 body（中转站），已用「重试 + 详情取章数」规避，但仍可能出现单本目录拉取失败，重试即可。
+
+## 十三、禁漫（JM）在线阅读源（2026-12-11，未提交）
+
+**背景**：哔咔之后补齐第二个内置漫画源。禁漫的难点不在接口而在**页图混淆**：章节页图被纵向切成若干横条并整体倒序拼接，不还原就是错位画面。
+
+### 1. 新增 `internal/source/jm.go`（约 1,100 行）
+
+- 实现 `source.Provider`，provider 名 `jm`，能力 `search,detail,manifest,content,image`，`Adult: true`。
+- **协议**：`token = md5(ts + APP_TOKEN_SECRET)`、`tokenparam = "ts,APP版本"`；响应 `{"code":200,"data":"<base64>"}` 需 base64 → AES-256-ECB 解密（密钥为 `md5(ts + APP_DATA_SECRET)` 的 32 位十六进制字符串）；cookie 从 `/setting` 取，同一个响应还带回当前**图床域名**（`img_host`）与 APP 版本号。
+- **域名**：内置 11 个 API 域名 + 12 个图床域名滚动使用。`service` 包已经 import 了 `source`，不能反向依赖，因此这里是「只保留搜索/详情/目录/取图所需子集」的独立实现，改动时两边都要看。
+- **线路策略**：`jmCall` 先走快路径（最近成功过的域名单独试一次，25s 上限、抖动重试一次），失败才进入全量并发探测（每批 4 个、18~30s 上限）。只有「DNS 不存在 / 连接被拒 / 403 / 返回 HTML」这类必然不可用的错误才把域名判死 5 分钟——单纯超时只是抖动，判死会让一次目录展开把全部域名屏蔽掉。
+- **目录**：`/album?id=` 拿 `series`（分话列表）；没有分话时本子自身即一话。随后并发（8）拉每话 `/chapter?id=` 的页图清单，展开成**逐页** manifest item（阅读器 pageIndex 直接等于下标，前端无需特判）。
+- **兼容性**：`/chapter` 的 `images` 在新旧节点上分别是「字符串文件名数组」和 `{id,name,sort}` 对象数组，用自定义 `UnmarshalJSON` 两种都收。
+
+### 2. 页图还原（`jmDescramble`）
+
+复刻官方算法：
+
+```text
+num = 0                                     aid <  scramble_id
+    = 10                                    aid <  268850
+    = md5(f"{aid}{filename}")[-1] % x * 2 + 2   x = 10 (aid < 421926) / 8
+```
+
+`aid` 用**章节 id**（不是本子 id），`filename` 是**去掉后缀**的文件名，`scramble_id` 从 `/chapter_view_template?id=&mode=vertical&page=0&app_img_shunt=1&express=off` 里正则取，按章节缓存 12 小时。
+
+还原循环：`over = h % num`，第 i 段源行 `h - floor(h/num)*(i+1) - over`，第 0 段多带 `over` 行。解码支持 jpeg/png/gif/webp（禁漫页图大量是 webp，用 `golang.org/x/image/webp`），还原后重新编码为 JPEG(q=92)；封面 `/media/albums/{id}.jpg` 不混淆，原样返回。
+
+### 3. 前端与验证
+
+- 书源面板「类型」新增「禁漫（内置源）」，和哔咔一样隐藏 baseUrl / JSON 输入框（`isBuiltin` 分支）。
+- 本机 5080 实测（实例 provider=jm）：
+  - `GET /api/sources/instances/:id/search?q=巨乳` → 80 条，`type=comic`。
+  - `GET /api/sources/books/<virtualId>` → 「神圣骑士狄安娜的赎罪」，`type=comic`。
+  - `GET /api/comics/<virtualId>/pages` → `totalPages=133`、`isNovel=false`（5 话 × 25~27 页）。
+  - `GET /api/comics/<virtualId>/thumbnail` → 200，123,292 字节。
+  - `GET /api/comics/<virtualId>/page/0` → 200，497,646 字节（webp 还原后转 JPEG）；`/page/1` → 131,025 字节，画面与文字连续，确认拼接正确。
+- `go build ./...`、`go test ./internal/source ./internal/handler` 通过。
+
+### 4. 已知限制
+
+- 禁漫单次接口响应常在 6~12s（跨境），多话本子的目录首次展开需要几十秒；manifest 有缓存，之后秒开。
+- 页图还原需要解码 + 重编码，单页约 100~200ms CPU（一次性，`manager.Image` 有内存缓存）。

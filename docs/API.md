@@ -1553,3 +1553,12 @@ PUT /api/admin/user-groups/:id/library-access
 **图床说明**：`storage1.picacomic.com` 在多数国内网络已不可达，服务端会自动改用 `storage1.go2778.com` 镜像；封面会在 `tobeimg/...` 缩略图外壳里解开 base64 取原图。冷缓存首访 20~70s（回源），命中后毫秒级（`manager.Image` 有内存缓存）。
 
 **nonce/签名等协议细节**全部在服务端，调用方无需关心签名或 token。
+
+### 禁漫（JM）
+
+provider 名 `jm`，接口形状与哔咔完全一致（同一套 `/api/sources` 路由），差别在于：
+
+- 建实例时 `provider: "jm"`，`baseUrl` 留空会自动填内置 API 域名；**不需要账号**，游客即可搜索与取图。
+- 线路可用设置页 `jmApi` 覆盖、图床可用 `jmImage` 覆盖（也可用 `NOWEN_JM_API` / `NOWEN_JM_IMAGE`）。
+- `/chapter` 页图有纵向分块混淆，服务端在 `/api/sources/instances/:id/image` 与 `/api/comics/:virtualId/page/:index` 里自动还原后再返回 JPEG，调用方拿到的就是正常图片。
+- 多话本子的 `/api/comics/:virtualId/pages` 需要先把每话页图清单拉全，首次调用可能耗时几十秒；manifest 有缓存，之后的调用很快。
