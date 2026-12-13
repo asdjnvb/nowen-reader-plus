@@ -4,6 +4,12 @@
 > 最近同步：2026-12-08 01:40 — 把 12-07 ~ 12-08 的 Calibre 书库、标签筛选计数、在线书导入一期/二期、书源面板性能与 NAS 部署同步进总览（详见「六~八」「二.11」「三」）
 > 2026-12-09 增补：系列折叠视图（`seriesView=true`）新增系列级阅读进度 `progressRatio`，供客户端书架系列卡进度条使用（详见「十」）
 > 2026-12-09 增补二：无真实封面时渲染「书名 + 作者 + 格式角标」默认封面（内嵌 Noto Sans SC 子集，详见「十一」）
+> 2026-12-13 增补：入库扫描增强（标题繁简、本子名字命名规则、在线翻译）；本子规则的具体配置统一放在「自动化扫描规则 → 本子名字命名规则」（详见「十二」）
+> 2026-12-13 增补二：标签繁简/书名繁简开关复制到「自动化扫描规则 → 语言与字形」，与「元数据与翻译 → 语言与标签」共用同一份站点配置，两处都能控制并互相同步（详见「十二.5」）
+> 2026-12-13 增补三：批量翻译入口从「元数据读取」移到「设置 → 元数据与翻译 → 批量翻译」，并扩充书库过滤、翻译记录/失败记录回看（详见「十二.6」）
+> 2026-12-13 增补四：书库管理改版——创建/编辑改为分区块弹窗，去掉「Calibre 漫画库」选项（保留同目录 metadata.opf/cover.jpg 读取），并新增书库级「跳过元数据刮削」（详见「十二.7」）
+> 2026-12-13 增补五：书库弹窗精简——移除「无需选择 Calibre 书库」蓝色说明框与四个区块的数字角标（详见「十二.8」）
+> 2026-12-13 增补六：漫画详情页标题旁「改名」铅笔改为常显（原先桌面端 hover 才出现，容易被当成没有），交互与系列详情页一致（详见「十二.9」）
 > 基线：上游 `origin/main`（v1.2.6） → 本地 `main`
 > 状态：领先上游 **56 个提交**，尚未推送；当前工作区 **49 个改动文件（+2,780 / −546）+ 23 个新增文件**未提交
 
@@ -460,4 +466,86 @@ ca36706 feat: 在线书源、元数据点击跳转、刮削增强与系列信息
 - `go build ./...`、`go test ./internal/archive ./internal/handler ./internal/service` 通过。
 - 样例图（400×560）实测：中文短/长标题自动折行、英文按单词断行、无作者时排版协调、1080×640 宽幅正常；TXT 书「大奉打更人」接口返回 400×560 PNG（19KB，带 `nowen-text-cover-v2` 与书名/作者），有真实封面的 CBZ/EPUB 仍返回 JPEG 不受影响。
 - 二进制从 51MB 增至 54.6MB（内嵌字体约 3.1MB）；已替换本机 `nowen-server.exe` 并重启（`PORT=5080`）。
+
+---
+
+## 十二、入库扫描增强：标题繁简 + 本子名字命名规则（2026-12-13）
+
+### 1. 能力范围
+
+- **标题繁简**：站点设置新增独立 `titleScript`（off/t2s/s2t），新入库时统一转换 `Comic.title`；与标签繁简完全独立。
+- **本子名字命名规则（①②③）**：从文件名取主干，删除作者/社团前缀与翻译/修正后缀，取中间作品名。
+- **翻译规则（④）**：复用在线翻译引擎，把清洗后的书名翻译成中文；已是中文或翻译失败时保留原名。
+- **作用范围**：仍是书库级——创建/编辑书库时勾选「启用本子名字命名规则」；具体规则集中配置，不再放在书库表单里。
+
+### 2. 配置位置（2026-12-13 调整）
+
+- 具体设置统一在「设置 → 自动化扫描规则 → 本子名字命名规则」：
+  - 总开关；
+  - 删除前缀正则（默认 `^\[[^\]]*\]\s*`）；
+  - 删除后缀正则（默认 `\s*\[[^\]]+\].*$`）；
+  - 「书名翻译成中文」开关；
+  - 「套用本子命名模板」按钮。
+- 书库创建/编辑页只保留一个启用开关，并提示去扫描规则页配置细节。
+- 后端 `ScanRulesConfig.Naming` 扩展为完整配置；`LibraryNamingRule` 仍保留兼容字段，仅作为旧配置的正则回退来源。
+
+### 3. 执行链路
+
+- `RunScanRules` → 命名阶段（仅当扫描规则总开关与命名总开关都打开）→ `runNamingRuleAction`。
+- `runNamingRuleAction`：按 Comic 查所属书库 → 只处理已启用命名规则的书库 → 合成「全局 regex/translate + 书库启用开关」→ 清洗 → 繁简 → 可选翻译 → 写回 `title`。
+- 每步写 `ScanRuleOpLog`，可在扫描规则页「运行记录」查看 dryRun/success/skipped/failed。
+- 全局 regex 若留空，回退到该历史书库里保存的 regex，避免旧配置失效。
+
+### 4. 文件与验证
+
+- 配置：`internal/config/config.go`（`NamingRuleConfig` 扩展、默认模板）。
+- 规则合成：`internal/service/scan_rules_naming.go`（`effectiveNamingRule` + `runNamingRuleAction`）。
+- 引擎接入：`internal/service/scan_rules.go`。
+- 前端：`ScanRulesPanel.tsx`（完整命名规则编辑器）；`LibraryManagementPanel.tsx`（简化为启用开关）。
+- 测试：`internal/service/title_naming_test.go`（模板清洗、翻译跳过、全局/书库优先级、落库验证）。
+- 验证：`go test ./internal/config ./internal/service` 与前端构建通过；重启后 `/api/scan-rules` 返回 `naming.stripPrefixRegex` / `naming.stripSuffixRegex` / `naming.translateTitle`。
+
+### 5. 标签繁简 / 书名繁简双入口（2026-12-13 增补二）
+
+- 「自动化扫描规则 → 归类整理」新增「语言与字形（与元数据页同步）」分区，含标签繁简、书名繁简两个下拉与独立的「保存繁简设置」按钮。
+- 两处（元数据与翻译页、扫描规则页）读写同一份 `/api/site-settings` 的 `tagScript` / `titleScript`，任一处保存后另一处下次进入即为最新值；保存后调用 `invalidateSiteSettings()` 刷新站点配置缓存。
+- 扫描规则页保存繁简时只提交这两个字段（后端为部分更新），不会覆盖代理、刮削源等其它站点配置。
+- 前端：`ScanRulesPanel.tsx`（`ScriptConfig` / `fetchScripts` / `saveScripts`）；验证：前端构建通过，重启后 `/api/site-settings` 正常返回繁简字段，health 200。
+
+### 6. 批量翻译迁移到设置页 + 书库过滤 + 翻译记录（2026-12-13 增补三）
+
+- **入口迁移**：把批量翻译从「元数据读取（scraper）」页头部按钮移到「设置 → 元数据与翻译 → 批量翻译」分区，不再是弹窗而是页内卡片；`scraper/page.tsx` 移除入口。
+- **书库过滤**：`POST /api/metadata/translate-batch` 新增可选 `libraryIds[]`；漫画按 `Comic.libraryId` 过滤，系列按 `ComicSeries.libraryId` 过滤（新增 `SeriesTranslationRow.LibraryID`）；合集表无库字段，限定书库时不参与翻译。空数组/不传=全库（保持旧行为）。
+- **翻译记录表**：迁移 64 新建 `MetadataTranslateLog`，逐条记录 batchId/kind/targetId/title/status/reason/fromValue/toValue/engine/libraryId/createdAt。SSE 每条 progress 事件同步落一条，成功事件附带原文/译文；done 事件带 batchId。同时在 `db.go createTables()` 补建表（测试临时库用）。
+- **记录接口**：`GET /api/metadata/translate-logs`（batchId/status/kind/failedOnly/limit/offset 筛选，返回 logs/total/stats）、`DELETE /api/metadata/translate-logs`（带 batchId 只清该批）。挂 AdminRequired，不依赖刮削开关。
+- **前端面板**：`MetadataTranslationTool.tsx` 重写为页内卡片，含字段勾选、书库多选、目标语言、引擎、实时进度、结果统计、记录表格（成功/失败/跳过筛选 + 批次 ID 搜索 + 刷新 + 清空），失败行显示原因、成功行显示原文→译文；`MetadataSettingsPanel.tsx` 新增「批量翻译」分区。
+- 验证：`go test ./internal/store ./internal/handler ./internal/service` 与前端构建通过；重启后 health 200、登录 200、`/api/metadata/translate-logs` 与 `/api/admin/libraries` 正常；实测跑一次 44 条全部落记录，清空后 total 归零。
+
+### 7. 书库管理改版 + 书库级「跳过元数据刮削」（2026-12-13 增补四）
+
+- **创建书库去掉「Calibre 漫画库」选项**：创建/编辑表单不再出现目录布局选择，新建书库统一按标准目录扫描。同目录 `metadata.opf` / `cover.jpg` 的读取能力完整保留：标准扫描入库仍按 `metadata.opf > 包内 ComicInfo.xml / epub OPF` 的优先级合并字段，opf 缺字段时用内嵌元数据补齐；`cover.jpg` 仍以「同目录存在 .opf」为前提使用。
+- **历史 Calibre 书库兼容**：`layout = calibre` 的旧库继续按「作者 / 作品 / 文件」遍历（后端 `walkCalibreLibrary` 未改动），编辑页以只读提示说明；保存时前端不再提交 `layout` 字段，避免历史库被静默改成标准布局。
+- **创建/编辑页重做**：由「内联展开的长表单」改为居中弹窗（原生 `<dialog>`，自带焦点管理），表单拆成 4 个编号区块：
+  1. 基本信息：名称 + 内容类型卡片（漫画/小说/混合）；
+  2. 目录：多根目录编辑、浏览/手动添加，并说明 metadata.opf/cover.jpg 自动读取；
+  3. 扫描与整理：作品目录深度、自动扫描、锁定只读、启用书库、本子命名规则、跳过元数据刮削；
+  4. 访问权限：私密/公开卡片。
+  作品深度变更预览、人工结构锁冲突提示、409 冲突自动刷新预览等逻辑全部迁入弹窗；底部固定操作栏显示当前状态（保存中/扫描中）。
+- **书库级「跳过元数据刮削」**：迁移 65 为 `Library` 增加 `skipScrape`；创建/更新接口支持该字段；`POST /api/metadata/batch`、`POST /api/metadata/batch-folder` 取候选时排除这些书库的内容；`GET /api/metadata/stats` 不再计入其待刮削数量并返回 `skippedByLibrary`。手动单本/系列刮削不受限制。前端表单提供开关，书库卡片显示「跳过刮削」标签，刮削页统计显示「已排除 N 项」。
+- 主要文件：`frontend/src/components/library-form/LibraryFormDialog.tsx`、`library-form/SeriesLayoutPreview.tsx`（自面板抽出）、`LibraryManagementPanel.tsx`（改为列表 + 弹窗）、`FolderBrowser.tsx`（新增 `container` 挂载点，避免被 top-layer 遮挡）、`internal/store/migrate_library_skip_scrape.go`、`store/library_scrape_flag.go`、`store/library_store.go`、`handler/library_handler.go`、`handler/metadata_batch_handler.go`、`handler/metadata_folder_handler.go`、`model/models.go`、`api/libraries.ts`、`app/scraper/page.tsx`、`lib/stores/scraper-types.ts`。
+- 验证：`go test ./internal/store ./internal/handler ./internal/service` 通过（新增 `library_scrape_flag_test.go`），前端构建通过；本地实测把「漫画」库设为跳过刮削后统计由 44 降为 33、`skippedByLibrary=11`，关闭后恢复。
+
+### 8. 书库创建/编辑弹窗精简（2026-12-13 增补五）
+
+- **删除蓝色说明框**：移除「目录」区块下方那段「无需选择「Calibre 书库」：只要作品目录里存在 metadata.opf……」的提示。该能力仍在（标准扫描按 `metadata.opf > 包内 ComicInfo.xml / epub OPF` 合并字段），区块自身的描述行「同一目录下的 metadata.opf / cover.jpg 会自动作为元数据与封面」已覆盖要点。
+- **删除区块编号**：`Section` 组件去掉 `index` 参数与图标右上角圆形数字角标，四个区块（基本信息 / 目录 / 扫描与整理 / 访问权限）改为纯图标 + 标题，视觉更干净。
+- 文件：`frontend/src/components/library-form/LibraryFormDialog.tsx`。验证：前端构建通过，清空 `web/dist` 后重新打包并重启 5080，浏览器实测四个区块无角标、目录区无蓝色说明框。
+
+### 9. 漫画详情页标题改名入口常显（2026-12-13 增补六）
+
+- **问题**：漫画详情页标题右侧本来就有改名铅笔与行内编辑（`startEditTitle` / `handleSaveTitle` → `updateComicMetadata`），但按钮类名带 `sm:opacity-0 sm:group-hover/title:opacity-100`，桌面端默认不可见、必须悬停标题才显形，实际使用中会被当成「没有编辑键」。
+- **改动**：去掉 hover 显隐，按钮常显；尺寸由 `h-7 w-7 / h-3.5` 提升为 `h-8 w-8 / h-4`，hover 时加 `bg-card` 背景，与系列详情页 `Pencil` 按钮视觉一致；补 `aria-label`，title 兜底文案改为「编辑标题」。
+- 编辑交互不变：点击后行内输入框 + ✓ 保存 / ✗ 取消，Enter 保存（带输入法组合键保护）、Esc 取消，保存走 `updateComicMetadata` 写库并 `refetch`。
+- 文件：`frontend/src/app/comic/[id]/page.tsx`。验证：前端构建通过，重启后浏览器实测铅笔常显、点击进入编辑态、Esc 正常退出且未改动标题。
+- **换行对齐修正**：标题容器原为 `flex items-center`，书名折成两行时铅笔会掉到两行中线（贴在两行之间），观感错位。改为 `flex items-start`，按钮加 `mt-0.5` 与首行视觉居中对齐；单行标题（2xl/3xl 行高 32/36px 对 32px 按钮）与两行标题均正确对齐。实测长标题「你拿C级魅魔当自慰时的施法素材这件事我会替你保密的」两行时铅笔在首行右侧。
 
