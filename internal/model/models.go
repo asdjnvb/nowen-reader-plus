@@ -18,10 +18,10 @@ type User struct {
 
 // AuthUser is the safe user representation returned to clients.
 type AuthUser struct {
-	ID        string `json:"id"`
-	Username  string `json:"username"`
-	Nickname  string `json:"nickname"`
-	Role      string `json:"role"`
+	ID       string `json:"id"`
+	Username string `json:"username"`
+	Nickname string `json:"nickname"`
+	Role     string `json:"role"`
 }
 
 type UserSession struct {
@@ -50,25 +50,41 @@ type APIKey struct {
 // ============================================================
 
 // Library 代表一个可扫描的书库/目录
+// LibraryNamingRule 描述书库级的「本子名字命名规则」。
+// 前后缀正则用于删除文件名中的作者/社团前缀与汉化/修正等后缀，
+// 剩下的中间部分作为书名；translateTitle 打开后会把书名翻译成中文。
+type LibraryNamingRule struct {
+	Enabled          bool   `json:"enabled"`
+	StripPrefixRegex string `json:"stripPrefixRegex"`
+	StripSuffixRegex string `json:"stripSuffixRegex"`
+	TranslateTitle   bool   `json:"translateTitle"`
+}
+
 type Library struct {
-	ID                string     `json:"id"`
-	Name              string     `json:"name"`
-	Type              string     `json:"type"` // "comic" | "novel" | "mixed"
-	Layout            string     `json:"layout"` // "standard" | "calibre"
-	Locked            bool       `json:"locked"` // 只读锁：禁止写回/移动/删除原文件
-	SeriesDepth       int        `json:"seriesDepth"`
-	EditionMergeScope string     `json:"editionMergeScope"` // "directory" | "library" | "global"
-	RootPath          string     `json:"rootPath"`
-	RootPaths         []string   `json:"rootPaths,omitempty"` // 多目录支持，包含主路径和额外路径
-	Enabled           bool       `json:"enabled"`
-	SortOrder         int        `json:"sortOrder"`
-	DefaultAccess     string     `json:"defaultAccess"` // "public" | "private"
-	LastScanAt        *time.Time `json:"lastScanAt"`    // 上次扫描时间
-	LastScanAdded     int        `json:"lastScanAdded"` // 上次扫描新增数
-	LastScanTotal     int        `json:"lastScanTotal"` // 上次扫描文件总数
-	ScanEnabled       bool       `json:"scanEnabled"`   // 是否参与自动扫描
-	CreatedAt         time.Time  `json:"createdAt"`
-	UpdatedAt         time.Time  `json:"updatedAt"`
+	ID                string   `json:"id"`
+	Name              string   `json:"name"`
+	Type              string   `json:"type"`   // "comic" | "novel" | "mixed"
+	Layout            string   `json:"layout"` // "standard" | "calibre"
+	Locked            bool     `json:"locked"` // 只读锁：禁止写回/移动/删除原文件
+	SeriesDepth       int      `json:"seriesDepth"`
+	EditionMergeScope string   `json:"editionMergeScope"` // "directory" | "library" | "global"
+	RootPath          string   `json:"rootPath"`
+	RootPaths         []string `json:"rootPaths,omitempty"` // 多目录支持，包含主路径和额外路径
+	Enabled           bool     `json:"enabled"`
+	SortOrder         int      `json:"sortOrder"`
+	DefaultAccess     string   `json:"defaultAccess"` // "public" | "private"
+	// NamingRule 是本子名字命名规则（书库级）：扫描入库后按正则清洗书名并可选翻译。
+	// nil 表示该书库尚未配置（等价于全部关闭）。
+	NamingRule    *LibraryNamingRule `json:"namingRule,omitempty"`
+	LastScanAt    *time.Time         `json:"lastScanAt"`    // 上次扫描时间
+	LastScanAdded int                `json:"lastScanAdded"` // 上次扫描新增数
+	LastScanTotal int                `json:"lastScanTotal"` // 上次扫描文件总数
+	ScanEnabled   bool               `json:"scanEnabled"`   // 是否参与自动扫描
+	// SkipScrape 表示该书库跳过元数据刮削：批量/自动刮削会跳过该库的内容，
+	// 已入库内容保持原样（仍可手动单本刮削）。
+	SkipScrape bool      `json:"skipScrape"`
+	CreatedAt  time.Time `json:"createdAt"`
+	UpdatedAt  time.Time `json:"updatedAt"`
 }
 
 // UserLibraryAccess 保存用户对特定书库的访问权限
@@ -142,13 +158,13 @@ type Comic struct {
 	TotalReadTime int `json:"totalReadTime"`
 
 	// Metadata (from scraping)
-	Author         string `json:"author"`
-	Publisher      string `json:"publisher"`
-	Year           *int   `json:"year"`
-	Description    string `json:"description"`
-	Language       string `json:"language"`
-	Genre          string `json:"genre"`          // comma-separated
-	MetadataSource string `json:"metadataSource"` // "comicvine" | "anilist" | "manual"
+	Author           string  `json:"author"`
+	Publisher        string  `json:"publisher"`
+	Year             *int    `json:"year"`
+	Description      string  `json:"description"`
+	Language         string  `json:"language"`
+	Genre            string  `json:"genre"`            // comma-separated
+	MetadataSource   string  `json:"metadataSource"`   // "comicvine" | "anilist" | "manual"
 	CoverImageURL    string  `json:"coverImageUrl"`    // external cover URL
 	CoverAspectRatio float64 `json:"coverAspectRatio"` // width/height ratio (>1 = landscape)
 

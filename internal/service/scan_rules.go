@@ -40,6 +40,7 @@ type ScanRuleRunResult struct {
 	Total              int    `json:"total"`
 	Inferred           int    `json:"inferred"`
 	GroupedNew         int    `json:"groupedNew"`
+	Renamed            int    `json:"renamed"`
 	DirectoryOrganized int    `json:"directoryOrganized"`
 	Skipped            int    `json:"skipped"`
 	Failed             int    `json:"failed"`
@@ -58,6 +59,7 @@ type ScanRuleProgress struct {
 	Total              int    `json:"total"`                // 总项数（目录桶数 + 单文件数）
 	Inferred           int    `json:"inferred"`
 	GroupedNew         int    `json:"groupedNew"`
+	Renamed            int    `json:"renamed"`
 	DirectoryOrganized int    `json:"directoryOrganized"`
 	Skipped            int    `json:"skipped"`
 	Failed             int    `json:"failed"`
@@ -266,6 +268,25 @@ func RunScanRules(opts ScanRuleRunOptions) (*ScanRuleRunResult, error) {
 
 	log.Printf("[scan-rules] batch=%s start, total=%d, dryRun=%v", opts.BatchID, result.Total, opts.DryRun)
 
+	// 动作 1：本子名字命名规则（统一正则清洗 + 独立繁简 + 可选翻译）。
+	// 具体配置在扫描规则页；书库侧只保留启用开关，决定哪些书库参与改写。
+	if rules.Naming != nil && rules.Naming.Enabled {
+		updateProgress(func(p *ScanRuleProgress) {
+			p.Stage = "naming"
+			p.StageLabel = "书名命名"
+			p.CurrentDir = ""
+		})
+		renamed, skipped, failed := runNamingRuleAction(opts.BatchID, ids, rules.Naming, opts.DryRun)
+		result.Renamed = renamed
+		result.Skipped += skipped
+		result.Failed += failed
+		_ = store.InsertScanRuleOpLog(store.ScanRuleOpLog{
+			BatchID: opts.BatchID, Action: "title_naming", Status: "success",
+			Message: fmt.Sprintf("renamed %d, skipped %d, failed %d", renamed, skipped, failed),
+		})
+		updateProgress(func(p *ScanRuleProgress) { p.Renamed = renamed; p.Skipped += skipped; p.Failed += failed })
+	}
+
 	// 动作 2：虚拟归类（仅在非 dryRun 时真的建分组）
 	if rules.Organize != nil && rules.Organize.Enabled && rules.Organize.AutoGroupByDir {
 		updateProgress(func(p *ScanRuleProgress) {
@@ -310,8 +331,8 @@ func RunScanRules(opts ScanRuleRunOptions) (*ScanRuleRunResult, error) {
 	}
 
 	result.Duration = time.Since(startedAt).Milliseconds()
-	log.Printf("[scan-rules] batch=%s done in %dms inferred=%d grouped=%d organized=%d skipped=%d failed=%d",
-		opts.BatchID, result.Duration, result.Inferred, result.GroupedNew, result.DirectoryOrganized, result.Skipped, result.Failed)
+	log.Printf("[scan-rules] batch=%s done in %dms inferred=%d renamed=%d grouped=%d organized=%d skipped=%d failed=%d",
+		opts.BatchID, result.Duration, result.Inferred, result.Renamed, result.GroupedNew, result.DirectoryOrganized, result.Skipped, result.Failed)
 	return result, nil
 }
 

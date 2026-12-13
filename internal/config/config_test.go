@@ -206,9 +206,9 @@ func TestExtraComicsDirsDedup(t *testing.T) {
 		ComicsDir: "/comics/main",
 		ExtraComicsDirs: []string{
 			"/comics/extra1",
-			"/comics/main", // duplicate of main dir
+			"/comics/main",   // duplicate of main dir
 			"/comics/extra1", // duplicate
-			"  ", // empty/whitespace
+			"  ",             // empty/whitespace
 			"/comics/extra2",
 		},
 	}
@@ -220,5 +220,25 @@ func TestExtraComicsDirsDedup(t *testing.T) {
 	// Should have 3 unique dirs: /comics/main, /comics/extra1, /comics/extra2
 	if len(dirs) != 3 {
 		t.Errorf("Expected 3 unique dirs, got %d: %v", len(dirs), dirs)
+	}
+}
+
+func TestResolvedScanRulesNamingDefaults(t *testing.T) {
+	cfg := &SiteConfig{ScanRules: &ScanRulesConfig{
+		Naming: &NamingRuleConfig{Enabled: true},
+	}}
+	rules := cfg.ResolvedScanRules()
+	if rules.Naming.StripPrefixRegex != DefaultNamingStripPrefixRegex {
+		t.Errorf("prefix regex = %q, want %q", rules.Naming.StripPrefixRegex, DefaultNamingStripPrefixRegex)
+	}
+	if rules.Naming.StripSuffixRegex != DefaultNamingStripSuffixRegex {
+		t.Errorf("suffix regex = %q, want %q", rules.Naming.StripSuffixRegex, DefaultNamingStripSuffixRegex)
+	}
+
+	// 只清空一侧时保持用户自定义，不补默认值。
+	cfg.ScanRules.Naming = &NamingRuleConfig{Enabled: true, StripPrefixRegex: "^custom"}
+	rules = cfg.ResolvedScanRules()
+	if rules.Naming.StripPrefixRegex != "^custom" || rules.Naming.StripSuffixRegex != "" {
+		t.Errorf("custom regex changed unexpectedly: %+v", rules.Naming)
 	}
 }

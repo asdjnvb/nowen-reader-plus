@@ -159,7 +159,7 @@ const largeLibraryBootCheckThreshold = 100000
 
 // autoRepairIndexes 检查数据库索引完整性，发现损坏时自动执行 REINDEX 修复。
 // 对超过 100,000 条记录的超大书库，默认跳过开机同步全表 quick_check 以保证秒级启动
-//（可通过设置 NOWEN_DB_BOOT_CHECK=1 强制执行，或在管理端手动触发检查）。
+// （可通过设置 NOWEN_DB_BOOT_CHECK=1 强制执行，或在管理端手动触发检查）。
 func autoRepairIndexes() error {
 	forceBootCheck := strings.EqualFold(strings.TrimSpace(os.Getenv("NOWEN_DB_BOOT_CHECK")), "1") ||
 		strings.EqualFold(strings.TrimSpace(os.Getenv("NOWEN_DB_BOOT_CHECK")), "true")
@@ -652,12 +652,44 @@ func createTables() error {
 			"lastScanAdded"     INTEGER NOT NULL DEFAULT 0,
 			"lastScanTotal"     INTEGER NOT NULL DEFAULT 0,
 			"scanEnabled"       BOOLEAN NOT NULL DEFAULT 1,
+			"skipScrape"        BOOLEAN NOT NULL DEFAULT 0,
 			"createdAt"         DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
 			"updatedAt"         DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 		)`,
 		`CREATE INDEX IF NOT EXISTS "Library_name_idx" ON "Library"("name")`,
 		`CREATE INDEX IF NOT EXISTS "Library_type_idx" ON "Library"("type")`,
 		`CREATE INDEX IF NOT EXISTS "Library_enabled_idx" ON "Library"("enabled")`,
+
+		// LibraryNamingRule (书库级「本子名字命名规则」)
+		`CREATE TABLE IF NOT EXISTS "LibraryNamingRule" (
+			"libraryId"         TEXT PRIMARY KEY,
+			"enabled"           INTEGER NOT NULL DEFAULT 0,
+			"stripPrefixRegex"  TEXT NOT NULL DEFAULT '',
+			"stripSuffixRegex"  TEXT NOT NULL DEFAULT '',
+			"translateTitle"    INTEGER NOT NULL DEFAULT 0,
+			"createdAt"         DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			"updatedAt"         DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			FOREIGN KEY ("libraryId") REFERENCES "Library"("id") ON DELETE CASCADE ON UPDATE CASCADE
+		)`,
+
+		// MetadataTranslateLog (批量翻译记录)
+		`CREATE TABLE IF NOT EXISTS "MetadataTranslateLog" (
+			"id"          INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+			"batchId"     TEXT NOT NULL DEFAULT '',
+			"kind"        TEXT NOT NULL DEFAULT 'comic',
+			"targetId"    TEXT NOT NULL DEFAULT '',
+			"title"       TEXT NOT NULL DEFAULT '',
+			"status"      TEXT NOT NULL DEFAULT 'skipped',
+			"reason"      TEXT NOT NULL DEFAULT '',
+			"fromValue"   TEXT NOT NULL DEFAULT '',
+			"toValue"     TEXT NOT NULL DEFAULT '',
+			"engine"      TEXT NOT NULL DEFAULT '',
+			"libraryId"   TEXT NOT NULL DEFAULT '',
+			"createdAt"   DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+		)`,
+		`CREATE INDEX IF NOT EXISTS "MTL_batchId_idx" ON "MetadataTranslateLog"("batchId")`,
+		`CREATE INDEX IF NOT EXISTS "MTL_status_idx" ON "MetadataTranslateLog"("status")`,
+		`CREATE INDEX IF NOT EXISTS "MTL_createdAt_idx" ON "MetadataTranslateLog"("createdAt" DESC)`,
 
 		// ============================================================
 		// library_root_paths (书库多目录支持)

@@ -39,6 +39,8 @@ func registerMetadataRoutes(api *gin.RouterGroup) {
 	metaAdmin.Use(middleware.AdminRequired())
 	{
 		metaAdmin.POST("/proxy-test", meta.ProxyTest)
+		metaAdmin.GET("/translate-logs", meta.TranslateLogs)
+		metaAdmin.DELETE("/translate-logs", meta.ClearTranslateLogs)
 	}
 
 	// OPDS 1.2 protocol — browser session, Bearer API key, or scoped Basic API key.

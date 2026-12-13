@@ -51,8 +51,15 @@ func (h *MetadataHandler) BatchFolder(c *gin.Context) {
 		return
 	}
 
+	// 标记为「跳过元数据刮削」的书库不参与批量刮削。
+	comicLibrary, _ := store.GetAllComicIDsAndLibraryIDs()
+	skipLibraries, _ := store.GetScrapeSkippedLibraryIDs()
+
 	var comics []store.ComicIDFilename
 	for _, comic := range allComics {
+		if skipLibraries[comicLibrary[comic.ID]] {
+			continue
+		}
 		if !strings.HasPrefix(comic.Filename, body.FolderPath+"/") && comic.Filename != body.FolderPath {
 			continue
 		}

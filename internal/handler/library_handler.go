@@ -102,18 +102,20 @@ func (h *LibraryHandler) ListLibraries(c *gin.Context) {
 
 func (h *LibraryHandler) CreateLibrary(c *gin.Context) {
 	var req struct {
-		Name              string              `json:"name" binding:"required"`
-		Type              string              `json:"type" binding:"required"`
-		Layout            *string             `json:"layout"`
-		Locked            *bool               `json:"locked"`
-		SeriesDepth       optionalSeriesDepth `json:"seriesDepth"`
-		EditionMergeScope *string             `json:"editionMergeScope"`
-		RootPath          string              `json:"rootPath"`
-		RootPaths         []string            `json:"rootPaths"`
-		Enabled           *bool               `json:"enabled"`
-		SortOrder         *int                `json:"sortOrder"`
-		DefaultAccess     *string             `json:"defaultAccess"`
-		ScanEnabled       *bool               `json:"scanEnabled"`
+		Name              string                   `json:"name" binding:"required"`
+		Type              string                   `json:"type" binding:"required"`
+		Layout            *string                  `json:"layout"`
+		Locked            *bool                    `json:"locked"`
+		SeriesDepth       optionalSeriesDepth      `json:"seriesDepth"`
+		EditionMergeScope *string                  `json:"editionMergeScope"`
+		RootPath          string                   `json:"rootPath"`
+		RootPaths         []string                 `json:"rootPaths"`
+		Enabled           *bool                    `json:"enabled"`
+		SortOrder         *int                     `json:"sortOrder"`
+		DefaultAccess     *string                  `json:"defaultAccess"`
+		ScanEnabled       *bool                    `json:"scanEnabled"`
+		SkipScrape        *bool                    `json:"skipScrape"`
+		NamingRule        *model.LibraryNamingRule `json:"namingRule"`
 	}
 
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -228,6 +230,11 @@ func (h *LibraryHandler) CreateLibrary(c *gin.Context) {
 		scanEnabled = *req.ScanEnabled
 	}
 
+	skipScrape := false
+	if req.SkipScrape != nil {
+		skipScrape = *req.SkipScrape
+	}
+
 	// Calibre 库默认锁定：只读扫描，绝不改动 Calibre 管理的原文件。
 	locked := layout == "calibre"
 	if req.Locked != nil {
@@ -247,11 +254,21 @@ func (h *LibraryHandler) CreateLibrary(c *gin.Context) {
 		SortOrder:         sortOrder,
 		DefaultAccess:     defaultAccess,
 		ScanEnabled:       scanEnabled,
+		SkipScrape:        skipScrape,
 	}
 
 	if err := store.CreateLibrary(lib); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to create library"})
 		return
+	}
+
+	// 本子名字命名规则（书库级）。nil 表示不配置（全部关闭）。
+	if req.NamingRule != nil {
+		if err := store.SetLibraryNamingRule(lib.ID, req.NamingRule); err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to save naming rule"})
+			return
+		}
+		lib.NamingRule = req.NamingRule
 	}
 
 	c.JSON(http.StatusCreated, gin.H{"library": lib})
@@ -275,19 +292,21 @@ func (h *LibraryHandler) UpdateLibrary(c *gin.Context) {
 	}
 
 	var req struct {
-		Name                   *string             `json:"name"`
-		Type                   *string             `json:"type"`
-		Layout                 *string             `json:"layout"`
-		Locked                 *bool               `json:"locked"`
-		SeriesDepth            optionalSeriesDepth `json:"seriesDepth"`
-		EditionMergeScope      *string             `json:"editionMergeScope"`
-		ExpectedSourceRevision *string             `json:"expectedSourceRevision"`
-		RootPath               *string             `json:"rootPath"`
-		RootPaths              []string            `json:"rootPaths"`
-		Enabled                *bool               `json:"enabled"`
-		SortOrder              *int                `json:"sortOrder"`
-		DefaultAccess          *string             `json:"defaultAccess"`
-		ScanEnabled            *bool               `json:"scanEnabled"`
+		Name                   *string                  `json:"name"`
+		Type                   *string                  `json:"type"`
+		Layout                 *string                  `json:"layout"`
+		Locked                 *bool                    `json:"locked"`
+		SeriesDepth            optionalSeriesDepth      `json:"seriesDepth"`
+		EditionMergeScope      *string                  `json:"editionMergeScope"`
+		ExpectedSourceRevision *string                  `json:"expectedSourceRevision"`
+		RootPath               *string                  `json:"rootPath"`
+		RootPaths              []string                 `json:"rootPaths"`
+		Enabled                *bool                    `json:"enabled"`
+		SortOrder              *int                     `json:"sortOrder"`
+		DefaultAccess          *string                  `json:"defaultAccess"`
+		ScanEnabled            *bool                    `json:"scanEnabled"`
+		SkipScrape             *bool                    `json:"skipScrape"`
+		NamingRule             *model.LibraryNamingRule `json:"namingRule"`
 	}
 
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -404,6 +423,19 @@ func (h *LibraryHandler) UpdateLibrary(c *gin.Context) {
 	}
 	if req.ScanEnabled != nil {
 		existing.ScanEnabled = *req.ScanEnabled
+	}
+	if req.SkipScrape != nil {
+		existing.SkipScrape = *req.SkipScrape
+	}
+
+	// 本子名字命名规则（书库级）：仅在请求显式带 namingRule 时更新；
+	// 放在 seriesDepth 提前返回分支之前，确保任一路径都能持久化。
+	if req.NamingRule != nil {
+		if err := store.SetLibraryNamingRule(existing.ID, req.NamingRule); err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to save naming rule"})
+			return
+		}
+		existing.NamingRule = req.NamingRule
 	}
 
 	if existing.Type == "comic" && (existing.SeriesDepth != previousDepth || previousType != "comic") {

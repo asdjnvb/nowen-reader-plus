@@ -1339,12 +1339,13 @@ type SeriesTranslationRow struct {
 	ID             string
 	Title          string
 	MetadataLocked bool
+	LibraryID      string
 }
 
 // GetSeriesForTranslation 返回所有有标题的系列。
 // 已锁定元数据的系列也会返回：批量翻译是用户的显式操作，应当生效。
 func GetSeriesForTranslation() ([]SeriesTranslationRow, error) {
-	rows, err := db.Query(`SELECT "id", COALESCE("title", ''), COALESCE("metadataLocked", 0)
+	rows, err := db.Query(`SELECT "id", COALESCE("title", ''), COALESCE("metadataLocked", 0), COALESCE("libraryId", '')
         FROM "ComicSeries" WHERE TRIM(COALESCE("title", '')) <> ''
         ORDER BY "libraryId", "id"`)
 	if err != nil {
@@ -1354,7 +1355,7 @@ func GetSeriesForTranslation() ([]SeriesTranslationRow, error) {
 	result := []SeriesTranslationRow{}
 	for rows.Next() {
 		var row SeriesTranslationRow
-		if err := rows.Scan(&row.ID, &row.Title, &row.MetadataLocked); err != nil {
+		if err := rows.Scan(&row.ID, &row.Title, &row.MetadataLocked, &row.LibraryID); err != nil {
 			return nil, err
 		}
 		result = append(result, row)

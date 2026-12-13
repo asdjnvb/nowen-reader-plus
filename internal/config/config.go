@@ -54,8 +54,11 @@ type SiteConfig struct {
 	LocalMetadataEnabled *bool `json:"localMetadataEnabled,omitempty"`
 	// TagScript 控制入库标签的繁简转换方向：「off」不转换（默认）、「t2s」繁体转简体、
 	// 「s2t」简体转繁体。只作用于标签名，便于同一书库里繁体源与简体源的标签合并。
-	TagScript string           `json:"tagScript,omitempty"`
-	ScanRules *ScanRulesConfig `json:"scanRules,omitempty"` // 扫描期统一规则（自动归类、目录整理等）
+	TagScript string `json:"tagScript,omitempty"`
+	// TitleScript 控制入库「书名标题」的繁简转换方向（off/t2s/s2t）。
+	// 与 TagScript 完全独立：只作用于 Comic.title，不影响标签/genre。
+	TitleScript string           `json:"titleScript,omitempty"`
+	ScanRules   *ScanRulesConfig `json:"scanRules,omitempty"` // 扫描期统一规则（自动归类、目录整理等）
 
 	// PdfRendererPath 指定 PDF 渲染外部工具所在目录或具体可执行文件路径。
 	// 接受三种写法：
@@ -116,12 +119,32 @@ type ScanRulesConfig struct {
 
 	// 虚拟归类（仅创建/合并 ComicGroup，不动磁盘）
 	Organize *OrganizeRule `json:"organize,omitempty"`
+	// 本子名字命名规则：具体清洗/翻译配置集中在这里；书库侧只保留启用开关
+	Naming *NamingRuleConfig `json:"naming,omitempty"`
 	// 物理目录整理（可选择硬链接镜像或直接移动/重命名当前目录）
 	DirectoryOrganize *DirectoryOrganizeRule `json:"directoryOrganize,omitempty"`
 
 	// 过滤器（决定哪些 Comic 走规则引擎）
 	Filters *ScanRuleFilters `json:"filters,omitempty"`
 }
+
+// NamingRuleConfig 集中保存「本子名字命名规则」的具体配置（①②③ + ④）。
+//
+// 启用范围仍是书库级：只有 LibraryNamingRule.Enabled=true 的书库才会应用。
+// 正则与翻译开关统一放在扫描规则页维护，书库创建/编辑只保留启用开关。
+// 正则字段不使用 omitempty，确保用户可以显式清空。
+type NamingRuleConfig struct {
+	Enabled          bool   `json:"enabled,omitempty"`
+	StripPrefixRegex string `json:"stripPrefixRegex"`
+	StripSuffixRegex string `json:"stripSuffixRegex"`
+	TranslateTitle   bool   `json:"translateTitle,omitempty"`
+}
+
+// 本子命名模板默认值：删作者/社团前缀 + 删翻译/修正后缀。
+const (
+	DefaultNamingStripPrefixRegex = `^\[[^\]]*\]\s*`
+	DefaultNamingStripSuffixRegex = `\s*\[[^\]]+\].*$`
+)
 
 // OrganizeRule 控制虚拟归类（仅 DB 层面，不动磁盘）。
 type OrganizeRule struct {
@@ -169,6 +192,15 @@ func (c *SiteConfig) ResolvedScanRules() *ScanRulesConfig {
 	}
 	if r.Organize == nil {
 		r.Organize = &OrganizeRule{}
+	}
+	if r.Naming == nil {
+		r.Naming = &NamingRuleConfig{}
+	}
+	// 兼容旧配置（naming 里只有 enabled）：两个正则都为空时补默认模板。
+	// 只清空其中一个仍可生效，便于用户自定义单侧规则。
+	if strings.TrimSpace(r.Naming.StripPrefixRegex) == "" && strings.TrimSpace(r.Naming.StripSuffixRegex) == "" {
+		r.Naming.StripPrefixRegex = DefaultNamingStripPrefixRegex
+		r.Naming.StripSuffixRegex = DefaultNamingStripSuffixRegex
 	}
 	if r.DirectoryOrganize == nil {
 		r.DirectoryOrganize = &DirectoryOrganizeRule{}
@@ -900,6 +932,20 @@ func IsLocalMetadataEnabled() bool {
 func GetTagScript() string {
 	cfg := loadSiteConfig()
 	switch strings.ToLower(strings.TrimSpace(cfg.TagScript)) {
+	case "t2s":
+		return "t2s"
+	case "s2t":
+		return "s2t"
+	default:
+		return ""
+	}
+}
+
+// GetTitleScript 返回书名标题繁简转换方向：""/"off" 不转换、"t2s" 繁转简、"s2t" 简转繁。
+// 独立于 GetTagScript：只作用于入库书名，供扫描器与扫描规则引擎使用。
+func GetTitleScript() string {
+	cfg := loadSiteConfig()
+	switch strings.ToLower(strings.TrimSpace(cfg.TitleScript)) {
 	case "t2s":
 		return "t2s"
 	case "s2t":

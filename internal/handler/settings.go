@@ -55,6 +55,7 @@ type SiteConfigResponse struct {
 	EbookTypeAutoDetect string `json:"ebookTypeAutoDetect"` // off | comics | all
 	PdfRendererPath     string `json:"pdfRendererPath"`     // PDF 渲染外部工具路径
 	TagScript           string `json:"tagScript"`           // 标签繁简：off | t2s | s2t
+	TitleScript         string `json:"titleScript"`         // 书名繁简：off | t2s | s2t
 	// 哔咔（Bika）刮削源凭据。密码只回传「是否已配置」，永不回显明文。
 	BikaEmail       string `json:"bikaEmail"`
 	BikaPasswordSet bool   `json:"bikaPasswordSet"`
@@ -132,6 +133,7 @@ func (h *SettingsHandler) GetSettings(c *gin.Context) {
 		EbookTypeAutoDetect: cfg.ScannerConfig.EbookAutoDetectMode(),
 		PdfRendererPath:     cfg.PdfRendererPath,
 		TagScript:           config.GetTagScript(),
+		TitleScript:         config.GetTitleScript(),
 		BikaEmail:           cfg.BikaEmail,
 		BikaPasswordSet:     cfg.BikaPassword != "",
 		BikaAPI:             cfg.BikaAPI,
@@ -165,6 +167,9 @@ func (h *SettingsHandler) GetSettings(c *gin.Context) {
 
 	if resp.TagScript == "" {
 		resp.TagScript = "off"
+	}
+	if resp.TitleScript == "" {
+		resp.TitleScript = "off"
 	}
 	if resp.Language == "" {
 		resp.Language = "auto"
@@ -203,6 +208,7 @@ func (h *SettingsHandler) UpdateSettings(c *gin.Context) {
 		EbookTypeAutoDetect       *string `json:"ebookTypeAutoDetect"`
 		PdfRendererPath           *string `json:"pdfRendererPath"`
 		TagScript                 *string `json:"tagScript"`
+		TitleScript               *string `json:"titleScript"`
 		BikaEmail                 *string `json:"bikaEmail"`
 		BikaPassword              *string `json:"bikaPassword"` // 留空表示不修改
 		BikaAPI                   *string `json:"bikaApi"`
@@ -337,6 +343,14 @@ func (h *SettingsHandler) UpdateSettings(c *gin.Context) {
 			current.TagScript = strings.ToLower(strings.TrimSpace(*body.TagScript))
 		default:
 			current.TagScript = "off"
+		}
+	}
+	if body.TitleScript != nil {
+		switch strings.ToLower(strings.TrimSpace(*body.TitleScript)) {
+		case "t2s", "s2t":
+			current.TitleScript = strings.ToLower(strings.TrimSpace(*body.TitleScript))
+		default:
+			current.TitleScript = "off"
 		}
 	}
 

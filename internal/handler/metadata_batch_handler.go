@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/nowen-reader/nowen-reader/internal/service"
@@ -38,6 +39,20 @@ func (h *MetadataHandler) Batch(c *gin.Context) {
 		return
 	}
 
+	// 标记为「跳过元数据刮削」的书库不参与批量刮削：直接排除其内容。
+	comicLibrary, _ := store.GetAllComicIDsAndLibraryIDs()
+	skipLibraries, _ := store.GetScrapeSkippedLibraryIDs()
+	filteredComics := make([]store.ComicIDFilename, 0, len(allComics))
+	skippedByLibrary := 0
+	for _, comic := range allComics {
+		if skipLibraries[comicLibrary[comic.ID]] {
+			skippedByLibrary++
+			continue
+		}
+		filteredComics = append(filteredComics, comic)
+	}
+	allComics = filteredComics
+
 	// If mode=missing, filter to only those without metadata
 	var comics []store.ComicIDFilename
 	if body.Mode == "missing" {
@@ -66,7 +81,7 @@ func (h *MetadataHandler) Batch(c *gin.Context) {
 		c.Writer.Flush()
 	}
 
-	sendSSE(gin.H{"type": "start", "total": total})
+	sendSSE(gin.H{"type": "start", "total": total, "skippedByLibrary": skippedByLibrary})
 
 	opts := service.BatchScrapeOptions{
 		Lang:        body.Lang,
@@ -95,11 +110,12 @@ func (h *MetadataHandler) Batch(c *gin.Context) {
 	}
 
 	sendSSE(gin.H{
-		"type":    "complete",
-		"total":   total,
-		"success": success,
-		"review":  review,
-		"failed":  failed,
+		"type":             "complete",
+		"total":            total,
+		"success":          success,
+		"review":           review,
+		"failed":           failed,
+		"skippedByLibrary": skippedByLibrary,
 	})
 }
 
@@ -131,12 +147,32 @@ func scrapeProgressEvent(current, total int, comicID, filename string, outcome s
 func (h *MetadataHandler) TranslateBatch(c *gin.Context) {
 	var body struct {
 		TargetLang string                  `json:"targetLang"`
-		Engine     service.TranslateEngine `json:"engine"` // 可选，指定翻译引擎
-		Fields     []string                `json:"fields"` // 可选，勾选要翻译的项目
+		Engine     service.TranslateEngine `json:"engine"`     // 可选，指定翻译引擎
+		Fields     []string                `json:"fields"`     // 可选，勾选要翻译的项目
+		LibraryIDs []string                `json:"libraryIds"` // 可选，限定书库；空=全部
 	}
 	if err := c.ShouldBindJSON(&body); err != nil || body.TargetLang == "" {
 		c.JSON(400, gin.H{"error": "targetLang is required"})
 		return
+	}
+
+	// 批次 ID：用于把本次每条记录串起来，前端可按批次回看。
+	batchID := fmt.Sprintf("tr-%d", time.Now().UnixNano())
+	// 书库过滤集合；空表示不过滤。
+	libFilter := map[string]bool{}
+	for _, id := range body.LibraryIDs {
+		if id = strings.TrimSpace(id); id != "" {
+			libFilter[id] = true
+		}
+	}
+	filterByLibrary := len(libFilter) > 0
+	// 落记录：每条翻译结果都写一条，失败不阻塞主流程。
+	logResult := func(kind, targetID, title, status, reason, fromValue, toValue, engine, libraryID string) {
+		_ = store.InsertMetadataTranslateLog(store.MetadataTranslateLog{
+			BatchID: batchID, Kind: kind, TargetID: targetID, Title: title,
+			Status: status, Reason: reason, FromValue: fromValue, ToValue: toValue,
+			Engine: engine, LibraryID: libraryID,
+		})
 	}
 
 	// selected 决定这次翻译哪些项目；未传 fields 时保持旧行为（全选）
@@ -169,9 +205,27 @@ func (h *MetadataHandler) TranslateBatch(c *gin.Context) {
 		return
 	}
 
+	// 书库过滤：只保留指定书库里的漫画。
+	comicLibraryIDs := map[string]string{}
+	if filterByLibrary {
+		comicLibraryIDs, err = store.GetAllComicIDsAndLibraryIDs()
+		if err != nil {
+			c.JSON(500, gin.H{"error": "Failed to get comic libraries"})
+			return
+		}
+		filtered := allComics[:0]
+		for _, comic := range allComics {
+			if libFilter[comicLibraryIDs[comic.ID]] {
+				filtered = append(filtered, comic)
+			}
+		}
+		allComics = filtered
+	}
+
 	// 合集名（ComicGroup）与作品元数据一起翻译：合集名就是书架上显示的分组标题
+	// 合集表没有 libraryId，按书库过滤时直接跳过，避免误改其它书库的合集。
 	allGroups, err := store.GetAllGroupsWithOptions(store.GroupListOptions{IncludeEmpty: true})
-	if err != nil {
+	if err != nil || filterByLibrary {
 		allGroups = nil
 	}
 
@@ -179,6 +233,16 @@ func (h *MetadataHandler) TranslateBatch(c *gin.Context) {
 	allSeries, err := store.GetSeriesForTranslation()
 	if err != nil {
 		allSeries = nil
+	}
+	if filterByLibrary {
+		// 系列自带 libraryId，按选中书库过滤。
+		filteredSeries := allSeries[:0]
+		for _, s := range allSeries {
+			if libFilter[s.LibraryID] {
+				filteredSeries = append(filteredSeries, s)
+			}
+		}
+		allSeries = filteredSeries
 	}
 
 	// 只勾了系列名/合集名时，作品那一段整段跳过，避免刷出几十条"跳过"
@@ -207,6 +271,44 @@ func (h *MetadataHandler) TranslateBatch(c *gin.Context) {
 		jsonData, _ := json.Marshal(data)
 		fmt.Fprintf(c.Writer, "data: %s\n\n", string(jsonData))
 		c.Writer.Flush()
+		// 每条进度事件同步落一条翻译记录（成功/失败/跳过都记）。
+		if m, ok := data.(gin.H); ok && m["type"] == "progress" {
+			val := func(key string) string {
+				if v, ok := m[key]; ok {
+					if s, ok := v.(string); ok {
+						return s
+					}
+				}
+				return ""
+			}
+			kind := val("kind")
+			if kind == "" {
+				kind = "comic"
+			}
+			targetID := val("comicId")
+			if targetID == "" {
+				targetID = val("seriesId")
+			}
+			if targetID == "" {
+				if v, ok := m["groupId"]; ok && v != nil {
+					targetID = fmt.Sprintf("%v", v)
+				}
+			}
+			status := val("status")
+			if status == "" {
+				status = "skipped"
+			}
+			reason := val("reason")
+			if reason == "" {
+				reason = val("error")
+			}
+			libraryID := val("libraryId")
+			if libraryID == "" && kind == "comic" {
+				libraryID = comicLibraryIDs[targetID]
+			}
+			logResult(kind, targetID, val("title"), status, reason,
+				val("fromValue"), val("toValue"), val("engine"), libraryID)
+		}
 	}
 
 	sendSSE(gin.H{"type": "start", "total": total})
@@ -308,10 +410,13 @@ func (h *MetadataHandler) TranslateBatch(c *gin.Context) {
 			if len(updates) > 0 {
 				_ = store.UpdateComicFields(comic.ID, updates)
 				translated++
+				fromJSON, _ := json.Marshal(fields)
+				toJSON, _ := json.Marshal(updates)
 				sendSSE(gin.H{
 					"type": "progress", "current": i + 1, "total": total, "percent": percent,
 					"status": "translated", "comicId": comic.ID, "title": label,
 					"engine": string(result.Engine), "cached": result.Cached,
+					"fromValue": string(fromJSON), "toValue": string(toJSON),
 				})
 			} else {
 				alreadyTarget++
@@ -400,6 +505,7 @@ func (h *MetadataHandler) TranslateBatch(c *gin.Context) {
 				"type": "progress", "current": index + 1, "total": total, "percent": percent,
 				"status": "translated", "kind": "series", "seriesId": series.ID, "title": label,
 				"engine": string(result.Engine), "cached": result.Cached,
+				"fromValue": name, "toValue": translatedTitle, "libraryId": series.LibraryID,
 			})
 		}
 	}
@@ -474,12 +580,14 @@ func (h *MetadataHandler) TranslateBatch(c *gin.Context) {
 				"type": "progress", "current": index + 1, "total": total, "percent": percent,
 				"status": "translated", "kind": "group", "groupId": group.ID, "title": label,
 				"engine": string(result.Engine), "cached": result.Cached,
+				"fromValue": name, "toValue": translatedName,
 			})
 		}
 	}
 
 	sendSSE(gin.H{
 		"type":              "done",
+		"batchId":           batchID,
 		"total":             total,
 		"translated":        translated,
 		"skipped":           skipped,
@@ -522,11 +630,21 @@ func (h *MetadataHandler) Stats(c *gin.Context) {
 		return
 	}
 
-	total := len(allComics)
+	// 「跳过元数据刮削」的书库不计入待刮削统计，避免统计口径与批量任务不一致。
+	comicLibrary, _ := store.GetAllComicIDsAndLibraryIDs()
+	skipLibraries, _ := store.GetScrapeSkippedLibraryIDs()
+
+	total := 0
 	withMeta := 0
 	missing := 0
+	skippedByLibrary := 0
 
 	for _, comic := range allComics {
+		if skipLibraries[comicLibrary[comic.ID]] {
+			skippedByLibrary++
+			continue
+		}
+		total++
 		detail, _ := store.GetComicByID(comic.ID)
 		if detail != nil && detail.MetadataSource != "" {
 			withMeta++
@@ -536,8 +654,9 @@ func (h *MetadataHandler) Stats(c *gin.Context) {
 	}
 
 	c.JSON(200, gin.H{
-		"total":        total,
-		"withMetadata": withMeta,
-		"missing":      missing,
+		"total":            total,
+		"withMetadata":     withMeta,
+		"missing":          missing,
+		"skippedByLibrary": skippedByLibrary,
 	})
 }

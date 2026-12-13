@@ -786,6 +786,8 @@ func quickSyncDetailed() (added, removed int, addedIDs []string) {
 			}
 			return nil
 		})
+		// 入库书名繁简（任务1，独立全局开关，与扫描规则引擎无关）
+		ApplyTitleScriptToImports(toAdd)
 		for i := 0; i < len(toAdd); i += dbBatchSize {
 			end := i + dbBatchSize
 			if end > len(toAdd) {
@@ -1922,6 +1924,8 @@ func SyncLibraryByID(libraryID string) (added, removed int, err error) {
 		embeddedMeta := enrichNewImportsWithEmbeddedMetadata(toAdd, fileLibraryMap, func(string) []string {
 			return rootPaths
 		})
+		// 入库书名繁简（任务1，独立全局开关，与扫描规则引擎无关）
+		ApplyTitleScriptToImports(toAdd)
 		for i := 0; i < len(toAdd); i += dbBatchSize {
 			end := i + dbBatchSize
 			if end > len(toAdd) {
