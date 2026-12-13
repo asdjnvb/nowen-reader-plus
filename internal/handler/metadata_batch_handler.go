@@ -319,6 +319,16 @@ func (h *MetadataHandler) TranslateBatch(c *gin.Context) {
 	// 已经是目标语言而无需处理的条目单独计数，方便前端解释"为什么没变"
 	alreadyTarget := 0
 	noEngine := 0
+	// 浏览器断开（点「取消任务」）要尽快停下：否则整库上万条会在后台继续翻完并写库。
+	ctx := c.Request.Context()
+	cancelled := false
+	stopped := func() bool {
+		if ctx.Err() != nil {
+			cancelled = true
+			return true
+		}
+		return false
+	}
 
 	percentOf := func(index int) int {
 		if total <= 0 {
@@ -333,6 +343,9 @@ func (h *MetadataHandler) TranslateBatch(c *gin.Context) {
 
 	if hasComicFields {
 		for i, comic := range allComics {
+			if stopped() {
+				break
+			}
 			percent := percentOf(i)
 			label := comic.Title
 			if label == "" {
@@ -431,6 +444,9 @@ func (h *MetadataHandler) TranslateBatch(c *gin.Context) {
 
 	if selected["series"] {
 		for si, series := range allSeries {
+			if stopped() {
+				break
+			}
 			index := comicCount + si
 			percent := percentOf(index)
 			label := series.Title
@@ -512,6 +528,9 @@ func (h *MetadataHandler) TranslateBatch(c *gin.Context) {
 
 	if selected["collection"] {
 		for gi, group := range allGroups {
+			if stopped() {
+				break
+			}
 			index := comicCount + seriesCount + gi
 			percent := percentOf(index)
 			label := group.Name
@@ -594,6 +613,7 @@ func (h *MetadataHandler) TranslateBatch(c *gin.Context) {
 		"failed":            failed,
 		"alreadyTarget":     alreadyTarget,
 		"engineUnavailable": noEngine,
+		"cancelled":         cancelled,
 		"percent":           100,
 	})
 }

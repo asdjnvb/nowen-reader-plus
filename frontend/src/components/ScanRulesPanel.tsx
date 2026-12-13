@@ -359,6 +359,21 @@ export function ScanRulesPanel() {
   const save = async () => {
     setSaving(true);
     setMessage(null);
+    // 先本地拦一遍非法正则：这类配置一旦存进去，跑规则时整库书名会被改坏。
+    // 注意 JS 与 Go 的正则语法不完全一致，最终以后端校验为准。
+    for (const [label, pattern] of [
+      ["前缀正则", rules.naming.stripPrefixRegex],
+      ["后缀正则", rules.naming.stripSuffixRegex],
+    ] as [string, string][]) {
+      if (!pattern || !pattern.trim()) continue;
+      try {
+        new RegExp(pattern);
+      } catch (e) {
+        setMessage({ type: "error", text: `${label}无效：${(e as Error).message}` });
+        setSaving(false);
+        return;
+      }
+    }
     try {
       const res = await fetch(apiPath("/api/scan-rules"), {
         method: "PUT",
@@ -366,7 +381,11 @@ export function ScanRulesPanel() {
         credentials: "include",
         body: JSON.stringify(rules),
       });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      if (!res.ok) {
+        // 后端会拦下非法的命名正则，直接把原因显示出来，避免用户以为"存上了其实没有"
+        const data = await res.json().catch(() => null);
+        throw new Error(data?.error || `HTTP ${res.status}`);
+      }
       const data = await res.json();
       if (data?.rules) setRules(normalizeRules(data.rules));
       setMessage({ type: "success", text: "已保存" });

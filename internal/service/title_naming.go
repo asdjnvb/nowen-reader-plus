@@ -32,21 +32,28 @@ func CleanTitleByNamingRule(filename string, rule *model.LibraryNamingRule) stri
 		base = strings.TrimSuffix(base, ext)
 	}
 
-	apply := func(pattern, s string) string {
+	// apply 返回 (结果, 是否成功)。正则非法时 ok=false，调用方直接放弃这本，
+	// 绝不能用「没清洗过的原串」继续改名——那会把整库书名写成文件名。
+	apply := func(pattern, s string) (string, bool) {
 		pattern = strings.TrimSpace(pattern)
 		if pattern == "" {
-			return s
+			return s, true
 		}
 		re, err := regexp.Compile(pattern)
 		if err != nil {
 			log.Printf("[title-naming] invalid regex %q: %v", pattern, err)
-			return s
+			return "", false
 		}
-		return re.ReplaceAllString(s, "")
+		return re.ReplaceAllString(s, ""), true
 	}
 
-	base = apply(rule.StripPrefixRegex, base)
-	base = apply(rule.StripSuffixRegex, base)
+	var ok bool
+	if base, ok = apply(rule.StripPrefixRegex, base); !ok {
+		return ""
+	}
+	if base, ok = apply(rule.StripSuffixRegex, base); !ok {
+		return ""
+	}
 
 	// 折叠多余空白（含全角空格）
 	base = strings.TrimSpace(strings.Join(strings.Fields(strings.ReplaceAll(base, "\u3000", " ")), " "))

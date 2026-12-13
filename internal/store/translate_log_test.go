@@ -51,6 +51,15 @@ func TestMetadataTranslateLogInsertListFilterClear(t *testing.T) {
 		t.Fatalf("count failed: n=%d err=%v", n, err)
 	}
 
+	// 统计条跟随批次/类型筛选，但状态计数不被 status 筛选清零
+	scoped, err := GetMetadataTranslateLogStatsFiltered(TranslateLogQuery{BatchID: "b1", Status: "failed"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if scoped.Total != 2 || scoped.Translated != 1 || scoped.Failed != 1 || scoped.Skipped != 0 {
+		t.Fatalf("scoped stats should ignore status filter: %+v", scoped)
+	}
+
 	// 清指定批次
 	if err := ClearMetadataTranslateLogs("b1"); err != nil {
 		t.Fatal(err)

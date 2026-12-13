@@ -48,13 +48,14 @@ func TestCleanTitleByNamingRule(t *testing.T) {
 			want:     "",
 		},
 		{
-			name:     "invalid regex keeps original",
+			// 非法正则改为整本跳过：绝不能拿"没清洗的原串"去改名。
+			name:     "invalid regex skips instead of using raw name",
 			filename: "[作者]作品.cbz",
 			rule: &model.LibraryNamingRule{
 				Enabled:          true,
 				StripPrefixRegex: `[`,
 			},
-			want: "[作者]作品",
+			want: "",
 		},
 		{
 			name:     "empty result returns empty",
@@ -113,6 +114,12 @@ func TestEffectiveNamingRule(t *testing.T) {
 	if fallback == nil || fallback.StripPrefixRegex != `legacy-prefix` || fallback.StripSuffixRegex != `legacy-suffix` {
 		t.Errorf("empty global regex should fall back to library legacy regex, got %+v", fallback)
 	}
+
+	// 用户保存过配置后清空正则 = 主动不清洗，不能再回退历史值。
+	cleared := effectiveNamingRule(lib, &config.NamingRuleConfig{Enabled: true, Configured: true})
+	if cleared == nil || cleared.StripPrefixRegex != "" || cleared.StripSuffixRegex != "" {
+		t.Errorf("cleared global regex must not fall back, got %+v", cleared)
+	}
 }
 
 func TestTranslateTitleToChinese_AlreadyChinese(t *testing.T) {
@@ -152,6 +159,7 @@ func TestRunNamingRuleAction_RenamesPersisted(t *testing.T) {
 		Enabled:          true,
 		StripPrefixRegex: `^\[[^\]]*\]\s*`,
 		StripSuffixRegex: `\s*\[[^\]]+\].*$`,
+		Configured:       true,
 	}
 	renamed, skipped, failed := runNamingRuleAction("batch-test", []string{"cn1"}, naming, false)
 	if renamed != 1 || skipped != 0 || failed != 0 {

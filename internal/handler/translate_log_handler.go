@@ -25,7 +25,8 @@ func (h *MetadataHandler) TranslateLogs(c *gin.Context) {
 		return
 	}
 	total, _ := store.CountMetadataTranslateLogs(q)
-	stats, _ := store.GetMetadataTranslateLogStats()
+	// 统计条跟随批次/类型筛选，但各状态计数始终完整（不随 status 筛选归零）。
+	stats, _ := store.GetMetadataTranslateLogStatsFiltered(q)
 	c.JSON(200, gin.H{
 		"logs":  logs,
 		"total": total,

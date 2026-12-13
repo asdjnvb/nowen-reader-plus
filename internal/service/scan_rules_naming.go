@@ -26,11 +26,16 @@ func effectiveNamingRule(libRule *model.LibraryNamingRule, global *config.Naming
 		StripSuffixRegex: strings.TrimSpace(global.StripSuffixRegex),
 		TranslateTitle:   global.TranslateTitle,
 	}
-	if rule.StripPrefixRegex == "" {
-		rule.StripPrefixRegex = strings.TrimSpace(libRule.StripPrefixRegex)
-	}
-	if rule.StripSuffixRegex == "" {
-		rule.StripSuffixRegex = strings.TrimSpace(libRule.StripSuffixRegex)
+	// 仅在「全局配置从没在界面上保存过」且对应全局正则仍为空时，回退书库历史正则
+	// （旧版本按书库维护）。用户保存过之后全局就是权威：清空表示不清洗，
+	// 不能再被历史值盖回来。
+	if !global.Configured {
+		if rule.StripPrefixRegex == "" {
+			rule.StripPrefixRegex = strings.TrimSpace(libRule.StripPrefixRegex)
+		}
+		if rule.StripSuffixRegex == "" {
+			rule.StripSuffixRegex = strings.TrimSpace(libRule.StripSuffixRegex)
+		}
 	}
 	return rule
 }
@@ -82,7 +87,7 @@ func runNamingRuleAction(batchID string, ids []string, naming *config.NamingRule
 			skipped++
 			_ = store.InsertScanRuleOpLog(store.ScanRuleOpLog{
 				BatchID: batchID, ComicID: id, Action: "title_naming", Status: "skipped",
-				Message: "clean title is empty",
+				Message: "clean title empty (no name left, or naming regex invalid)",
 			})
 			continue
 		}

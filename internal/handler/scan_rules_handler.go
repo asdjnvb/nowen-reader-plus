@@ -1,7 +1,10 @@
 package handler
 
 import (
+	"fmt"
 	"net/http"
+	"regexp"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/nowen-reader/nowen-reader/internal/config"
@@ -38,6 +41,15 @@ func (h *ScanRulesHandler) Update(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid request body"})
 		return
 	}
+	// 命名规则的正则必须能在保存时就拦住：非法正则一旦入库，跑规则时整库书名会被写坏。
+	if msg := validateNamingRegex(body.Naming); msg != "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": msg})
+		return
+	}
+	if body.Naming != nil {
+		// 只要是从界面保存过，就以界面值为准（允许用户把正则清空表示"不清洗"）。
+		body.Naming.Configured = true
+	}
 	current := config.GetSiteConfig()
 	current.ScanRules = &body
 	if err := config.SaveSiteConfig(&current); err != nil {
@@ -48,6 +60,26 @@ func (h *ScanRulesHandler) Update(c *gin.Context) {
 		"success": true,
 		"rules":   current.ResolvedScanRules(),
 	})
+}
+
+// validateNamingRegex 校验命名规则里的两个正则，返回中文错误信息（空串表示通过）。
+func validateNamingRegex(n *config.NamingRuleConfig) string {
+	if n == nil {
+		return ""
+	}
+	for _, item := range []struct{ label, pattern string }{
+		{"前缀正则", n.StripPrefixRegex},
+		{"后缀正则", n.StripSuffixRegex},
+	} {
+		p := strings.TrimSpace(item.pattern)
+		if p == "" {
+			continue
+		}
+		if _, err := regexp.Compile(p); err != nil {
+			return fmt.Sprintf("%s无效，请检查括号与转义：%v", item.label, err)
+		}
+	}
+	return ""
 }
 
 // POST /api/scan-rules/apply — 手动触发规则引擎。

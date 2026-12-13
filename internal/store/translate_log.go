@@ -47,6 +47,30 @@ type TranslateLogQuery struct {
 	Offset     int
 }
 
+// translateLogWhere 生成筛选条件。includeStatus=false 时忽略状态相关条件，
+// 用于"统计条跟随筛选"：按批次/类型过滤，但状态计数仍按各自的 status 分组。
+func translateLogWhere(q TranslateLogQuery, includeStatus bool) (string, []interface{}) {
+	where := []string{"1=1"}
+	args := []interface{}{}
+	if strings.TrimSpace(q.BatchID) != "" {
+		where = append(where, `"batchId" = ?`)
+		args = append(args, q.BatchID)
+	}
+	if includeStatus {
+		if q.FailedOnly {
+			where = append(where, `"status" = 'failed'`)
+		} else if s := strings.TrimSpace(q.Status); s != "" {
+			where = append(where, `"status" = ?`)
+			args = append(args, s)
+		}
+	}
+	if k := strings.TrimSpace(q.Kind); k != "" {
+		where = append(where, `"kind" = ?`)
+		args = append(args, k)
+	}
+	return strings.Join(where, " AND "), args
+}
+
 // ListMetadataTranslateLogs 按条件查询翻译记录（按 id 倒序）。
 func ListMetadataTranslateLogs(q TranslateLogQuery) ([]MetadataTranslateLog, error) {
 	if db == nil {
@@ -59,26 +83,11 @@ func ListMetadataTranslateLogs(q TranslateLogQuery) ([]MetadataTranslateLog, err
 	if limit > 500 {
 		limit = 500
 	}
-	where := []string{"1=1"}
-	args := []interface{}{}
-	if strings.TrimSpace(q.BatchID) != "" {
-		where = append(where, `"batchId" = ?`)
-		args = append(args, q.BatchID)
-	}
-	if q.FailedOnly {
-		where = append(where, `"status" = 'failed'`)
-	} else if s := strings.TrimSpace(q.Status); s != "" {
-		where = append(where, `"status" = ?`)
-		args = append(args, s)
-	}
-	if k := strings.TrimSpace(q.Kind); k != "" {
-		where = append(where, `"kind" = ?`)
-		args = append(args, k)
-	}
+	cond, args := translateLogWhere(q, true)
 	args = append(args, limit, q.Offset)
 	rows, err := db.Query(
 		`SELECT "id","batchId","kind","targetId","title","status","reason","fromValue","toValue","engine","libraryId","createdAt"
-		 FROM "MetadataTranslateLog" WHERE `+strings.Join(where, " AND ")+
+		 FROM "MetadataTranslateLog" WHERE `+cond+
 			` ORDER BY "id" DESC LIMIT ? OFFSET ?`, args...)
 	if err != nil {
 		return nil, err
@@ -101,24 +110,9 @@ func CountMetadataTranslateLogs(q TranslateLogQuery) (int, error) {
 	if db == nil {
 		return 0, nil
 	}
-	where := []string{"1=1"}
-	args := []interface{}{}
-	if strings.TrimSpace(q.BatchID) != "" {
-		where = append(where, `"batchId" = ?`)
-		args = append(args, q.BatchID)
-	}
-	if q.FailedOnly {
-		where = append(where, `"status" = 'failed'`)
-	} else if s := strings.TrimSpace(q.Status); s != "" {
-		where = append(where, `"status" = ?`)
-		args = append(args, s)
-	}
-	if k := strings.TrimSpace(q.Kind); k != "" {
-		where = append(where, `"kind" = ?`)
-		args = append(args, k)
-	}
+	cond, args := translateLogWhere(q, true)
 	var n int
-	err := db.QueryRow(`SELECT COUNT(*) FROM "MetadataTranslateLog" WHERE `+strings.Join(where, " AND "), args...).Scan(&n)
+	err := db.QueryRow(`SELECT COUNT(*) FROM "MetadataTranslateLog" WHERE `+cond, args...).Scan(&n)
 	return n, err
 }
 
@@ -130,13 +124,20 @@ type TranslateLogStats struct {
 	Skipped    int `json:"skipped"`
 }
 
-// GetMetadataTranslateLogStats 返回各状态计数。
+// GetMetadataTranslateLogStats 返回全部记录的各状态计数。
 func GetMetadataTranslateLogStats() (TranslateLogStats, error) {
+	return GetMetadataTranslateLogStatsFiltered(TranslateLogQuery{})
+}
+
+// GetMetadataTranslateLogStatsFiltered 返回当前筛选范围（批次/类型）内的各状态计数。
+// 状态筛选条件会被忽略 —— 否则点"只看失败"后，成功数会变成 0，反而更难读。
+func GetMetadataTranslateLogStatsFiltered(q TranslateLogQuery) (TranslateLogStats, error) {
 	var s TranslateLogStats
 	if db == nil {
 		return s, nil
 	}
-	rows, err := db.Query(`SELECT "status", COUNT(*) FROM "MetadataTranslateLog" GROUP BY "status"`)
+	cond, args := translateLogWhere(q, false)
+	rows, err := db.Query(`SELECT "status", COUNT(*) FROM "MetadataTranslateLog" WHERE `+cond+` GROUP BY "status"`, args...)
 	if err != nil {
 		return s, err
 	}

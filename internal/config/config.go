@@ -138,6 +138,12 @@ type NamingRuleConfig struct {
 	StripPrefixRegex string `json:"stripPrefixRegex"`
 	StripSuffixRegex string `json:"stripSuffixRegex"`
 	TranslateTitle   bool   `json:"translateTitle,omitempty"`
+
+	// Configured 标记用户是否在界面上保存过这个分区。
+	// 老配置（只有 enabled / 整个 naming 段都不存在）为 false，此时才回填默认模板、
+	// 并允许回退书库历史正则；一旦用户保存过，正则字段就是权威值 ——
+	// 清空即表示「不清洗」，不能再被默认模板盖回去。
+	Configured bool `json:"configured,omitempty"`
 }
 
 // 本子命名模板默认值：删作者/社团前缀 + 删翻译/修正后缀。
@@ -196,9 +202,12 @@ func (c *SiteConfig) ResolvedScanRules() *ScanRulesConfig {
 	if r.Naming == nil {
 		r.Naming = &NamingRuleConfig{}
 	}
-	// 兼容旧配置（naming 里只有 enabled）：两个正则都为空时补默认模板。
-	// 只清空其中一个仍可生效，便于用户自定义单侧规则。
-	if strings.TrimSpace(r.Naming.StripPrefixRegex) == "" && strings.TrimSpace(r.Naming.StripSuffixRegex) == "" {
+	// 只有「从没在界面上保存过」的旧配置才补默认模板。
+	// 保存过（Configured=true）则原样返回：两个正则都空表示用户主动关掉了清洗，
+	// 这里若再回填，用户就永远清不空了。
+	if !r.Naming.Configured &&
+		strings.TrimSpace(r.Naming.StripPrefixRegex) == "" &&
+		strings.TrimSpace(r.Naming.StripSuffixRegex) == "" {
 		r.Naming.StripPrefixRegex = DefaultNamingStripPrefixRegex
 		r.Naming.StripSuffixRegex = DefaultNamingStripSuffixRegex
 	}

@@ -224,6 +224,7 @@ func TestExtraComicsDirsDedup(t *testing.T) {
 }
 
 func TestResolvedScanRulesNamingDefaults(t *testing.T) {
+	// 旧配置（没有 configured 标记）：补默认模板。
 	cfg := &SiteConfig{ScanRules: &ScanRulesConfig{
 		Naming: &NamingRuleConfig{Enabled: true},
 	}}
@@ -240,5 +241,22 @@ func TestResolvedScanRulesNamingDefaults(t *testing.T) {
 	rules = cfg.ResolvedScanRules()
 	if rules.Naming.StripPrefixRegex != "^custom" || rules.Naming.StripSuffixRegex != "" {
 		t.Errorf("custom regex changed unexpectedly: %+v", rules.Naming)
+	}
+
+	// 用户保存过并把两个正则都清空：表示"不清洗"，不能被默认模板盖回去。
+	cfg.ScanRules.Naming = &NamingRuleConfig{Enabled: true, Configured: true}
+	rules = cfg.ResolvedScanRules()
+	if rules.Naming.StripPrefixRegex != "" || rules.Naming.StripSuffixRegex != "" {
+		t.Errorf("cleared regex must stay empty after user save: %+v", rules.Naming)
+	}
+
+	// naming 段整体缺失（更老的配置）同样补默认模板。
+	cfg.ScanRules.Naming = nil
+	rules = cfg.ResolvedScanRules()
+	if rules.Naming.StripPrefixRegex != DefaultNamingStripPrefixRegex {
+		t.Errorf("nil naming should fall back to default template: %+v", rules.Naming)
+	}
+	if rules.Naming.Configured {
+		t.Error("defaulted naming must not be marked as configured")
 	}
 }

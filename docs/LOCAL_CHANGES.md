@@ -549,3 +549,13 @@ ca36706 feat: 在线书源、元数据点击跳转、刮削增强与系列信息
 - 文件：`frontend/src/app/comic/[id]/page.tsx`。验证：前端构建通过，重启后浏览器实测铅笔常显、点击进入编辑态、Esc 正常退出且未改动标题。
 - **换行对齐修正**：标题容器原为 `flex items-center`，书名折成两行时铅笔会掉到两行中线（贴在两行之间），观感错位。改为 `flex items-start`，按钮加 `mt-0.5` 与首行视觉居中对齐；单行标题（2xl/3xl 行高 32/36px 对 32px 按钮）与两行标题均正确对齐。实测长标题「你拿C级魅魔当自慰时的施法素材这件事我会替你保密的」两行时铅笔在首行右侧。
 
+### 10. 自审修复：非法正则会毁书名 / 清空正则无效 / 翻译记录交互（2026-12-14 增补七）
+
+- **P0 非法正则不再改名**：`CleanTitleByNamingRule` 里正则编译失败原先 `return s`（返回未清洗的原串），执行链会把它当清洗结果写库，整库书名会变成「`[作者] 作品 [漢化]`」这种文件名形态。改为编译失败返回空串让调用方跳过该书，并把 OpLog 文案改为 `clean title empty (no name left, or naming regex invalid)`。
+- **P0 保存时校验正则**：`PUT /api/scan-rules` 新增 `validateNamingRegex`，前缀/后缀任一条编译失败直接 400（`前缀正则无效，请检查括号与转义：...`）；前端保存前先用 `new RegExp` 粗筛一遍并把后端 `error` 文案显示出来，避免「存了但其实没存」。
+- **P1 清空正则真的能清空**：`NamingRuleConfig` 新增 `Configured`（只有界面保存过才为 true）。`ResolvedScanRules` 只在 `!Configured` 且两条都空时回填默认模板；`effectiveNamingRule` 的书库历史正则回退同样只在 `!Configured` 下生效。语义变为：**保存过的配置即权威，清空=不清洗**；老配置（`naming` 段缺失或只有 `enabled`）仍自动补默认模板，不失效。
+- **翻译记录统计跟随筛选**：`GetMetadataTranslateLogStatsFiltered` 复用列表的 where 条件（忽略 status），批次/类型筛选时统计条随之变化，点「只看失败」不会再让成功数显示 0；`/api/metadata/translate-logs` 改用该函数。
+- **清空加二次确认**：设置页批量翻译的记录列表「清空全部 / 清空该批次」弹 `window.confirm`，文案带目标范围与「不可恢复」。
+- **取消任务真的会停**：`TranslateBatch` 的三段循环（作品/系列/合集）每轮检查 `c.Request.Context().Err()`，浏览器断开即停止翻译、不再继续写库，`done` 事件新增 `cancelled`；前端取消后显示「已取消本次任务，后台停止继续翻译」。
+- 主要文件：`internal/service/title_naming.go`、`service/scan_rules_naming.go`、`handler/scan_rules_handler.go`、`config/config.go`、`store/translate_log.go`、`handler/translate_log_handler.go`、`handler/metadata_batch_handler.go`、`frontend/src/components/ScanRulesPanel.tsx`、`components/MetadataTranslationTool.tsx`；新增测试 `handler/scan_rules_naming_validate_test.go`，并更新 `config_test.go`、`title_naming_test.go`、`translate_log_test.go`。
+- 验证：`go build ./...` 通过；`go test ./internal/config ./internal/service ./internal/store ./internal/handler` 全部通过；前端 `tsc --noEmit` 无错、`npm run build:all` 通过；重启 5080 后 health 200、前端产物哈希与构建一致（`assets/index-CG1Ft29p.js`）。

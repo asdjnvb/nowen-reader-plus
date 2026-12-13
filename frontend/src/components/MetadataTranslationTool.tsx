@@ -41,6 +41,7 @@ interface TranslationProgress {
   alreadyTarget?: number;
   engineUnavailable?: number;
   batchId?: string;
+  cancelled?: boolean;
   reason?: string;
 }
 
@@ -85,6 +86,7 @@ export default function MetadataTranslationTool({ onComplete }: { onComplete?: (
   const [running, setRunning] = useState(false);
   const [progress, setProgress] = useState<TranslationProgress | null>(null);
   const [done, setDone] = useState<TranslationProgress | null>(null);
+  const [cancelled, setCancelled] = useState(false);
   const [error, setError] = useState("");
   const abortRef = useRef<AbortController | null>(null);
 
@@ -133,6 +135,7 @@ export default function MetadataTranslationTool({ onComplete }: { onComplete?: (
     setRunning(true);
     setProgress(null);
     setDone(null);
+    setCancelled(false);
     setError("");
     const abort = new AbortController();
     abortRef.current = abort;
@@ -177,7 +180,15 @@ export default function MetadataTranslationTool({ onComplete }: { onComplete?: (
       setLogBatch("");
       await loadLogs("", "");
     } catch (err) {
-      if ((err as Error).name !== "AbortError") setError(err instanceof Error ? err.message : "翻译失败");
+      if ((err as Error).name === "AbortError") {
+        // 主动取消：服务端收到断开后会停在当前条目，已完成部分已落库并记入记录
+        setCancelled(true);
+      } else {
+        setError(err instanceof Error ? err.message : "翻译失败");
+      }
+      setLogStatus("");
+      setLogBatch("");
+      await loadLogs("", "");
     } finally {
       setRunning(false);
       abortRef.current = null;
@@ -193,6 +204,8 @@ export default function MetadataTranslationTool({ onComplete }: { onComplete?: (
   };
 
   const clearLogs = async () => {
+    const target = logBatch ? `批次「${logBatch}」` : "全部";
+    if (!window.confirm(`确定清空${target}翻译记录吗？此操作不可恢复。`)) return;
     try {
       const params = new URLSearchParams();
       if (logBatch) params.set("batchId", logBatch);
@@ -317,6 +330,12 @@ export default function MetadataTranslationTool({ onComplete }: { onComplete?: (
         </div>
       )}
 
+      {cancelled && !running && (
+        <div className="rounded-lg border border-border bg-card p-3 text-xs leading-5 text-muted">
+          已取消本次任务，后台停止继续翻译；已完成的部分已写入数据库并记入下方记录。
+        </div>
+      )}
+
       {error && (
         <div className="flex items-start gap-2 rounded-lg border border-red-500/30 bg-red-500/5 p-3 text-sm text-red-500">
           <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />{error}
@@ -336,7 +355,9 @@ export default function MetadataTranslationTool({ onComplete }: { onComplete?: (
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <h3 className="text-sm font-semibold text-foreground">翻译记录</h3>
-            <span className="rounded-full bg-card-hover px-2 py-0.5 text-[11px] text-muted">共 {logStats.total} 条 · 成功 {logStats.translated} / 失败 {logStats.failed} / 跳过 {logStats.skipped}</span>
+            <span className="rounded-full bg-card-hover px-2 py-0.5 text-[11px] text-muted">
+              共 {logStats.total} 条{logBatch ? "（当前批次）" : ""} · 成功 {logStats.translated} / 失败 {logStats.failed} / 跳过 {logStats.skipped}
+            </span>
           </div>
           <div className="flex items-center gap-2">
             <button type="button" onClick={() => loadLogs(logStatus, logBatch)} className="inline-flex min-h-8 items-center gap-1.5 rounded-lg border border-border px-2.5 text-xs text-muted hover:text-foreground"><RotateCcw className="h-3.5 w-3.5" />刷新</button>
