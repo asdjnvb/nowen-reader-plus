@@ -79,6 +79,8 @@ export interface MetadataStats {
   total: number;
   withMetadata: number;
   missing: number;
+  /** 因所在书库设置「跳过元数据刮削」而被排除的条目数。 */
+  skippedByLibrary?: number;
 }
 
 export type BatchMode = "standard";

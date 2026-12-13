@@ -7,7 +7,6 @@ import {
   Plus,
   Trash2,
   Edit,
-  Save,
   X,
   Check,
   AlertTriangle,
@@ -30,22 +29,16 @@ import {
 import { useAuth } from "@/lib/auth-context";
 import {
   fetchLibraries,
-  createLibrary,
   updateLibrary,
   deleteLibrary,
   previewLibraryOwnership,
   reconcileLibraryOwnership,
-  previewLibrarySeriesLayout,
   scanLibrary,
-  LibraryApiError,
   type Library as LibraryType,
-  type LibraryLayout,
   type LibraryOwnershipPreview,
-  type SeriesLayoutPreview,
-  type SeriesLayoutLockConflict,
 } from "@/api/libraries";
-import { FolderBrowser } from "@/components/FolderBrowser";
 import { LibraryOrderCard } from "@/components/LibraryOrderCard";
+import { LibraryFormDialog } from "@/components/library-form/LibraryFormDialog";
 
 type NormalizedStatus = "scan-on" | "scan-off" | "access-public" | "access-private" | "last-scanned" | "last-unscanned" | "enabled" | "disabled";
 
@@ -158,295 +151,6 @@ function useTypePalette(type: string) {
   return typePalette[key];
 }
 
-const SERIES_DEPTH_OPTIONS = [1, 2, 3, 4, 5, 6, 7, 8] as const;
-
-function getSeriesDepthOptionLabel(depth: number): string {
-  if (depth === 1) return "1（默认：作品名 / 章节文件）";
-  if (depth === 2) return "2（单层分类：分类目录 / 作品名 / 章节文件）";
-  return `${depth}（${depth - 1} 层分类 / 作品名 / 章节文件）`;
-}
-
-function getSeriesDepthExample(depth: number): { path: string; hint: string } {
-  if (depth <= 1) {
-    return {
-      path: "<书库根目录> / 作品名 / 第01话.cbz",
-      hint: "同作品目录下至少 2 个可读文件（或章节目录）聚合为一部作品；单个文件保持独立条目。",
-    };
-  }
-  if (depth === 2) {
-    return {
-      path: "<书库根目录> / 分类目录（如：韩漫） / 作品名 / 第01话.cbz",
-      hint: "第 1 层作为“目录分类”导航，第 2 层作为作品目录（即使只有 1 话也生成作品）；浅于第 2 层的文件保持独立可读。",
-    };
-  }
-  const categories = Array.from({ length: depth - 1 }, (_, idx) => `分类${idx + 1}`).join(" / ");
-  return {
-    path: `<书库根目录> / ${categories} / 作品名 / 第01话.cbz`,
-    hint: `前 ${depth - 1} 层作为“目录分类”逐层导航，第 ${depth} 层作为作品目录（支持单章节作品）；路径层数不足的文件保持独立可读。`,
-  };
-}
-
-const LIBRARY_LAYOUT_OPTIONS: { value: LibraryLayout; label: string; hint: string }[] = [
-  {
-    value: "standard",
-    label: "标准目录（默认）",
-    hint: "递归扫描根目录下所有漫画文件，标题优先取包内元数据。",
-  },
-  {
-    value: "calibre",
-    label: "Calibre 漫画库",
-    hint: "按「作者 / 作品名 / 漫画文件」扫描，读取同目录 metadata.opf 与 cover.jpg。",
-  },
-];
-
-function LayoutSelector({
-  value,
-  onChange,
-}: {
-  value: LibraryLayout;
-  onChange: (value: LibraryLayout) => void;
-}) {
-  const option = LIBRARY_LAYOUT_OPTIONS.find((item) => item.value === value) ?? LIBRARY_LAYOUT_OPTIONS[0];
-  return (
-    <div className="space-y-2">
-      <label className="block text-sm font-medium text-muted">目录布局</label>
-      <select
-        value={value}
-        onChange={(e) => onChange(e.target.value as LibraryLayout)}
-        className="w-full rounded-xl border border-border bg-card px-3 py-2.5 text-sm text-foreground shadow-sm focus:border-accent/50 focus:outline-none focus:ring-2 focus:ring-accent/20"
-      >
-        {LIBRARY_LAYOUT_OPTIONS.map((item) => (
-          <option key={item.value} value={item.value}>
-            {item.label}
-          </option>
-        ))}
-      </select>
-      <p className="text-xs leading-relaxed text-muted">{option.hint}</p>
-    </div>
-  );
-}
-
-function ToggleOption({
-  checked,
-  onChange,
-  label,
-}: {
-  checked: boolean;
-  onChange: (checked: boolean) => void;
-  label: string;
-}) {
-  return (
-    <label className="flex cursor-pointer select-none items-center gap-2 text-sm text-foreground">
-      <input
-        type="checkbox"
-        className="h-4 w-4 rounded border-border text-accent focus:ring-accent"
-        checked={checked}
-        onChange={(e) => onChange(e.target.checked)}
-      />
-      {label}
-    </label>
-  );
-}
-
-function SeriesDepthSelector({
-  libraryType,
-  value,
-  onChange,
-}: {
-  libraryType: "comic" | "novel" | "mixed";
-  value: number;
-  onChange: (depth: number) => void;
-}) {
-  if (libraryType !== "comic") {
-    return null;
-  }
-  const example = getSeriesDepthExample(value);
-  return (
-    <div className="space-y-2">
-      <label className="block text-sm font-medium text-muted">作品目录深度</label>
-      <select
-        value={value}
-        onChange={(e) => onChange(Number(e.target.value))}
-        className="w-full rounded-xl border border-border bg-card px-3 py-2.5 text-sm text-foreground shadow-sm focus:border-accent/50 focus:outline-none focus:ring-2 focus:ring-accent/20"
-      >
-        {SERIES_DEPTH_OPTIONS.map((d) => (
-          <option key={d} value={d}>
-            {getSeriesDepthOptionLabel(d)}
-          </option>
-        ))}
-      </select>
-      <p className="text-xs leading-relaxed text-muted">
-        示例 <span className="font-mono text-foreground/80">{example.path}</span>
-      </p>
-    </div>
-  );
-}
-
-function SeriesLayoutPreviewCard({
-  preview,
-  loading,
-  error,
-  overrideLockConflicts,
-  onRetry,
-}: {
-  preview: SeriesLayoutPreview | null;
-  loading: boolean;
-  error: string;
-  overrideLockConflicts?: SeriesLayoutLockConflict[];
-  onRetry: () => void;
-}) {
-  if (loading) {
-    return (
-      <div className="mt-4 flex items-center gap-2 rounded-2xl border border-border/70 bg-background/60 p-4 text-sm text-muted">
-        <RefreshCw className="h-4 w-4 animate-spin text-accent" />
-        正在计算作品目录深度变更预览...
-      </div>
-    );
-  }
-  if (error) {
-    return (
-      <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-rose-500/25 bg-rose-500/10 p-4 text-sm text-rose-600 dark:text-rose-400">
-        <div className="flex items-center gap-2">
-          <AlertTriangle className="h-4 w-4 shrink-0" />
-          <span>预览加载失败：{error}</span>
-        </div>
-        <InlineButton variant="ghost" type="button" onClick={onRetry}>
-          <RefreshCw className="h-3.5 w-3.5" /> 重试预览
-        </InlineButton>
-      </div>
-    );
-  }
-  if (!preview) return null;
-
-  const lockConflicts =
-    overrideLockConflicts && overrideLockConflicts.length > 0
-      ? overrideLockConflicts
-      : preview.lockConflicts || [];
-
-  return (
-    <div className="mt-4 space-y-3 rounded-2xl border border-accent/25 bg-accent/5 p-4 text-xs">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2 text-sm font-semibold text-foreground">
-          <Layers className="h-4 w-4 text-accent" />
-          深度变更预览（{preview.currentSeriesDepth} → {preview.targetSeriesDepth}）
-        </div>
-        <span className="text-[11px] text-muted">
-          扫描文件 {preview.totalComicFiles} · 保存时自动创建可恢复快照
-        </span>
-      </div>
-
-      <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-        <div className="rounded-xl border border-border/50 bg-card/80 p-2.5">
-          <div className="text-muted">聚合作品数</div>
-          <div className="mt-0.5 text-sm font-semibold text-foreground">
-            {preview.oldSeriesCount} → {preview.newSeriesCount}
-          </div>
-          <div className="text-[11px] text-muted">
-            书架总项 {preview.oldShelfCount} → {preview.newShelfCount}
-          </div>
-        </div>
-        <div className="rounded-xl border border-border/50 bg-card/80 p-2.5">
-          <div className="text-muted">单章节作品 / 浅层文件</div>
-          <div className="mt-0.5 text-sm font-semibold text-foreground">
-            {preview.singleChapterSeriesCount} / {preview.shallowStandaloneCount}
-          </div>
-          <div className="text-[11px] text-muted">浅层文件保持独立可读</div>
-        </div>
-        <div className="rounded-xl border border-border/50 bg-card/80 p-2.5">
-          <div className="text-muted">身份保留 / 历史恢复</div>
-          <div className="mt-0.5 text-sm font-semibold text-foreground">
-            {preview.matchedSeriesCount} / {preview.restoredFromHistoryCount}
-          </div>
-          <div className="text-[11px] text-muted">新建作品 {preview.createdSeriesCount}</div>
-        </div>
-        <div className="rounded-xl border border-border/50 bg-card/80 p-2.5">
-          <div className="text-muted">归档旧系列</div>
-          <div className="mt-0.5 text-sm font-semibold text-foreground">
-            {preview.archivedSeriesCount}
-          </div>
-          <div className="text-[11px] text-muted">
-            含人工信息 {preview.archivedWithMetadataCount} 项
-          </div>
-        </div>
-      </div>
-
-      {preview.warnings && preview.warnings.length > 0 && (
-        <div className="rounded-xl border border-amber-500/25 bg-amber-500/10 px-3 py-2 text-amber-700 dark:text-amber-300">
-          {preview.warnings.map((warning, idx) => (
-            <div key={idx} className="flex items-start gap-1.5">
-              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-              <span>{warning}</span>
-            </div>
-          ))}
-        </div>
-      )}
-
-      {lockConflicts.length > 0 && (
-        <div className="space-y-1.5 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2.5 text-rose-600 dark:text-rose-400">
-          <div className="flex items-center gap-1.5 font-semibold">
-            <Lock className="h-3.5 w-3.5 shrink-0" />
-            存在 {lockConflicts.length} 个人工结构锁冲突，需先解锁对应作品/分季后再调整深度：
-          </div>
-          <ul className="space-y-1 pl-5 list-disc">
-            {lockConflicts.slice(0, 6).map((conflict, idx) => (
-              <li key={`${conflict.seriesId}-${conflict.sectionId || idx}`}>
-                <span className="font-medium">{conflict.title}</span>
-                {conflict.rootRelativePath ? `（${conflict.rootRelativePath}）` : ""}：{conflict.reason}
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
-
-      {(preview.samples.works.length > 0 ||
-        preview.samples.archivedSeries.length > 0 ||
-        preview.samples.shallowItems.length > 0) && (
-        <div className="grid grid-cols-1 gap-2.5 md:grid-cols-3">
-          {preview.samples.works.length > 0 && (
-            <div className="rounded-xl border border-border/50 bg-card/70 p-2.5">
-              <div className="font-medium text-foreground">新作品示例</div>
-              <ul className="mt-1 space-y-1 text-muted">
-                {preview.samples.works.slice(0, 4).map((w) => (
-                  <li key={w.rootRelativePath} className="truncate" title={`${w.title} (${w.rootRelativePath})`}>
-                    <span className="text-foreground">{w.title}</span> · {w.itemCount} 项
-                    {w.sectionCount > 0 ? ` / ${w.sectionCount} 季` : ""}
-                    <span className="ml-1 opacity-75">({w.rootRelativePath})</span>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-          {preview.samples.archivedSeries.length > 0 && (
-            <div className="rounded-xl border border-border/50 bg-card/70 p-2.5">
-              <div className="font-medium text-foreground">将归档的旧系列示例</div>
-              <ul className="mt-1 space-y-1 text-muted">
-                {preview.samples.archivedSeries.slice(0, 4).map((s) => (
-                  <li key={s.id} className="truncate" title={`${s.title} (${s.rootRelativePath})`}>
-                    <span className="text-foreground">{s.title}</span> · {s.itemCount} 项
-                    {s.hasManualMetadata ? " · 含元数据" : ""}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-          {preview.samples.shallowItems.length > 0 && (
-            <div className="rounded-xl border border-border/50 bg-card/70 p-2.5">
-              <div className="font-medium text-foreground">保持独立的浅层条目示例</div>
-              <ul className="mt-1 space-y-1 text-muted">
-                {preview.samples.shallowItems.slice(0, 4).map((item) => (
-                  <li key={item.comicId} className="truncate" title={item.relativePath}>
-                    {item.relativePath}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-        </div>
-      )}
-    </div>
-  );
-}
-
 export function LibraryManagementPanel() {
   const { user: currentUser } = useAuth();
   const [libraries, setLibraries] = useState<LibraryType[]>([]);
@@ -455,46 +159,17 @@ export function LibraryManagementPanel() {
   const [success, setSuccess] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
 
-  const [showCreateForm, setShowCreateForm] = useState(false);
-  const [newName, setNewName] = useState("");
-  const [newType, setNewType] = useState<"comic" | "novel" | "mixed">("comic");
-  const [newLayout, setNewLayout] = useState<LibraryLayout>("standard");
-  const [newLocked, setNewLocked] = useState(false);
-  const [newSeriesDepth, setNewSeriesDepth] = useState<number>(1);
-  const [newRootPaths, setNewRootPaths] = useState<string[]>([]);
-  const [creating, setCreating] = useState(false);
+  const [formOpen, setFormOpen] = useState(false);
+  const [formMode, setFormMode] = useState<"create" | "edit">("create");
+  const [editingLib, setEditingLib] = useState<LibraryType | null>(null);
 
-  const [editingId, setEditingId] = useState<string | null>(null);
-  const [editName, setEditName] = useState("");
-  const [editType, setEditType] = useState<"comic" | "novel" | "mixed">("comic");
-  const [editLayout, setEditLayout] = useState<LibraryLayout>("standard");
-  const [editLocked, setEditLocked] = useState(false);
-  const [editSeriesDepth, setEditSeriesDepth] = useState<number>(1);
-  const [editRootPaths, setEditRootPaths] = useState<string[]>([]);
-  const [editScanEnabled, setEditScanEnabled] = useState(true);
-  const [saving, setSaving] = useState(false);
   const [scanningId, setScanningId] = useState<string | null>(null);
-
-  const [layoutPreview, setLayoutPreview] = useState<SeriesLayoutPreview | null>(null);
-  const [layoutPreviewLoading, setLayoutPreviewLoading] = useState(false);
-  const [layoutPreviewError, setLayoutPreviewError] = useState("");
-  const [saveLockConflicts, setSaveLockConflicts] = useState<SeriesLayoutLockConflict[]>([]);
-  const [previewNonce, setPreviewNonce] = useState(0);
-
   const [deletingTarget, setDeletingTarget] = useState<LibraryType | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
   const [ownershipPreview, setOwnershipPreview] = useState<LibraryOwnershipPreview | null>(null);
   const [reconcilingOwnership, setReconcilingOwnership] = useState(false);
   const [rootOwnerSelections, setRootOwnerSelections] = useState<Record<string, string>>({});
-
-  const [browseOpen, setBrowseOpen] = useState(false);
-  const [browseTarget, setBrowseTarget] = useState<"create" | "edit">("create");
-
-  const [newDefaultAccess, setNewDefaultAccess] = useState<"public" | "private">("private");
-  const [newScanEnabled, setNewScanEnabled] = useState(true);
-  const [editDefaultAccess, setEditDefaultAccess] = useState<"public" | "private">("private");
-  const [editEnabledState, setEditEnabledState] = useState(true);
 
   const showMessage = useCallback((msg: string, isError = false) => {
     if (isError) {
@@ -542,53 +217,18 @@ export function LibraryManagementPanel() {
     return () => window.removeEventListener("click", close);
   }, [openMenuId]);
 
-  const editingLib = useMemo(
-    () => (editingId ? libraries.find((item) => item.id === editingId) || null : null),
-    [editingId, libraries]
-  );
+  const openCreateForm = () => {
+    setEditingLib(null);
+    setFormMode("create");
+    setFormOpen(true);
+  };
 
-  // 自动预览：仅在编辑已有漫画书库且目标深度与当前配置不同时请求预览
-  useEffect(() => {
-    if (!editingLib || editingLib.type !== "comic" || editType !== "comic") {
-      setLayoutPreview(null);
-      setLayoutPreviewLoading(false);
-      setLayoutPreviewError("");
-      setSaveLockConflicts([]);
-      return;
-    }
-    const currentDepth = editingLib.seriesDepth ?? 1;
-    if (editSeriesDepth === currentDepth) {
-      setLayoutPreview(null);
-      setLayoutPreviewLoading(false);
-      setLayoutPreviewError("");
-      setSaveLockConflicts([]);
-      return;
-    }
-
-    const controller = new AbortController();
-    setLayoutPreviewLoading(true);
-    setLayoutPreviewError("");
-    setSaveLockConflicts([]);
-
-    previewLibrarySeriesLayout(editingLib.id, editSeriesDepth, controller.signal)
-      .then((preview) => {
-        if (controller.signal.aborted) return;
-        setLayoutPreview(preview);
-      })
-      .catch((err) => {
-        if (controller.signal.aborted) return;
-        if (err instanceof Error && err.name === "AbortError") return;
-        setLayoutPreview(null);
-        setLayoutPreviewError(err instanceof Error ? err.message : "预览请求失败");
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) {
-          setLayoutPreviewLoading(false);
-        }
-      });
-
-    return () => controller.abort();
-  }, [editingLib, editType, editSeriesDepth, previewNonce]);
+  const openEditForm = (lib: LibraryType) => {
+    setOpenMenuId(null);
+    setEditingLib(lib);
+    setFormMode("edit");
+    setFormOpen(true);
+  };
 
   const filteredLibraries = useMemo(() => {
     if (!searchQuery.trim()) return libraries;
@@ -625,139 +265,6 @@ export function LibraryManagementPanel() {
       options: Array.from(options, ([id, name]) => ({ id, name })),
     }));
   }, [ownershipPreview]);
-
-  const handleCreate = async () => {
-    const validPaths = newRootPaths.filter(p => p.trim());
-    if (!newName.trim() || validPaths.length === 0) {
-      showMessage("名称和路径不能为空", true);
-      return;
-    }
-
-    setCreating(true);
-    try {
-      const lib = await createLibrary({
-        name: newName.trim(),
-        type: newType,
-        layout: newType === "comic" ? newLayout : "standard",
-        locked: newLocked,
-        seriesDepth: newType === "comic" && newLayout !== "calibre" ? newSeriesDepth : 1,
-        rootPaths: validPaths,
-        defaultAccess: newDefaultAccess,
-        scanEnabled: newScanEnabled,
-      });
-      showMessage("书库创建成功");
-      setShowCreateForm(false);
-      setNewName("");
-      setNewLayout("standard");
-      setNewLocked(false);
-      setNewSeriesDepth(1);
-      setNewRootPaths([]);
-      fetchLibraryList();
-      fetchOwnershipPreview();
-      // 创建后自动扫描
-      if (newScanEnabled && lib?.id) {
-        setScanningId(lib.id);
-        try {
-          const result = await scanLibrary(lib.id);
-          showMessage(`扫描完成，新增 ${result.added} 个内容，清理 ${result.removed} 个旧记录`);
-          fetchLibraryList();
-          fetchOwnershipPreview();
-        } catch (scanErr) {
-          showMessage(scanErr instanceof Error ? `扫描失败: ${scanErr.message}` : "自动扫描失败，请手动重试", true);
-        } finally {
-          setScanningId(null);
-        }
-      }
-    } catch (err) {
-      showMessage(err instanceof Error ? err.message : "创建失败", true);
-    } finally {
-      setCreating(false);
-    }
-  };
-
-  const startEdit = (lib: LibraryType) => {
-    setOpenMenuId(null);
-    setEditingId(lib.id);
-    setEditName(lib.name);
-    setEditType(lib.type);
-    setEditLayout(lib.layout === "calibre" ? "calibre" : "standard");
-    setEditLocked(lib.locked ?? false);
-    setEditSeriesDepth(lib.type === "comic" ? (lib.seriesDepth ?? 1) : 1);
-    // 优先使用 rootPaths，如果没有则使用 [rootPath]
-    setEditRootPaths(lib.rootPaths && lib.rootPaths.length > 0 ? lib.rootPaths : [lib.rootPath]);
-    setEditScanEnabled(lib.scanEnabled);
-    setEditDefaultAccess(lib.defaultAccess || "private");
-    setEditEnabledState(lib.enabled);
-    setLayoutPreview(null);
-    setLayoutPreviewError("");
-    setSaveLockConflicts([]);
-  };
-
-  const cancelEdit = () => {
-    setEditingId(null);
-    setLayoutPreview(null);
-    setLayoutPreviewError("");
-    setSaveLockConflicts([]);
-  };
-
-  const handleSave = async (id: string) => {
-    const validPaths = editRootPaths.filter(p => p.trim());
-    if (!editName.trim() || validPaths.length === 0) {
-      showMessage("名称和路径不能为空", true);
-      return;
-    }
-
-    const currentLib = libraries.find((item) => item.id === id);
-    const targetDepth = editType === "comic" && editLayout !== "calibre" ? editSeriesDepth : 1;
-    const currentDepth = currentLib?.seriesDepth ?? 1;
-    const isComicDepthChange =
-      currentLib?.type === "comic" && editType === "comic" && targetDepth !== currentDepth;
-
-    if (isComicDepthChange && (layoutPreview?.hasLockConflicts || saveLockConflicts.length > 0)) {
-      showMessage("存在人工结构锁冲突，请先解锁对应作品或分季后再保存深度变更", true);
-      return;
-    }
-
-    setSaving(true);
-    try {
-      await updateLibrary(id, {
-        name: editName.trim(),
-        type: editType,
-        layout: editType === "comic" ? editLayout : "standard",
-        locked: editLocked,
-        seriesDepth: targetDepth,
-        expectedSourceRevision: isComicDepthChange ? layoutPreview?.sourceRevision : undefined,
-        rootPaths: validPaths,
-        scanEnabled: editScanEnabled,
-        defaultAccess: editDefaultAccess,
-        enabled: editEnabledState,
-      });
-      showMessage(isComicDepthChange ? "书库及作品结构已原子更新，旧结构快照已归档" : "书库更新成功");
-      setEditingId(null);
-      setLayoutPreview(null);
-      setSaveLockConflicts([]);
-      fetchLibraryList();
-      fetchOwnershipPreview();
-    } catch (err) {
-      if (err instanceof LibraryApiError && err.status === 409) {
-        if (err.code === "SOURCE_REVISION_CONFLICT") {
-          setPreviewNonce((n) => n + 1);
-          showMessage("书库内容在预览后发生了变化，已自动刷新预览，请确认后再次保存", true);
-          return;
-        }
-        if (err.code === "MANUAL_LOCK_CONFLICT") {
-          if (err.lockConflicts?.length) {
-            setSaveLockConflicts(err.lockConflicts);
-          }
-          showMessage(err.message || "存在人工结构锁冲突，未修改原书库深度与结构", true);
-          return;
-        }
-      }
-      showMessage(err instanceof Error ? err.message : "更新失败", true);
-    } finally {
-      setSaving(false);
-    }
-  };
 
   const toggleEnabled = async (id: string, enabled: boolean) => {
     try {
@@ -907,7 +414,7 @@ export function LibraryManagementPanel() {
               <InlineButton variant="ghost" onClick={() => { fetchLibraryList(); fetchOwnershipPreview(); }}>
                 <RefreshCw className="h-4 w-4" /> 刷新
               </InlineButton>
-              <InlineButton variant="soft" onClick={() => setShowCreateForm(true)}>
+              <InlineButton variant="soft" onClick={openCreateForm}>
                 <Plus className="h-4 w-4" /> 创建书库
               </InlineButton>
             </div>
@@ -994,156 +501,6 @@ export function LibraryManagementPanel() {
         onError={(msg) => showMessage(msg, true)}
       />
 
-      {showCreateForm && (
-        <VaultCardShell active>
-          <div className="p-5 sm:p-6">
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <h3 className="text-lg font-semibold text-foreground">创建新书库</h3>
-                <p className="mt-1 text-sm text-muted">设置目录、扫描方式与访问范围。</p>
-              </div>
-              <button
-                type="button"
-                aria-label="关闭"
-                title="关闭"
-                onClick={() => setShowCreateForm(false)}
-                className="shrink-0 rounded-lg p-1.5 text-muted transition-colors hover:bg-card-hover hover:text-foreground"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            <div className="mt-5 space-y-5">
-              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-                <div>
-                  <label className="block text-sm font-medium text-muted">
-                    书库名称 <span className="text-rose-500">*</span>
-                  </label>
-                  <input
-                    type="text"
-                    value={newName}
-                    onChange={(e) => setNewName(e.target.value)}
-                    placeholder="例如：家庭漫画"
-                    className="mt-2 w-full rounded-xl border border-border bg-card px-3 py-2.5 text-sm text-foreground shadow-sm focus:border-accent/50 focus:outline-none focus:ring-2 focus:ring-accent/20"
-                  />
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-muted">书库类型</label>
-                  <select
-                    value={newType}
-                    onChange={(e) => {
-                      const nextType = e.target.value as "comic" | "novel" | "mixed";
-                      setNewType(nextType);
-                      if (nextType !== "comic") {
-                        setNewSeriesDepth(1);
-                        setNewLayout("standard");
-                      }
-                    }}
-                    className="mt-2 w-full rounded-xl border border-border bg-card px-3 py-2.5 text-sm text-foreground shadow-sm focus:border-accent/50 focus:outline-none focus:ring-2 focus:ring-accent/20"
-                  >
-                    <option value="comic">漫画</option>
-                    <option value="novel">小说</option>
-                    <option value="mixed">混合</option>
-                  </select>
-                </div>
-              </div>
-
-              <div>
-                <div className="flex flex-wrap items-center gap-3">
-                  <label className="block text-sm font-medium text-muted">
-                    根目录路径 <span className="text-rose-500">*</span>
-                  </label>
-                  <InlineButton variant="ghost" type="button" onClick={() => { setBrowseTarget("create"); setBrowseOpen(true); }}>
-                    <FolderOpen className="h-4 w-4" /> 浏览添加
-                  </InlineButton>
-                  <InlineButton variant="ghost" type="button" onClick={() => setNewRootPaths(prev => [...prev, ""])}>
-                    <Plus className="h-4 w-4" /> 手动添加
-                  </InlineButton>
-                </div>
-                <div className="mt-2 space-y-2">
-                  {newRootPaths.map((path, index) => (
-                    <div key={index} className="flex gap-2">
-                      <input
-                        type="text"
-                        value={path}
-                        onChange={(e) => {
-                          const newPaths = [...newRootPaths];
-                          newPaths[index] = e.target.value;
-                          setNewRootPaths(newPaths);
-                        }}
-                        placeholder="例如：/mnt/comics 或 D:\Comics"
-                        className="flex-1 rounded-xl border border-border bg-card px-3 py-2.5 text-sm text-foreground shadow-sm focus:border-accent/50 focus:outline-none focus:ring-2 focus:ring-accent/20"
-                      />
-                      <InlineButton variant="ghost" type="button" onClick={() => {
-                        setNewRootPaths(prev => prev.filter((_, i) => i !== index));
-                      }}>
-                        <X className="h-4 w-4" />
-                      </InlineButton>
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-              <div className="space-y-4 border-t border-border/60 pt-5">
-                {newType === "comic" && (
-                  <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-                    <LayoutSelector
-                      value={newLayout}
-                      onChange={(value) => {
-                        setNewLayout(value);
-                        setNewLocked(value === "calibre");
-                      }}
-                    />
-                    {newLayout !== "calibre" && (
-                      <SeriesDepthSelector
-                        libraryType={newType}
-                        value={newSeriesDepth}
-                        onChange={setNewSeriesDepth}
-                      />
-                    )}
-                  </div>
-                )}
-                <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
-                  <ToggleOption checked={newLocked} onChange={setNewLocked} label="锁定书库（只读）" />
-                  <ToggleOption checked={newScanEnabled} onChange={setNewScanEnabled} label="创建后自动扫描" />
-                </div>
-                <p className="text-xs text-muted">
-                  {newType === "comic"
-                    ? "锁定后系统不会写回、移动或删除原文件；Calibre 书库默认锁定。"
-                    : "锁定后系统不会写回、移动或删除原文件。"}
-                </p>
-              </div>
-
-              <div className="grid grid-cols-1 gap-4 border-t border-border/60 pt-5 md:grid-cols-2">
-                <div>
-                  <label className="block text-sm font-medium text-muted">默认可见性</label>
-                  <select
-                    value={newDefaultAccess}
-                    onChange={(e) => setNewDefaultAccess(e.target.value as "public" | "private")}
-                    className="mt-2 w-full rounded-xl border border-border bg-card px-3 py-2.5 text-sm text-foreground shadow-sm focus:border-accent/50 focus:outline-none focus:ring-2 focus:ring-accent/20"
-                  >
-                    <option value="private">私密 — 仅授权用户可查看</option>
-                    <option value="public">公开 — 所有登录用户可查看</option>
-                  </select>
-                  <p className="mt-1 text-xs text-muted">
-                    {newDefaultAccess === "public"
-                      ? "公开书库不需要在用户权限中单独勾选"
-                      : "私密书库需要为用户单独授权或通过权限组授权"}
-                  </p>
-                </div>
-              </div>
-            </div>
-
-            <div className="mt-6 flex flex-wrap items-center gap-2">
-              <InlineButton variant="primary" onClick={handleCreate} disabled={creating}>
-                {creating ? <RefreshCw className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
-                {creating ? "创建中..." : "创建书库"}
-              </InlineButton>
-              <InlineButton variant="ghost" onClick={() => setShowCreateForm(false)}>取消</InlineButton>
-            </div>
-          </div>
-        </VaultCardShell>
-      )}
       {loading ? (
         <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
           {Array.from({ length: 4 }).map((_, index) => (
@@ -1159,7 +516,7 @@ export function LibraryManagementPanel() {
             <h3 className="text-lg font-semibold text-foreground">还没有书库</h3>
             <p className="mt-1 max-w-md text-sm text-muted">创建第一个书库，把漫画、小说或混合内容集中到专属藏书空间。</p>
             <div className="mt-5">
-              <InlineButton variant="soft" onClick={() => setShowCreateForm(true)}>
+              <InlineButton variant="soft" onClick={openCreateForm}>
                 <Plus className="h-4 w-4" /> 创建第一个书库
               </InlineButton>
             </div>
@@ -1170,8 +527,7 @@ export function LibraryManagementPanel() {
           {filteredLibraries.map((lib) => {
             const statuses = getStatuses(lib);
             return (
-              <VaultCardShell key={lib.id} active={editingId === lib.id} disabled={!lib.enabled} className={useTypePalette(lib.type).glow}>
-                {editingId !== lib.id && (
+              <VaultCardShell key={lib.id} active={editingLib?.id === lib.id} disabled={!lib.enabled} className={useTypePalette(lib.type).glow}>
                 <MoreMenu>
                   <button
                     type="button"
@@ -1224,8 +580,7 @@ export function LibraryManagementPanel() {
                         className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm text-muted hover:bg-card-hover hover:text-foreground"
                         onClick={(e) => {
                           e.stopPropagation();
-                          setOpenMenuId(null);
-                          startEdit(lib);
+                          openEditForm(lib);
                         }}
                       >
                         <Edit className="h-4 w-4" /> 编辑书库
@@ -1244,260 +599,113 @@ export function LibraryManagementPanel() {
                     </div>
                   )}
                 </MoreMenu>
-                )}
 
-                {editingId === lib.id ? (
-                  <div className="p-5 sm:p-6">
-                    <div className="flex items-center justify-between gap-3">
-                      <div>
-                        <h3 className="text-lg font-semibold text-foreground">编辑书库</h3>
-                        <p className="mt-1 text-sm text-muted">调整书库名称、目录或扫描设置。</p>
-                      </div>
-                      <button
-                        type="button"
-                        aria-label="关闭"
-                        title="关闭"
-                        onClick={cancelEdit}
-                        className="shrink-0 rounded-lg p-1.5 text-muted hover:bg-card-hover hover:text-foreground transition-colors"
-                      >
-                        <X className="h-4 w-4" />
-                      </button>
+                <div className="p-5 sm:p-6">
+                  <div className="flex flex-wrap items-start gap-4 pr-10">
+                    <div className={`flex h-12 w-12 items-center justify-center rounded-2xl ${useTypePalette(lib.type).iconWrap}`}>
+                      {getTypeIcon(lib.type)}
                     </div>
-
-                    <div className="mt-5 space-y-5">
-                      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-                        <div>
-                          <label className="block text-sm font-medium text-muted">
-                            书库名称 <span className="text-rose-500">*</span>
-                          </label>
-                          <input
-                            type="text"
-                            value={editName}
-                            onChange={(e) => setEditName(e.target.value)}
-                            className="mt-2 w-full rounded-xl border border-border bg-card px-3 py-2.5 text-sm text-foreground shadow-sm focus:border-accent/50 focus:outline-none focus:ring-2 focus:ring-accent/20"
-                          />
-                        </div>
-                        <div>
-                          <label className="block text-sm font-medium text-muted">书库类型</label>
-                          <select
-                            value={editType}
-                            onChange={(e) => {
-                              const nextType = e.target.value as "comic" | "novel" | "mixed";
-                              setEditType(nextType);
-                              if (nextType !== "comic") {
-                                setEditSeriesDepth(1);
-                                setEditLayout("standard");
-                              }
-                            }}
-                            className="mt-2 w-full rounded-xl border border-border bg-card px-3 py-2.5 text-sm text-foreground shadow-sm focus:border-accent/50 focus:outline-none focus:ring-2 focus:ring-accent/20"
-                          >
-                            <option value="comic">漫画</option>
-                            <option value="novel">小说</option>
-                            <option value="mixed">混合</option>
-                          </select>
-                        </div>
-                      </div>
-
-                      <div>
-                        <div className="flex flex-wrap items-center gap-3">
-                          <label className="block text-sm font-medium text-muted">
-                            根目录路径 <span className="text-rose-500">*</span>
-                          </label>
-                          <InlineButton variant="ghost" type="button" onClick={() => { setBrowseTarget("edit"); setBrowseOpen(true); }}>
-                            <FolderOpen className="h-4 w-4" /> 浏览添加
-                          </InlineButton>
-                          <InlineButton variant="ghost" type="button" onClick={() => setEditRootPaths(prev => [...prev, ""])}>
-                            <Plus className="h-4 w-4" /> 手动添加
-                          </InlineButton>
-                        </div>
-                        <div className="mt-2 space-y-2">
-                          {editRootPaths.map((path, index) => (
-                            <div key={index} className="flex gap-2">
-                              <input
-                                type="text"
-                                value={path}
-                                onChange={(e) => {
-                                  const newPaths = [...editRootPaths];
-                                  newPaths[index] = e.target.value;
-                                  setEditRootPaths(newPaths);
-                                }}
-                                className="flex-1 rounded-xl border border-border bg-card px-3 py-2.5 text-sm text-foreground shadow-sm focus:border-accent/50 focus:outline-none focus:ring-2 focus:ring-accent/20"
-                              />
-                              <InlineButton variant="ghost" type="button" onClick={() => {
-                                setEditRootPaths(prev => prev.filter((_, i) => i !== index));
-                              }}>
-                                <X className="h-4 w-4" />
-                              </InlineButton>
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-
-                      <div className="space-y-4 border-t border-border/60 pt-5">
-                        {editType === "comic" && (
-                          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-                            <LayoutSelector
-                              value={editLayout}
-                              onChange={(value) => {
-                                setEditLayout(value);
-                                setEditLocked(value === "calibre");
-                              }}
-                            />
-                            {editLayout !== "calibre" && (
-                              <SeriesDepthSelector
-                                libraryType={editType}
-                                value={editSeriesDepth}
-                                onChange={setEditSeriesDepth}
-                              />
-                            )}
-                          </div>
-                        )}
-                        <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
-                          <ToggleOption checked={editLocked} onChange={setEditLocked} label="锁定书库（只读）" />
-                          <ToggleOption checked={editScanEnabled} onChange={setEditScanEnabled} label="自动扫描" />
-                        </div>
-                        <p className="text-xs text-muted">
-                          {editType === "comic"
-                            ? "锁定后系统不会写回、移动或删除原文件；Calibre 书库默认锁定。"
-                            : "锁定后系统不会写回、移动或删除原文件。"}
-                        </p>
-                      </div>
-
-                      <div className="grid grid-cols-1 gap-4 border-t border-border/60 pt-5 md:grid-cols-2">
-                        <div>
-                          <label className="block text-sm font-medium text-muted">默认可见性</label>
-                          <select
-                            value={editDefaultAccess}
-                            onChange={(e) => setEditDefaultAccess(e.target.value as "public" | "private")}
-                            className="mt-2 w-full rounded-xl border border-border bg-card px-3 py-2.5 text-sm text-foreground shadow-sm focus:border-accent/50 focus:outline-none focus:ring-2 focus:ring-accent/20"
-                          >
-                            <option value="private">私密 — 仅授权用户可查看</option>
-                            <option value="public">公开 — 所有登录用户可查看</option>
-                          </select>
-                          <p className="mt-1 text-xs text-muted">
-                            {editDefaultAccess === "public"
-                              ? "公开书库不需要在用户权限中单独勾选"
-                              : "私密书库需要为用户单独授权或通过权限组授权"}
-                          </p>
-                        </div>
-                      </div>
-                    </div>
-
-                    {lib.type === "comic" && editType === "comic" && editSeriesDepth !== (lib.seriesDepth ?? 1) && (
-                      <SeriesLayoutPreviewCard
-                        preview={layoutPreview}
-                        loading={layoutPreviewLoading}
-                        error={layoutPreviewError}
-                        overrideLockConflicts={saveLockConflicts}
-                        onRetry={() => setPreviewNonce((n) => n + 1)}
-                      />
-                    )}
-
-                    <div className="mt-6 flex flex-wrap items-center gap-2">
-                      <InlineButton
-                        variant="primary"
-                        onClick={() => handleSave(lib.id)}
-                        disabled={
-                          saving ||
-                          (lib.type === "comic" &&
-                            editType === "comic" &&
-                            editSeriesDepth !== (lib.seriesDepth ?? 1) &&
-                            (layoutPreviewLoading ||
-                              Boolean(layoutPreview?.hasLockConflicts) ||
-                              saveLockConflicts.length > 0))
-                        }
-                      >
-                        {saving ? <RefreshCw className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
-                        {saving ? "保存中..." : "保存修改"}
-                      </InlineButton>
-                      <InlineButton variant="ghost" onClick={cancelEdit}>取消</InlineButton>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="p-5 sm:p-6">
-                    <div className="flex flex-wrap items-start gap-4 pr-10">
-                      <div className={`flex h-12 w-12 items-center justify-center rounded-2xl ${useTypePalette(lib.type).iconWrap}`}>
-                        {getTypeIcon(lib.type)}
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <h3 className={`truncate text-lg font-semibold ${useTypePalette(lib.type).accentText}`}>{lib.name}</h3>
-                          <span className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${useTypePalette(lib.type).tag}`}>
-                            {getTypeName(lib.type)}
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h3 className={`truncate text-lg font-semibold ${useTypePalette(lib.type).accentText}`}>{lib.name}</h3>
+                        <span className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${useTypePalette(lib.type).tag}`}>
+                          {getTypeName(lib.type)}
+                        </span>
+                        {lib.type === "comic" && lib.layout !== "calibre" && (
+                          <span className="inline-flex items-center gap-1 rounded-full border border-border/60 bg-background/70 px-2.5 py-0.5 text-xs font-medium text-muted">
+                            <Layers className="h-3 w-3 text-accent" />
+                            作品深度 {lib.seriesDepth ?? 1}
                           </span>
-                          {lib.type === "comic" && (
-                            <span className="inline-flex items-center gap-1 rounded-full border border-border/60 bg-background/70 px-2.5 py-0.5 text-xs font-medium text-muted">
-                              <Layers className="h-3 w-3 text-accent" />
-                              作品深度 {lib.seriesDepth ?? 1}
+                        )}
+                        {lib.layout === "calibre" && (
+                          <span className="inline-flex items-center gap-1 rounded-full border border-indigo-500/30 bg-indigo-500/10 px-2.5 py-0.5 text-xs font-medium text-indigo-600 dark:text-indigo-400">
+                            <Book className="h-3 w-3" />
+                            Calibre 目录
+                          </span>
+                        )}
+                        {lib.namingRule?.enabled && (
+                          <span className="inline-flex items-center gap-1 rounded-full border border-accent/30 bg-accent/10 px-2.5 py-0.5 text-xs font-medium text-accent">
+                            命名规则
+                          </span>
+                        )}
+                        {lib.skipScrape && (
+                          <span className="inline-flex items-center gap-1 rounded-full border border-border/60 bg-muted/20 px-2.5 py-0.5 text-xs font-medium text-muted">
+                            跳过刮削
+                          </span>
+                        )}
+                        {lib.locked && (
+                          <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/10 px-2.5 py-0.5 text-xs font-medium text-amber-600 dark:text-amber-400">
+                            <Lock className="h-3 w-3" />
+                            已锁定（只读）
+                          </span>
+                        )}
+                      </div>
+                      <div className="mt-1 text-sm text-slate-500">
+                        {(lib.rootPaths && lib.rootPaths.length > 0 ? lib.rootPaths : [lib.rootPath]).map((path, index) => (
+                          <div key={index} className="truncate">
+                            <span className="inline-flex items-center gap-1">
+                              <FolderOpen className="h-3.5 w-3.5 flex-shrink-0" />
+                              <span className="truncate">{path}</span>
                             </span>
-                          )}
-                          {lib.layout === "calibre" && (
-                            <span className="inline-flex items-center gap-1 rounded-full border border-indigo-500/30 bg-indigo-500/10 px-2.5 py-0.5 text-xs font-medium text-indigo-600 dark:text-indigo-400">
-                              <Book className="h-3 w-3" />
-                              Calibre 库
-                            </span>
-                          )}
-                          {lib.locked && (
-                            <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/10 px-2.5 py-0.5 text-xs font-medium text-amber-600 dark:text-amber-400">
-                              <Lock className="h-3 w-3" />
-                              已锁定（只读）
-                            </span>
-                          )}
-                        </div>
-                        <div className="mt-1 text-sm text-slate-500">
-                          {(lib.rootPaths && lib.rootPaths.length > 0 ? lib.rootPaths : [lib.rootPath]).map((path, index) => (
-                            <div key={index} className="truncate">
-                              <span className="inline-flex items-center gap-1">
-                                <FolderOpen className="h-3.5 w-3.5 flex-shrink-0" />
-                                <span className="truncate">{path}</span>
-                              </span>
-                            </div>
-                          ))}
-                        </div>
+                          </div>
+                        ))}
                       </div>
-                    </div>
-
-                    <div className="mt-4 flex flex-wrap gap-2">
-                      {statuses.map((status) => (
-                        <StatusChip key={status} status={status} />
-                      ))}
-                    </div>
-
-                    <div className="mt-5 grid grid-cols-2 gap-x-6 gap-y-3 text-sm text-muted sm:grid-cols-4">
-                      <div className="space-y-0.5">
-                        <div className="text-[11px] uppercase tracking-wide text-muted/70">作品数</div>
-                        <div className="text-base font-semibold text-foreground">{lib.shelfCount ?? lib.comicCount ?? 0}</div>
-                      </div>
-                      <div className="space-y-0.5">
-                        <div className="text-[11px] uppercase tracking-wide text-muted/70">可读文件数</div>
-                        <div className="text-base font-semibold text-foreground">{lib.comicCount ?? 0}</div>
-                      </div>
-                      <div className="space-y-0.5">
-                        <div className="text-[11px] uppercase tracking-wide text-muted/70">上次扫描</div>
-                        <div className="font-medium text-foreground">{formatDate(lib.lastScanAt)}</div>
-                      </div>
-                      <div className="space-y-0.5">
-                        <div className="text-[11px] uppercase tracking-wide text-muted/70">上次新增</div>
-                        <div className="text-base font-semibold text-foreground">{lib.lastScanAdded ?? 0}</div>
-                      </div>
-                    </div>
-
-                    <div className="mt-5 flex flex-wrap items-center gap-2">
-                      <InlineButton variant="primary" onClick={() => handleScan(lib.id)} disabled={scanningId === lib.id}>
-                        {scanningId === lib.id ? <RefreshCw className="h-4 w-4 animate-spin" /> : <ScanLine className="h-4 w-4" />}
-                        立即扫描
-                      </InlineButton>
-                      <InlineButton variant="ghost" onClick={() => startEdit(lib)}>
-                        <Edit className="h-4 w-4" /> 编辑
-                      </InlineButton>
                     </div>
                   </div>
-                )}
+
+                  <div className="mt-4 flex flex-wrap gap-2">
+                    {statuses.map((status) => (
+                      <StatusChip key={status} status={status} />
+                    ))}
+                  </div>
+
+                  <div className="mt-5 grid grid-cols-2 gap-x-6 gap-y-3 text-sm text-muted sm:grid-cols-4">
+                    <div className="space-y-0.5">
+                      <div className="text-[11px] uppercase tracking-wide text-muted/70">作品数</div>
+                      <div className="text-base font-semibold text-foreground">{lib.shelfCount ?? lib.comicCount ?? 0}</div>
+                    </div>
+                    <div className="space-y-0.5">
+                      <div className="text-[11px] uppercase tracking-wide text-muted/70">可读文件数</div>
+                      <div className="text-base font-semibold text-foreground">{lib.comicCount ?? 0}</div>
+                    </div>
+                    <div className="space-y-0.5">
+                      <div className="text-[11px] uppercase tracking-wide text-muted/70">上次扫描</div>
+                      <div className="font-medium text-foreground">{formatDate(lib.lastScanAt)}</div>
+                    </div>
+                    <div className="space-y-0.5">
+                      <div className="text-[11px] uppercase tracking-wide text-muted/70">上次新增</div>
+                      <div className="text-base font-semibold text-foreground">{lib.lastScanAdded ?? 0}</div>
+                    </div>
+                  </div>
+
+                  <div className="mt-5 flex flex-wrap items-center gap-2">
+                    <InlineButton variant="primary" onClick={() => handleScan(lib.id)} disabled={scanningId === lib.id}>
+                      {scanningId === lib.id ? <RefreshCw className="h-4 w-4 animate-spin" /> : <ScanLine className="h-4 w-4" />}
+                      立即扫描
+                    </InlineButton>
+                    <InlineButton variant="ghost" onClick={() => openEditForm(lib)}>
+                      <Edit className="h-4 w-4" /> 编辑
+                    </InlineButton>
+                  </div>
+                </div>
               </VaultCardShell>
             );
           })}
         </div>
       )}
+
+      <LibraryFormDialog
+        open={formOpen}
+        mode={formMode}
+        library={editingLib}
+        onClose={() => setFormOpen(false)}
+        onSaved={(message, isError) => {
+          showMessage(message, isError);
+          fetchLibraryList();
+          fetchOwnershipPreview();
+        }}
+      />
+
       {deletingTarget && createPortal(
         <div className="fixed inset-0 z-[80] flex items-center justify-center">
           <div className="absolute inset-0 bg-black/50 backdrop-blur-sm" onClick={() => { if (!deleting) setDeletingTarget(null); }} />
@@ -1531,23 +739,6 @@ export function LibraryManagementPanel() {
         </div>,
         document.body
       )}
-
-      <FolderBrowser
-        open={browseOpen}
-        onClose={() => setBrowseOpen(false)}
-        onSelect={(path) => {
-          const setPaths = browseTarget === "create" ? setNewRootPaths : setEditRootPaths;
-          setPaths(prev => {
-            const emptyIndex = prev.findIndex(p => !p.trim());
-            if (emptyIndex !== -1) {
-              const updated = [...prev];
-              updated[emptyIndex] = path;
-              return updated;
-            }
-            return [...prev, path];
-          });
-        }}
-      />
     </div>
   );
 }

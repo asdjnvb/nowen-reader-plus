@@ -2,6 +2,7 @@
 
 import { apiPath } from "@/lib/base-path";
 import { ScanExclusionsPanel } from "@/components/ScanExclusionsPanel";
+import { invalidateSiteSettings } from "@/hooks/useSiteSettings";
 import { useEffect, useState, useCallback, useRef } from "react";
 import {
   Sparkles,
@@ -17,6 +18,8 @@ import {
   Info,
   Activity,
   RotateCcw,
+  Type,
+  Languages,
 } from "lucide-react";
 
 // ============================================================
@@ -31,6 +34,13 @@ interface OrganizeRule {
   enabled: boolean;
   autoGroupByDir: boolean;
   inheritMeta: boolean;
+}
+
+interface NamingRuleConfig {
+  enabled: boolean;
+  stripPrefixRegex: string;
+  stripSuffixRegex: string;
+  translateTitle: boolean;
 }
 
 interface DirectoryOrganizeRule {
@@ -52,9 +62,19 @@ interface ScanRulesConfig {
   applyOn: ApplyOn;
   concurrency: number;
   organize: OrganizeRule;
+  naming: NamingRuleConfig;
   directoryOrganize: DirectoryOrganizeRule;
   filters: ScanRuleFilters;
 }
+
+type ScriptMode = "off" | "t2s" | "s2t";
+/** 标签/书名繁简，与「元数据与翻译」页共用同一份 /api/site-settings 配置。 */
+interface ScriptConfig {
+  tagScript: ScriptMode;
+  titleScript: ScriptMode;
+}
+
+const DEFAULT_SCRIPTS: ScriptConfig = { tagScript: "off", titleScript: "off" };
 
 interface OpLog {
   id: number;
@@ -72,6 +92,7 @@ interface OpLog {
 interface RunResult {
   batchId: string;
   total: number;
+  renamed: number;
   groupedNew: number;
   directoryOrganized: number;
   skipped: number;
@@ -87,6 +108,7 @@ interface Progress {
   stageLabel?: string;
   current: number;
   total: number;
+  renamed: number;
   groupedNew: number;
   directoryOrganized: number;
   skipped: number;
@@ -103,6 +125,7 @@ interface Progress {
 const STAGE_MAP: Record<string, { label: string; pct?: number }> = {
   collecting: { label: "收集目标文件", pct: 5 },
   filtering: { label: "应用过滤器", pct: 10 },
+  naming: { label: "书名命名" },
   organize: { label: "虚拟归类", pct: 90 },
   directory_organize: { label: "目录整理" },
   done: { label: "已完成", pct: 100 },
@@ -117,6 +140,12 @@ const DEFAULTS: ScanRulesConfig = {
     autoGroupByDir: true,
     inheritMeta: true,
   },
+  naming: {
+    enabled: false,
+    stripPrefixRegex: String.raw`^\[[^\]]*\]\s*`,
+    stripSuffixRegex: String.raw`\s*\[[^\]]+\].*$`,
+    translateTitle: false,
+  },
   directoryOrganize: {
     enabled: false,
     mode: "hardlink",
@@ -126,11 +155,16 @@ const DEFAULTS: ScanRulesConfig = {
   filters: {},
 };
 
+function normalizeScriptMode(v: unknown): ScriptMode {
+  return v === "t2s" || v === "s2t" ? v : "off";
+}
+
 function normalizeRules(input?: Partial<ScanRulesConfig>): ScanRulesConfig {
   return {
     ...DEFAULTS,
     ...(input || {}),
     organize: { ...DEFAULTS.organize, ...(input?.organize || {}) },
+    naming: { ...DEFAULTS.naming, ...(input?.naming || {}) },
     directoryOrganize: {
       ...DEFAULTS.directoryOrganize,
       ...(input?.directoryOrganize || {}),
@@ -151,6 +185,9 @@ const SCAN_TABS: { id: ScanTab; label: string; icon: typeof FolderTree }[] = [
 
 export function ScanRulesPanel() {
   const [rules, setRules] = useState<ScanRulesConfig>(DEFAULTS);
+  const [scripts, setScripts] = useState<ScriptConfig>(DEFAULT_SCRIPTS);
+  const [scriptsDirty, setScriptsDirty] = useState(false);
+  const [scriptsSaving, setScriptsSaving] = useState(false);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [running, setRunning] = useState(false);
@@ -182,6 +219,45 @@ export function ScanRulesPanel() {
       setLoading(false);
     }
   }, []);
+
+  // 繁简配置来自站点配置，与「元数据与翻译」页共用同一份数据源。
+  const fetchScripts = useCallback(async () => {
+    try {
+      const res = await fetch(apiPath("/api/site-settings"), { credentials: "include" });
+      if (!res.ok) return;
+      const data = await res.json();
+      setScripts({
+        tagScript: normalizeScriptMode(data?.tagScript),
+        titleScript: normalizeScriptMode(data?.titleScript),
+      });
+      setScriptsDirty(false);
+    } catch {
+      /* ignore */
+    }
+  }, []);
+
+  const saveScripts = async () => {
+    setScriptsSaving(true);
+    setMessage(null);
+    try {
+      const res = await fetch(apiPath("/api/site-settings"), {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        // 只提交繁简两项，避免覆盖站点配置里的其它字段。
+        body: JSON.stringify({ tagScript: scripts.tagScript, titleScript: scripts.titleScript }),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      setScriptsDirty(false);
+      invalidateSiteSettings();
+      setMessage({ type: "success", text: "繁简设置已保存（与「元数据与翻译」页同步）" });
+      setTimeout(() => setMessage(null), 2000);
+    } catch (e) {
+      setMessage({ type: "error", text: `繁简设置保存失败: ${(e as Error).message}` });
+    } finally {
+      setScriptsSaving(false);
+    }
+  };
 
   const fetchLogs = useCallback(async (batchId?: string) => {
     try {
@@ -234,6 +310,7 @@ export function ScanRulesPanel() {
 
   useEffect(() => {
     fetchRules();
+    fetchScripts();
     // 页面加载时检查一次进度：若后台正有任务在跑，自动开启轮询。
     fetchProgress().then((p) => {
       if (p?.running) {
@@ -241,7 +318,7 @@ export function ScanRulesPanel() {
         startPolling();
       }
     });
-  }, [fetchRules, fetchProgress, startPolling]);
+  }, [fetchRules, fetchScripts, fetchProgress, startPolling]);
 
   const applyRecommendedPreset = () => {
     setRules(
@@ -263,6 +340,20 @@ export function ScanRulesPanel() {
       })
     );
     setMessage({ type: "info", text: "已套用推荐配置：新增入库后自动识别、合集，并用硬链接生成整理目录。确认无误后点击保存。" });
+  };
+
+  const applyNamingPreset = () => {
+    setRules((current) =>
+      normalizeRules({
+        ...current,
+        naming: {
+          ...current.naming,
+          stripPrefixRegex: String.raw`^\[[^\]]*\]\s*`,
+          stripSuffixRegex: String.raw`\s*\[[^\]]+\].*$`,
+        },
+      })
+    );
+    setMessage({ type: "info", text: "已套用本子命名模板：删除作者/社团前缀与翻译/修正后缀，确认后点击保存。" });
   };
 
   const save = async () => {
@@ -316,8 +407,8 @@ export function ScanRulesPanel() {
         setMessage({
           type: "success",
           text: dryRun
-            ? `预览完成（共 ${data.result.total} 项；预计处理 ${data.result.groupedNew + data.result.directoryOrganized} 项）`
-            : `执行完成（新建合集 ${data.result.groupedNew}，目录整理 ${data.result.directoryOrganized}，失败 ${data.result.failed}）`,
+            ? `预览完成（共 ${data.result.total} 项；预计处理 ${data.result.renamed + data.result.groupedNew + data.result.directoryOrganized} 项）`
+            : `执行完成（书名改写 ${data.result.renamed}，新建合集 ${data.result.groupedNew}，目录整理 ${data.result.directoryOrganized}，失败 ${data.result.failed}）`,
         });
       }
     } catch (e) {
@@ -492,6 +583,108 @@ export function ScanRulesPanel() {
             <option value="manual">仅手动触发</option>
           </select>
         </FieldRow>
+      </SectionCard>
+
+      {/* 本子名字命名规则：①②③ 正则清洗 + ④ 翻译，统一在这里配置 */}
+      <SectionCard title="本子名字命名规则" icon={<Type className="h-4 w-4" />}>
+        <Toggle
+          label="启用书名命名规则"
+          desc="总开关。打开后，只有在书库里勾选了「启用本子名字命名规则」的漫画库才会改写书名。"
+          checked={rules.naming.enabled}
+          onChange={(v) => setRules({ ...rules, naming: { ...rules.naming, enabled: v } })}
+        />
+        <FieldRow label="删除前缀正则（①）">
+          <input
+            type="text"
+            value={rules.naming.stripPrefixRegex || ""}
+            onChange={(e) =>
+              setRules({
+                ...rules,
+                naming: { ...rules.naming, stripPrefixRegex: e.target.value },
+              })
+            }
+            placeholder={String.raw`^\[[^\]]*\]\s*`}
+            className="w-full rounded-lg border border-border/50 bg-card px-3 py-1.5 text-sm font-mono"
+          />
+        </FieldRow>
+        <FieldRow label="删除后缀正则（③）">
+          <input
+            type="text"
+            value={rules.naming.stripSuffixRegex || ""}
+            onChange={(e) =>
+              setRules({
+                ...rules,
+                naming: { ...rules.naming, stripSuffixRegex: e.target.value },
+              })
+            }
+            placeholder={String.raw`\s*\[[^\]]+\].*$`}
+            className="w-full rounded-lg border border-border/50 bg-card px-3 py-1.5 text-sm font-mono"
+          />
+        </FieldRow>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <Toggle
+            label="书名翻译成中文（④）"
+            desc="用现有在线翻译引擎把清洗后的书名译成中文；已是中文或翻译失败时保留原名。"
+            checked={rules.naming.translateTitle}
+            onChange={(v) => setRules({ ...rules, naming: { ...rules.naming, translateTitle: v } })}
+          />
+          <button
+            type="button"
+            onClick={applyNamingPreset}
+            className="shrink-0 rounded-lg border border-border/50 px-3 py-1.5 text-xs text-muted transition-colors hover:border-accent/50 hover:text-foreground"
+          >
+            套用本子命名模板
+          </button>
+        </div>
+        <p className="text-xs leading-5 text-muted">
+          ①②③ 会先从文件名中删除作者/社团前缀与翻译/修正后缀，取中间作品名；④ 再按需翻译成中文。书库创建/编辑页只保留启用开关。
+        </p>
+      </SectionCard>
+
+      {/* 语言与字形：与「元数据与翻译」页共用同一份站点配置，两处都能控制 */}
+      <SectionCard title="语言与字形（与元数据页同步）" icon={<Languages className="h-4 w-4" />}>
+        <FieldRow label="标签繁简">
+          <select
+            className="w-full sm:w-auto rounded-lg border border-border/50 bg-card px-3 py-1.5 text-sm"
+            value={scripts.tagScript}
+            onChange={(e) => {
+              setScripts({ ...scripts, tagScript: e.target.value as ScriptMode });
+              setScriptsDirty(true);
+            }}
+          >
+            <option value="off">不转换（保留原字形）</option>
+            <option value="t2s">繁体转简体（入库即转换）</option>
+            <option value="s2t">简体转繁体（入库即转换）</option>
+          </select>
+        </FieldRow>
+        <FieldRow label="书名繁简">
+          <select
+            className="w-full sm:w-auto rounded-lg border border-border/50 bg-card px-3 py-1.5 text-sm"
+            value={scripts.titleScript}
+            onChange={(e) => {
+              setScripts({ ...scripts, titleScript: e.target.value as ScriptMode });
+              setScriptsDirty(true);
+            }}
+          >
+            <option value="off">不转换（保留原字形）</option>
+            <option value="t2s">繁体转简体（入库即转换）</option>
+            <option value="s2t">简体转繁体（入库即转换）</option>
+          </select>
+        </FieldRow>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <p className="text-xs leading-5 text-muted">
+            与「元数据与翻译 → 语言与标签」页是同一份配置，任一处修改另一处同步生效。标签繁简作用于入库标签与题材；书名繁简只作用于新入库书名（含本子命名改名后的标题），已入库数据不会被自动改写。
+          </p>
+          <button
+            type="button"
+            onClick={saveScripts}
+            disabled={!scriptsDirty || scriptsSaving}
+            className="shrink-0 rounded-lg border border-accent/40 bg-accent/5 px-3 py-1.5 text-xs font-medium text-accent hover:bg-accent/10 disabled:opacity-40"
+          >
+            {scriptsSaving ? <Loader2 className="inline h-3.5 w-3.5 animate-spin" /> : <Check className="inline h-3.5 w-3.5" />}
+            保存繁简设置
+          </button>
+        </div>
       </SectionCard>
 
       {/* 虚拟归类 */}
@@ -781,6 +974,7 @@ export function ScanRulesPanel() {
           </div>
           <div className="grid grid-cols-2 sm:grid-cols-6 gap-3 text-center">
             <Stat label="目标总数" value={lastResult.total} />
+            <Stat label="书名改写" value={lastResult.renamed} accent />
             <Stat label="新建合集" value={lastResult.groupedNew} accent />
             <Stat label="目录整理" value={lastResult.directoryOrganized} accent />
             <Stat label="跳过" value={lastResult.skipped} dim />

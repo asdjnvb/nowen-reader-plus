@@ -131,7 +131,6 @@ import { FolderOpen, FolderPlus, Layers, Plus, Minus, FolderTree, Folder, List }
 import { useResizablePanel } from "@/hooks/useResizablePanel";
 import { ResizeDivider } from "@/components/ResizeDivider";
 import { useGlobalSyncEvent } from "@/hooks/useSyncEvent";
-import MetadataTranslationTool from "@/components/MetadataTranslationTool";
 
 import {
   filterMetadataFolderTree,
@@ -484,9 +483,13 @@ export default function ScraperPage() {
                   />
                 </div>
                 <span className="font-medium text-accent">{metaPercent}%</span>
+                {stats.skippedByLibrary ? (
+                  <span className="text-muted" title="这些条目所在书库已设为「跳过元数据刮削」">
+                    已排除 {stats.skippedByLibrary} 项
+                  </span>
+                ) : null}
               </div>
             )}
-            <MetadataTranslationTool onComplete={loadStats} />
             <button
               onClick={loadStats}
               disabled={statsLoading}

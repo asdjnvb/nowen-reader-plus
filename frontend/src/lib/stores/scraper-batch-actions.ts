@@ -105,7 +105,7 @@ export async function applyReviewCandidate(
       metadata: candidate,
       lang,
       overwrite: true,
-      skipCover: options.skipCover ?? false,
+      skipCover: options.skipCover ?? true,
     }),
   });
   if (!res.ok) {

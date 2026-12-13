@@ -1222,15 +1222,16 @@ export default function ComicDetailPage() {
                     )}
                   </div>
                 ) : (
-                  <div className="group/title flex items-center gap-2 min-w-0">
+                  <div className="group/title flex items-start gap-2 min-w-0">
                   <h2 className="text-2xl sm:text-3xl font-bold text-foreground break-words line-clamp-2 tracking-tight">{comic.title}</h2>
                     {canManage && (
                     <button
                       onClick={startEditTitle}
-                      className="flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-md text-muted/40 opacity-100 sm:opacity-0 transition-all hover:text-foreground sm:group-hover/title:opacity-100"
-                      title={t.comicDetail.editTitle || "Edit Title"}
+                      className="mt-0.5 flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-lg text-muted transition-colors hover:bg-card hover:text-foreground"
+                      title={t.comicDetail.editTitle || "编辑标题"}
+                      aria-label={t.comicDetail.editTitle || "编辑标题"}
                     >
-                      <Pencil className="h-3.5 w-3.5" />
+                      <Pencil className="h-4 w-4" />
                     </button>
                     )}
                   </div>

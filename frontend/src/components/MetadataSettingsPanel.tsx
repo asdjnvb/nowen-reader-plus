@@ -14,10 +14,12 @@ import {
   Save,
   Type,
   Undo2,
+  WandSparkles,
 } from "lucide-react";
 import { invalidateSiteSettings } from "@/hooks/useSiteSettings";
 import { apiPath } from "@/lib/base-path";
 import { TranslationSettingsCard } from "@/components/TranslationSettingsCard";
+import MetadataTranslationTool from "@/components/MetadataTranslationTool";
 
 /** 刮削数据源（来自 /api/metadata/providers），用于设置页的独立启停。 */
 interface ScrapeProvider {
@@ -49,6 +51,7 @@ interface MetadataConfig {
   /** 已保存地址不合法时的原因。 */
   metadataProxyError: string;
   tagScript: "off" | "t2s" | "s2t";
+  titleScript: "off" | "t2s" | "s2t";
   // 哔咔刮削源：密码只回传「是否已配置」，输入框留空表示不修改。
   bikaEmail: string;
   bikaPasswordSet: boolean;
@@ -73,6 +76,7 @@ const DEFAULT_CONFIG: MetadataConfig = {
   metadataProxyEffective: "",
   metadataProxyError: "",
   tagScript: "off",
+  titleScript: "off",
   bikaEmail: "",
   bikaPasswordSet: false,
   bikaApi: "",
@@ -113,13 +117,14 @@ function hasProxyPassword(raw: string): boolean {
 }
 
 /** 分区：一次只渲染一块，页面才不会被撑长。 */
-type SectionId = "scraper" | "proxy" | "language" | "translate";
+type SectionId = "scraper" | "proxy" | "language" | "translate" | "batchTranslate";
 
 const SECTIONS: { id: SectionId; label: string; icon: typeof Database }[] = [
   { id: "scraper", label: "刮削", icon: Database },
   { id: "proxy", label: "网络代理", icon: Globe },
   { id: "language", label: "语言标签", icon: Type },
   { id: "translate", label: "翻译引擎", icon: Languages },
+  { id: "batchTranslate", label: "批量翻译", icon: WandSparkles },
 ];
 
 /** 统一开关外观，避免每处重复一长串 class。 */
@@ -362,6 +367,7 @@ export function MetadataSettingsPanel() {
           sourceProxyEnabled: config.sourceProxyEnabled,
           metadataProxyBypass: config.metadataProxyBypass.trim(),
           tagScript: config.tagScript,
+          titleScript: config.titleScript,
           bikaEmail: config.bikaEmail.trim(),
           bikaApi: config.bikaApi.trim(),
           jmApi: config.jmApi.trim(),
@@ -456,6 +462,7 @@ export function MetadataSettingsPanel() {
     proxy: proxyOn ? "已生效" : "直连",
     language: config.tagScript === "off" ? undefined : config.tagScript === "t2s" ? "繁→简" : "简→繁",
     translate: undefined,
+    batchTranslate: undefined,
   };
 
   return (
@@ -463,7 +470,7 @@ export function MetadataSettingsPanel() {
       <div>
         <h2 className="text-base font-semibold text-foreground">元数据与翻译</h2>
         <p className="mt-1 text-sm text-muted">
-          刮削、数据源、出站代理、标签字形与翻译引擎。切换分区
+          刮削、数据源、出站代理、标签字形、翻译引擎与批量翻译。切换分区
           <strong className="font-medium text-foreground">不会丢失未保存的修改</strong>。
         </p>
       </div>
@@ -775,6 +782,15 @@ export function MetadataSettingsPanel() {
             </select>
             <p className="mt-2 text-xs leading-5 text-muted">作用于入库写入的标签名与「类型／题材」：开启后繁体书源刮削出的「歷史」「純愛, 巨乳」，会直接入库为「历史」「纯爱, 巨乳」，与简体标签合并成同一个。</p>
           </label>
+          <label className="mt-5 block text-sm text-foreground" htmlFor="metadata-title-script">
+            书名繁简
+            <select id="metadata-title-script" value={config.titleScript} onChange={(event) => update("titleScript", event.target.value as MetadataConfig["titleScript"])} className="mt-2 h-10 w-full rounded-lg border border-border bg-background px-3 text-sm outline-none focus:border-accent">
+              <option value="off">不转换（保留原字形）</option>
+              <option value="t2s">繁体转简体（入库即转换）</option>
+              <option value="s2t">简体转繁体（入库即转换）</option>
+            </select>
+            <p className="mt-2 text-xs leading-5 text-muted">独立于标签繁简，只作用于入库的书名标题：开启后新入库的繁体书名会转为简体。已入库书名不会自动改写。</p>
+          </label>
           <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center">
             <button
               type="button"
@@ -794,7 +810,13 @@ export function MetadataSettingsPanel() {
 
       {section === "translate" && <TranslationSettingsCard />}
 
-      {section !== "translate" ? (
+      {section === "batchTranslate" && (
+        <section id="metadata-batch-translate" className="rounded-lg border border-border bg-card p-5">
+          <MetadataTranslationTool />
+        </section>
+      )}
+
+      {section !== "translate" && section !== "batchTranslate" ? (
         <div className="sticky bottom-3 z-10 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-card/95 p-3 backdrop-blur">
           <p className="text-xs text-muted">{dirty ? "有尚未保存的修改" : "元数据配置已保存"}</p>
           <div className="flex items-center gap-2">

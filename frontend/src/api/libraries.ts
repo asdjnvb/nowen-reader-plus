@@ -13,6 +13,14 @@ const { notifyLibraryAccessChanged } = comicListHook;
 export type EditionMergeScope = "directory" | "library" | "global";
 export type LibraryLayout = "standard" | "calibre";
 
+/** 书库级「本子名字命名规则」 */
+export interface LibraryNamingRule {
+  enabled: boolean;
+  stripPrefixRegex: string;
+  stripSuffixRegex: string;
+  translateTitle: boolean;
+}
+
 export interface Library {
   id: string;
   name: string;
@@ -27,6 +35,9 @@ export interface Library {
   sortOrder: number;
   defaultAccess: "public" | "private";
   scanEnabled: boolean;
+  /** 跳过元数据刮削：批量/自动刮削会忽略该库内容。 */
+  skipScrape?: boolean;
+  namingRule?: LibraryNamingRule;
   lastScanAt: string | null;
   lastScanAdded: number;
   lastScanTotal: number;
@@ -254,6 +265,8 @@ export async function createLibrary(library: {
   sortOrder?: number;
   defaultAccess?: "public" | "private";
   scanEnabled?: boolean;
+  skipScrape?: boolean;
+  namingRule?: LibraryNamingRule;
 }): Promise<Library> {
   const res = await fetch(apiPath("/api/admin/libraries"), {
     method: "POST",
@@ -282,6 +295,8 @@ export async function updateLibrary(
     sortOrder: number;
     defaultAccess: "public" | "private";
     scanEnabled: boolean;
+    skipScrape: boolean;
+    namingRule: LibraryNamingRule;
   }>
 ): Promise<Library> {
   const res = await fetch(apiPath(`/api/admin/libraries/${id}`), {

@@ -28,11 +28,14 @@ export function FolderBrowser({
   onClose,
   onSelect,
   siteT,
+  container,
 }: {
   open: boolean;
   onClose: () => void;
   onSelect: (path: string) => void;
   siteT?: Record<string, string>;
+  /** 可选挂载点。放在原生 <dialog> 内时传弹窗容器，避免被 top-layer 遮住。 */
+  container?: HTMLElement | null;
 }) {
   const [currentPath, setCurrentPath] = useState("/");
   const [entries, setEntries] = useState<FolderEntry[]>([]);
@@ -151,6 +154,6 @@ export function FolderBrowser({
         </div>
       </div>
     </div>,
-    document.body
+    container ?? document.body
   );
 }
