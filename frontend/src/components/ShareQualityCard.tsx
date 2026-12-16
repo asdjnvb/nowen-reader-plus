@@ -1,7 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
-import { ImageDown, RefreshCw, Save } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { ImageDown, Loader2 } from "lucide-react";
 import { apiPath } from "@/lib/base-path";
 import { invalidateSiteSettings } from "@/hooks/useSiteSettings";
 import { useToast } from "@/components/Toast";
@@ -26,6 +26,9 @@ export function ShareQualityCard() {
   const [savedMode, setSavedMode] = useState<ShareQualityMode>("balanced");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [pending, setPending] = useState(false);
+  const saveTimer = useRef<number | null>(null);
+  const pendingMode = useRef<ShareQualityMode | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -47,31 +50,58 @@ export function ShareQualityCard() {
     void load();
   }, [load]);
 
-  const save = useCallback(async () => {
-    if (saving) return;
-    setSaving(true);
-    try {
-      const res = await fetch(apiPath("/api/site-settings"), {
-        method: "PUT",
-        credentials: "include",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ sharePageCompressMode: mode }),
-      });
-      if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
-        throw new Error(data?.error || `HTTP ${res.status}`);
+  // 点击档位即自动保存；连续切换用短防抖合并为最后一次请求，避免旧请求覆盖新选择。
+  const persist = useCallback(
+    async (target: ShareQualityMode) => {
+      setSaving(true);
+      try {
+        const res = await fetch(apiPath("/api/site-settings"), {
+          method: "PUT",
+          credentials: "include",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ sharePageCompressMode: target }),
+        });
+        if (!res.ok) {
+          const data = await res.json().catch(() => ({}));
+          throw new Error(data?.error || `HTTP ${res.status}`);
+        }
+        setSavedMode(target);
+        invalidateSiteSettings();
+        const label = QUALITY_MODES.find((m) => m.value === target)?.label ?? target;
+        toast.success(`分享页画质已切换为「${label}」`);
+      } catch (err) {
+        setMode(savedMode);
+        toast.error(err instanceof Error ? err.message : "切换分享画质失败");
+      } finally {
+        setSaving(false);
       }
-      setSavedMode(mode);
-      invalidateSiteSettings();
-      toast.success("分享页画质已保存");
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "保存分享画质失败");
-    } finally {
-      setSaving(false);
-    }
-  }, [mode, saving, toast]);
+    },
+    [savedMode, toast]
+  );
 
-  const dirty = mode !== savedMode;
+  const selectMode = useCallback(
+    (next: ShareQualityMode) => {
+      if (loading || next === mode) return;
+      setMode(next);
+      pendingMode.current = next;
+      setPending(true);
+      if (saveTimer.current !== null) window.clearTimeout(saveTimer.current);
+      saveTimer.current = window.setTimeout(() => {
+        const target = pendingMode.current;
+        pendingMode.current = null;
+        saveTimer.current = null;
+        setPending(false);
+        if (target) void persist(target);
+      }, 250);
+    },
+    [loading, mode, persist]
+  );
+
+  useEffect(() => {
+    return () => {
+      if (saveTimer.current !== null) window.clearTimeout(saveTimer.current);
+    };
+  }, []);
 
   return (
     <section className="rounded-2xl border border-border bg-card p-4">
@@ -87,15 +117,16 @@ export function ShareQualityCard() {
             </p>
           </div>
         </div>
-        <button
-          type="button"
-          onClick={() => void save()}
-          disabled={!dirty || saving || loading}
-          className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-accent px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-45"
-        >
-          {saving ? <RefreshCw className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}
-          保存画质
-        </button>
+        <span className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-border px-2.5 py-1.5 text-[11px] text-muted">
+          {saving || pending ? (
+            <>
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              正在应用…
+            </>
+          ) : (
+            "点击档位自动保存"
+          )}
+        </span>
       </div>
 
       <div className="mt-3 grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
@@ -107,8 +138,9 @@ export function ShareQualityCard() {
               type="button"
               role="radio"
               aria-checked={active}
-              onClick={() => setMode(item.value)}
-              className={`rounded-xl border px-3 py-2.5 text-left transition-colors ${
+              onClick={() => void selectMode(item.value)}
+              disabled={loading}
+              className={`rounded-xl border px-3 py-2.5 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${
                 active
                   ? "border-accent/60 bg-accent/10"
                   : "border-border bg-background/50 hover:border-accent/40"

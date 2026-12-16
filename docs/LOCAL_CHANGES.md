@@ -577,3 +577,11 @@ ca36706 feat: 在线书源、元数据点击跳转、刮削增强与系列信息
 - **前端**：`components/ShareQualityCard.tsx` 放在「设置 → 分享管理」顶部，四档单选卡片 + 保存按钮，只提交 `sharePageCompressMode`，保存后 `invalidateSiteSettings()`；文案说明只影响未登录分享页在线阅读，下载始终为原文件。
 - 主要文件：`internal/config/config.go`、`config_test.go`、`internal/handler/settings.go`、`images.go`、`share_handler_test.go`、`frontend/src/components/ShareQualityCard.tsx`、`components/ShareManagementPanel.tsx`。
 - 验证：`go build ./...`、`go test ./internal/store ./internal/handler ./internal/config` 全部通过；前端 `tsc --noEmit`、`npm run build:all` 通过；重启 5080 后实测同一分享页 533KB 原图：均衡档返回 141KB（`X-Page-Compressed: 1`）、`orig=1` 返回 533KB、原图档 `X-Page-Compressed: 0`、省流档返回 62KB，下载仍为原文件打包（约 34MB 附件）；无头浏览器实测四档单选与保存生效、分享页图片正常加载、`PAGE_ERRORS: 0`。
+
+### 13. 修复分享开关滑块越界（2026-12-16 增补十）
+
+- 分享管理页的「启用/停用」开关与分享弹窗的「允许下载」开关，滑块 `<span>` 是绝对定位但漏写 `left`，浏览器按按钮的居中对齐算出初始位置，再叠加 `translate-x-[18px]` / `translate-x-[14px]` 后滑块整个跑到轨道右侧外面（视觉上白点贴在轨道外、甚至挨着删除按钮）。
+- 修复：两个滑块均补 `left-0.5`，并改用站内其他开关一致的整档位移——管理页 `translate-x-4`（36px 轨道 / 16px 滑块），弹窗内 `translate-x-3`（28px 轨道 / 12px 滑块），关闭态 `translate-x-0`；开/关两侧均留 2px 内边距。
+- 验证：`tsc --noEmit`、`npm run build:all`、重编译嵌入前端的服务端二进制并重启 5080；无头浏览器实测管理页开关开态滑块 `x=轨道+18px`、弹窗开关关态 `x=轨道+2px` / 开态 `x=轨道+14px`，截图确认白点完整落在轨道内，`PAGE_ERRORS: 0`。
+- **开关/保存后不再重新拉列表**：`Toast.tsx` 的 `contextValue` 原来每次渲染都新建对象，任一 toast 弹出都会让所有 `useToast()` 消费者拿到新引用；分享管理面板与画质卡片的 `load` 依赖它，`toast.success()` 后又触发 `useEffect` 重新 `GET /api/shares`，视觉上像整页刷新。改为 `useMemo` 稳定上下文（内部四个回调本就是 `useCallback`）。实测开启/关闭各只发 1 次 `PUT /api/shares/:id`，`GET /api/shares` 额外请求数为 0。
+- **分享页画质改为点选即保存**：去掉「保存画质」按钮，点击档位即乐观切换并用 250ms 防抖合并连续点击（只发最后一次），成功后提示并 `invalidateSiteSettings()`，失败回滚。实测连续「省流 → 均衡」只发 1 次 `PUT {"sharePageCompressMode":"balanced"}`，可见卡片与服务端配置均为 `balanced`。

@@ -248,8 +248,8 @@ export default function ComicShareDialog({ open, onClose, comicId, comicTitle }:
                 }`}
               >
                 <span
-                  className={`absolute top-0.5 h-3 w-3 rounded-full bg-white shadow transition-transform ${
-                    allowDownload ? "translate-x-[14px]" : "translate-x-0.5"
+                  className={`absolute left-0.5 top-0.5 h-3 w-3 rounded-full bg-white shadow transition-transform ${
+                    allowDownload ? "translate-x-3" : "translate-x-0"
                   }`}
                 />
               </span>

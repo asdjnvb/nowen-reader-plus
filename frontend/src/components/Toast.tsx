@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext, useState, useCallback, useRef, useEffect } from "react";
+import { createContext, useContext, useState, useCallback, useRef, useEffect, useMemo } from "react";
 import { CheckCircle, XCircle, AlertTriangle, Info, X } from "lucide-react";
 import { useLocale } from "@/lib/i18n";
 
@@ -142,13 +142,16 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
     return () => window.removeEventListener(COMICS_LOAD_ERROR_EVENT, handleComicsLoadError);
   }, [addToast]);
 
-  const contextValue: ToastContextType = {
-    toast: addToast,
-    success: useCallback((msg: string, dur?: number) => addToast(msg, "success", dur), [addToast]),
-    error: useCallback((msg: string, dur?: number) => addToast(msg, "error", dur), [addToast]),
-    warning: useCallback((msg: string, dur?: number) => addToast(msg, "warning", dur), [addToast]),
-    info: useCallback((msg: string, dur?: number) => addToast(msg, "info", dur), [addToast]),
-  };
+  const success = useCallback((msg: string, dur?: number) => addToast(msg, "success", dur), [addToast]);
+  const error = useCallback((msg: string, dur?: number) => addToast(msg, "error", dur), [addToast]);
+  const warning = useCallback((msg: string, dur?: number) => addToast(msg, "warning", dur), [addToast]);
+  const info = useCallback((msg: string, dur?: number) => addToast(msg, "info", dur), [addToast]);
+  // 必须 memo：否则任意一条 toast 弹出都会让所有 useToast() 消费者拿到新对象，
+  // 依赖它的 useEffect（如分享管理列表）会跟着重新拉取，表现为「操作一下页面刷新一次」。
+  const contextValue = useMemo<ToastContextType>(
+    () => ({ toast: addToast, success, error, warning, info }),
+    [addToast, success, error, warning, info]
+  );
 
   return (
     <ToastContext.Provider value={contextValue}>
