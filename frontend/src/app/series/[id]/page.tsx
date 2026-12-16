@@ -730,9 +730,9 @@ export default function SeriesDetailPage() {
                 </div>
               ) : (
                 <div className="mt-3 flex items-start gap-2">
-                  <h1 className="min-w-0 truncate text-2xl font-bold tracking-tight text-foreground sm:text-3xl">{series.title}</h1>
+                  <h1 className="text-2xl font-bold tracking-tight text-foreground sm:text-3xl">{series.title}</h1>
                   {series.canManage && <button onClick={() => setEditing(true)} title="修改系列名称" className="mt-1 shrink-0 rounded-lg p-1.5 text-muted hover:bg-card hover:text-foreground"><Pencil className="h-4 w-4" /></button>}
-                  <button onClick={() => setShareOpen(true)} title="分享系列" className="ml-auto mt-1 shrink-0 rounded-lg p-1.5 text-muted hover:bg-card hover:text-foreground"><Share2 className="h-4 w-4" /></button>
+                  <button onClick={() => setShareOpen(true)} title="分享系列" className="mt-1 shrink-0 rounded-lg p-1.5 text-muted hover:bg-card hover:text-foreground"><Share2 className="h-4 w-4" /></button>
                 </div>
               )}
 
