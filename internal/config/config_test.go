@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestSiteConfigPath(t *testing.T) {
@@ -258,5 +259,53 @@ func TestResolvedScanRulesNamingDefaults(t *testing.T) {
 	}
 	if rules.Naming.Configured {
 		t.Error("defaulted naming must not be marked as configured")
+	}
+}
+
+func TestSharePageCompressMode(t *testing.T) {
+	// 非法值归一到默认值「均衡」。
+	if got := NormalizeSharePageCompressMode(""); got != ShareCompressBalanced {
+		t.Fatalf("empty mode = %q, want balanced", got)
+	}
+	if got := NormalizeSharePageCompressMode("bogus"); got != ShareCompressBalanced {
+		t.Fatalf("invalid mode = %q, want balanced", got)
+	}
+	if got := NormalizeSharePageCompressMode(" SAVER "); got != ShareCompressSaver {
+		t.Fatalf("normalize saver = %q", got)
+	}
+
+	// 注入临时配置，验证各档位的压缩参数。
+	t.Setenv("DATA_DIR", t.TempDir())
+	siteConfigMu.Lock()
+	oldCache, oldTs := siteConfigCache, siteConfigCacheTs
+	siteConfigCache = &SiteConfig{}
+	siteConfigCacheTs = time.Now()
+	siteConfigMu.Unlock()
+	t.Cleanup(func() {
+		siteConfigMu.Lock()
+		siteConfigCache, siteConfigCacheTs = oldCache, oldTs
+		siteConfigMu.Unlock()
+	})
+
+	preset := GetSharePageCompressPreset()
+	if !preset.Enabled || preset.Mode != ShareCompressBalanced || preset.TargetKB != 150 || preset.MaxWidth != 1600 {
+		t.Fatalf("default preset: %+v", preset)
+	}
+
+	for _, mode := range []string{ShareCompressOriginal, ShareCompressClarity, ShareCompressSaver} {
+		siteConfigMu.Lock()
+		siteConfigCache.SharePageCompressMode = mode
+		siteConfigCacheTs = time.Now()
+		siteConfigMu.Unlock()
+		p := GetSharePageCompressPreset()
+		if p.Mode != mode {
+			t.Fatalf("preset mode = %q, want %q", p.Mode, mode)
+		}
+		if mode == ShareCompressOriginal && p.Enabled {
+			t.Fatal("original preset must disable compression")
+		}
+		if mode != ShareCompressOriginal && !p.Enabled {
+			t.Fatalf("%s preset must enable compression", mode)
+		}
 	}
 }

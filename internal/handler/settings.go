@@ -70,6 +70,8 @@ type SiteConfigResponse struct {
 	PageCompressMaxWidth      int  `json:"pageCompressMaxWidth"`
 	PageCompressQuality       int  `json:"pageCompressQuality"`
 	PageCompressTargetKB      int  `json:"pageCompressTargetKB"`
+	// 公开分享页的在线阅读画质：original | clarity | balanced | saver。
+	SharePageCompressMode string `json:"sharePageCompressMode"`
 }
 
 // GET /api/site-settings — Get site settings
@@ -146,6 +148,7 @@ func (h *SettingsHandler) GetSettings(c *gin.Context) {
 		PageCompressMaxWidth:      config.GetPageCompressMaxWidth(),
 		PageCompressQuality:       config.GetPageCompressQuality(),
 		PageCompressTargetKB:      config.GetPageCompressTargetKB(),
+		SharePageCompressMode:     config.GetSharePageCompressMode(),
 	}
 
 	// 代理信息：地址按原文回显（密码掩码），另给出「实际生效」与「格式是否合法」，
@@ -220,6 +223,7 @@ func (h *SettingsHandler) UpdateSettings(c *gin.Context) {
 		PageCompressMaxWidth      *int    `json:"pageCompressMaxWidth"`
 		PageCompressQuality       *int    `json:"pageCompressQuality"`
 		PageCompressTargetKB      *int    `json:"pageCompressTargetKB"`
+		SharePageCompressMode     *string `json:"sharePageCompressMode"`
 		// ConvertExistingTags 为 true 时，保存后立刻把库里已有标签也转成目标字形。
 		ConvertExistingTags bool `json:"convertExistingTags"`
 	}
@@ -397,6 +401,9 @@ func (h *SettingsHandler) UpdateSettings(c *gin.Context) {
 	}
 	if body.PageCompressTargetKB != nil {
 		current.PageCompressTargetKB = config.ClampPageCompressTargetKB(*body.PageCompressTargetKB)
+	}
+	if body.SharePageCompressMode != nil {
+		current.SharePageCompressMode = config.NormalizeSharePageCompressMode(*body.SharePageCompressMode)
 	}
 	if credentialsChanged {
 		// 凭据变了，旧 token 必须作废，否则会一直沿用上一个账号的登录态。

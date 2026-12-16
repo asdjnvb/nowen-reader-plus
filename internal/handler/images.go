@@ -309,48 +309,69 @@ func isClientCompressRequest(c *gin.Context) bool {
 // 客户端（第三方 App / API 调用方）可以用 ?client=1 或 X-Nowen-Client: 1
 // 声明身份：此时是否允许压缩由独立的 pageCompressClientEnabled 决定，
 // 不再受网页端总开关约束，便于站点关掉网页压缩时仍让客户端按需取压缩图。
+//
+// 公开分享页（token 路由）另有一套独立配置：不带 cz 参数时按「设置 → 分享管理」
+// 里配置的分享画质档位自动压缩；带 orig=1 取原图，带显式 cz 参数则完全按参数走。
 func parsePageCompressOptions(c *gin.Context) service.PageCompressOptions {
-	if isClientCompressRequest(c) {
+	clientRequest := isClientCompressRequest(c)
+	sharePageRequest := strings.TrimSpace(c.Param("token")) != "" && strings.Contains(c.Request.URL.Path, "/share/")
+	if clientRequest {
 		if !config.GetPageCompressClientEnabled() {
 			return service.PageCompressOptions{}
 		}
-	} else if !config.GetPageCompressEnabled() {
+	} else if !sharePageRequest && !config.GetPageCompressEnabled() {
 		return service.PageCompressOptions{}
 	}
 	if c.Query("orig") == "1" {
 		return service.PageCompressOptions{}
 	}
-	if c.Query("cz") != "1" {
-		return service.PageCompressOptions{}
-	}
-
-	thresholdKB := config.GetPageCompressThresholdKB()
-	if v, err := strconv.Atoi(c.Query("cth")); err == nil && v > 0 {
-		thresholdKB = config.ClampPageCompressThresholdKB(v)
-	}
-	maxWidth := config.GetPageCompressMaxWidth()
-	if v, err := strconv.Atoi(c.Query("cw")); err == nil && v > 0 {
-		maxWidth = config.ClampPageCompressMaxWidth(v)
-	}
-	quality := config.GetPageCompressQuality()
-	if v, err := strconv.Atoi(c.Query("cq")); err == nil && v > 0 {
-		quality = config.ClampPageCompressQuality(v)
-	}
-	// 目标体积：显式传 ct=0 表示「这次不要目标体积模式」，不传则沿用站点默认。
-	targetKB := config.GetPageCompressTargetKB()
-	if raw, ok := c.GetQuery("ct"); ok {
-		if v, err := strconv.Atoi(raw); err == nil {
-			targetKB = config.ClampPageCompressTargetKB(v)
+	if raw, ok := c.GetQuery("cz"); ok {
+		if raw != "1" || (!clientRequest && !config.GetPageCompressEnabled()) {
+			return service.PageCompressOptions{}
+		}
+		thresholdKB := config.GetPageCompressThresholdKB()
+		if v, err := strconv.Atoi(c.Query("cth")); err == nil && v > 0 {
+			thresholdKB = config.ClampPageCompressThresholdKB(v)
+		}
+		maxWidth := config.GetPageCompressMaxWidth()
+		if v, err := strconv.Atoi(c.Query("cw")); err == nil && v > 0 {
+			maxWidth = config.ClampPageCompressMaxWidth(v)
+		}
+		quality := config.GetPageCompressQuality()
+		if v, err := strconv.Atoi(c.Query("cq")); err == nil && v > 0 {
+			quality = config.ClampPageCompressQuality(v)
+		}
+		// 目标体积：显式传 ct=0 表示「这次不要目标体积模式」，不传则沿用站点默认。
+		targetKB := config.GetPageCompressTargetKB()
+		if raw, ok := c.GetQuery("ct"); ok {
+			if v, err := strconv.Atoi(raw); err == nil {
+				targetKB = config.ClampPageCompressTargetKB(v)
+			}
+		}
+		return service.PageCompressOptions{
+			Enabled:        true,
+			ThresholdBytes: int64(thresholdKB) * 1024,
+			MaxWidth:       maxWidth,
+			Quality:        quality,
+			TargetBytes:    int64(targetKB) * 1024,
 		}
 	}
 
-	return service.PageCompressOptions{
-		Enabled:        true,
-		ThresholdBytes: int64(thresholdKB) * 1024,
-		MaxWidth:       maxWidth,
-		Quality:        quality,
-		TargetBytes:    int64(targetKB) * 1024,
+	// 分享页：没有显式 cz / orig 时，使用独立的分享画质档位。
+	if sharePageRequest && !clientRequest {
+		preset := config.GetSharePageCompressPreset()
+		if !preset.Enabled {
+			return service.PageCompressOptions{}
+		}
+		return service.PageCompressOptions{
+			Enabled:        true,
+			ThresholdBytes: int64(preset.ThresholdKB) * 1024,
+			MaxWidth:       preset.MaxWidth,
+			Quality:        preset.Quality,
+			TargetBytes:    int64(preset.TargetKB) * 1024,
+		}
 	}
+	return service.PageCompressOptions{}
 }
 
 // ============================================================

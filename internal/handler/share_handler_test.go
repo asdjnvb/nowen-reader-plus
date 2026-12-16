@@ -3,9 +3,12 @@ package handler
 import (
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
+	"github.com/gin-gonic/gin"
+	"github.com/nowen-reader/nowen-reader/internal/config"
 	"github.com/nowen-reader/nowen-reader/internal/store"
 )
 
@@ -28,6 +31,54 @@ func TestShareInactiveStatus(t *testing.T) {
 	}
 	if status, _, _ := shareInactiveStatus(&store.ComicShare{Enabled: true}, now); status != 0 {
 		t.Fatalf("permanent share status = %d, want 0", status)
+	}
+}
+
+func sharePageCompressContext(rawURL string) *gin.Context {
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodGet, rawURL, nil)
+	c.Params = gin.Params{{Key: "token", Value: "sh_test"}}
+	return c
+}
+
+func TestSharePageCompressOptions(t *testing.T) {
+	// 临时切换站点配置，避免污染真实 site-config.json。
+	t.Setenv("DATA_DIR", t.TempDir())
+	original := config.GetSiteConfig()
+	defer func() { _ = config.SaveSiteConfig(&original) }()
+
+	cfg := original
+	cfg.SharePageCompressMode = config.ShareCompressBalanced
+	if err := config.SaveSiteConfig(&cfg); err != nil {
+		t.Fatalf("save test config: %v", err)
+	}
+
+	// 分享页默认按均衡档自动压缩（与阅读器总开关无关）。
+	opts := parsePageCompressOptions(sharePageCompressContext("/api/share/sh_test/page/0"))
+	if !opts.Enabled || opts.TargetBytes != 150*1024 || opts.MaxWidth != 1600 {
+		t.Fatalf("default share compress options: %+v", opts)
+	}
+
+	// orig=1 临时取原图。
+	opts = parsePageCompressOptions(sharePageCompressContext("/api/share/sh_test/page/0?orig=1"))
+	if opts.Enabled {
+		t.Fatal("orig=1 must disable compression")
+	}
+
+	// 显式 cz 参数覆盖分享档位。
+	opts = parsePageCompressOptions(sharePageCompressContext("/api/share/sh_test/page/0?cz=1&cw=900&ct=80"))
+	if !opts.Enabled || opts.MaxWidth != 900 || opts.TargetBytes != 80*1024 {
+		t.Fatalf("explicit params: %+v", opts)
+	}
+
+	// 配置为原图时不压缩。
+	cfg.SharePageCompressMode = config.ShareCompressOriginal
+	if err := config.SaveSiteConfig(&cfg); err != nil {
+		t.Fatalf("save original mode: %v", err)
+	}
+	opts = parsePageCompressOptions(sharePageCompressContext("/api/share/sh_test/page/0"))
+	if opts.Enabled {
+		t.Fatalf("original mode must not compress: %+v", opts)
 	}
 }
 

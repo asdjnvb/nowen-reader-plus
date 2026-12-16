@@ -96,6 +96,9 @@ type SiteConfig struct {
 	PageCompressQuality int `json:"pageCompressQuality,omitempty"`
 	// PageCompressTargetKB 目标体积（KB），0 表示不启用目标体积模式（沿用固定宽度+质量）。
 	PageCompressTargetKB int `json:"pageCompressTargetKB,omitempty"`
+	// SharePageCompressMode 公开分享页的在线阅读画质：original | clarity | balanced | saver。
+	// 与登录阅读器的压缩设置相互独立，缺省 balanced（压缩）；下载接口始终给原文件。
+	SharePageCompressMode string `json:"sharePageCompressMode,omitempty"`
 
 	// StorageThreshold 存储用量预警阈值（数据管理模块）。
 	// 任一字段为 0 表示不启用对应阈值。
@@ -623,6 +626,65 @@ func ClampPageCompressTargetKB(v int) int {
 		return 0
 	}
 	return clampInt(v, MinPageCompressTargetKB, MaxPageCompressTargetKB)
+}
+
+// 公开分享页的阅读画质档位。
+const (
+	ShareCompressOriginal = "original"
+	ShareCompressClarity  = "clarity"
+	ShareCompressBalanced = "balanced"
+	ShareCompressSaver    = "saver"
+
+	DefaultSharePageCompressMode = ShareCompressBalanced
+)
+
+// NormalizeSharePageCompressMode 把非法值归一到合法档位，缺省按「均衡」压缩。
+func NormalizeSharePageCompressMode(v string) string {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case ShareCompressOriginal, ShareCompressClarity, ShareCompressBalanced, ShareCompressSaver:
+		return strings.ToLower(strings.TrimSpace(v))
+	default:
+		return DefaultSharePageCompressMode
+	}
+}
+
+// GetSharePageCompressMode 返回公开分享页当前配置的画质档位。
+func GetSharePageCompressMode() string {
+	return NormalizeSharePageCompressMode(loadSiteConfig().SharePageCompressMode)
+}
+
+// SharePageCompressPreset 是某一档分享画质对应的页面压缩参数。
+type SharePageCompressPreset struct {
+	Mode        string
+	Enabled     bool
+	ThresholdKB int
+	MaxWidth    int
+	Quality     int
+	TargetKB    int
+}
+
+// GetSharePageCompressPreset 返回当前分享页画质档位的具体参数。
+// 与阅读器的站点开关无关：分享页需要独立配置，下载永远返回原文件。
+func GetSharePageCompressPreset() SharePageCompressPreset {
+	switch GetSharePageCompressMode() {
+	case ShareCompressOriginal:
+		return SharePageCompressPreset{Mode: ShareCompressOriginal}
+	case ShareCompressClarity:
+		return SharePageCompressPreset{
+			Mode: ShareCompressClarity, Enabled: true,
+			ThresholdKB: MinPageCompressThresholdKB, MaxWidth: 2000, Quality: 85, TargetKB: 300,
+		}
+	case ShareCompressSaver:
+		return SharePageCompressPreset{
+			Mode: ShareCompressSaver, Enabled: true,
+			ThresholdKB: MinPageCompressThresholdKB, MaxWidth: 1100, Quality: 60, TargetKB: 80,
+		}
+	default:
+		return SharePageCompressPreset{
+			Mode: ShareCompressBalanced, Enabled: true,
+			ThresholdKB: MinPageCompressThresholdKB, MaxWidth: 1600, Quality: 75, TargetKB: 150,
+		}
+	}
 }
 
 // GetPageSize returns configured items per page.

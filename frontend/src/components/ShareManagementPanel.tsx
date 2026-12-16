@@ -17,6 +17,7 @@ import {
   User,
 } from "lucide-react";
 import { useToast } from "@/components/Toast";
+import ShareQualityCard from "@/components/ShareQualityCard";
 import {
   buildShareUrl,
   copyToClipboard,
@@ -242,6 +243,9 @@ export function ShareManagementPanel() {
           刷新
         </button>
       </div>
+
+      {/* 分享页画质（独立于阅读器设置，下载始终原文件） */}
+      <ShareQualityCard />
 
       {/* Stats */}
       <div className="grid grid-cols-3 gap-2.5">
