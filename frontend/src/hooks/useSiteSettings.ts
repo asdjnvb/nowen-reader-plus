@@ -20,10 +20,8 @@ interface SiteSettings {
   /** 刮削链路是否默认走代理；为 false 时面板上的「本次走代理」才有意义。 */
   metadataProxyEnabled: boolean;
   iconVersion: number;
-  /** 阅读页压缩的站点级总开关与默认画质档位。 */
+  /** 阅读页压缩的站点级总开关与默认画质档位；网页与客户端统一受总开关控制。 */
   pageCompressEnabled: boolean;
-  /** 是否允许第三方客户端（?client=1）主动请求压缩，独立于网页总开关。 */
-  pageCompressClientEnabled: boolean;
   pageCompressMode: CompressQualityMode;
 }
 
@@ -41,7 +39,6 @@ const defaultSettings: SiteSettings = {
   metadataProxyEnabled: true,
   iconVersion,
   pageCompressEnabled: true,
-  pageCompressClientEnabled: false,
   pageCompressMode: "balanced",
 };
 
@@ -68,7 +65,6 @@ async function fetchSiteSettings(): Promise<SiteSettings> {
       metadataProxyEnabled: data.metadataProxyEnabled ?? true,
       iconVersion: version,
       pageCompressEnabled: data.pageCompressEnabled ?? true,
-      pageCompressClientEnabled: data.pageCompressClientEnabled ?? false,
       pageCompressMode: normalizeCompressQualityMode(data.pageCompressMode),
     };
   } catch {

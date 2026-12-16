@@ -14,14 +14,11 @@ import {
 /** 站点级的阅读页画质压缩配置（个人覆盖项在阅读器的选项面板里）。 */
 interface PageCompressConfig {
   pageCompressEnabled: boolean;
-  /** 允许第三方客户端用 ?client=1 / X-Nowen-Client: 1 主动请求压缩。 */
-  pageCompressClientEnabled: boolean;
   pageCompressMode: CompressQualityMode;
 }
 
 const DEFAULT_CONFIG: PageCompressConfig = {
   pageCompressEnabled: true,
-  pageCompressClientEnabled: false,
   pageCompressMode: "balanced",
 };
 
@@ -47,7 +44,6 @@ export function PageCompressCard() {
       const data = await res.json();
       setConfig({
         pageCompressEnabled: data.pageCompressEnabled ?? true,
-        pageCompressClientEnabled: data.pageCompressClientEnabled ?? false,
         pageCompressMode: normalizeCompressQualityMode(data.pageCompressMode),
       });
     } catch (err) {
@@ -142,26 +138,6 @@ export function PageCompressCard() {
             className={`relative h-6 w-11 shrink-0 rounded-full transition-colors disabled:opacity-60 ${config.pageCompressEnabled ? "bg-accent" : "bg-muted/40"}`}
           >
             <span className={`absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-white transition-transform ${config.pageCompressEnabled ? "translate-x-5" : "translate-x-0"}`} />
-          </button>
-        </div>
-
-        <div className="mt-5 flex items-center justify-between gap-4 border-t border-border/50 pt-4">
-          <div>
-            <div className="text-sm font-medium text-foreground">允许客户端按需请求压缩</div>
-            <p className="mt-1 text-xs leading-5 text-muted">
-              独立于上面的网页开关。第三方客户端按档位请求压缩时才生效；关闭后客户端请求一律返回原图。
-            </p>
-          </div>
-          <button
-            type="button"
-            role="switch"
-            aria-label="允许客户端按需请求压缩"
-            aria-checked={config.pageCompressClientEnabled}
-            disabled={saving !== null}
-            onClick={() => void persist({ pageCompressClientEnabled: !config.pageCompressClientEnabled }, config.pageCompressClientEnabled ? "已关闭客户端压缩" : "已开启客户端压缩")}
-            className={`relative h-6 w-11 shrink-0 rounded-full transition-colors disabled:opacity-60 ${config.pageCompressClientEnabled ? "bg-accent" : "bg-muted/40"}`}
-          >
-            <span className={`absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-white transition-transform ${config.pageCompressClientEnabled ? "translate-x-5" : "translate-x-0"}`} />
           </button>
         </div>
 

@@ -65,7 +65,6 @@ type SiteConfigResponse struct {
 	JmImage string `json:"jmImage"`
 	// 阅读页画质压缩（站点级默认值与总开关）。
 	PageCompressEnabled       bool `json:"pageCompressEnabled"`
-	PageCompressClientEnabled bool `json:"pageCompressClientEnabled"`
 	PageCompressThresholdKB   int  `json:"pageCompressThresholdKB"`
 	PageCompressMaxWidth      int  `json:"pageCompressMaxWidth"`
 	PageCompressQuality       int  `json:"pageCompressQuality"`
@@ -145,7 +144,6 @@ func (h *SettingsHandler) GetSettings(c *gin.Context) {
 		JmImage:             cfg.JmImage,
 
 		PageCompressEnabled:       config.GetPageCompressEnabled(),
-		PageCompressClientEnabled: config.GetPageCompressClientEnabled(),
 		PageCompressThresholdKB:   config.GetPageCompressThresholdKB(),
 		PageCompressMaxWidth:      config.GetPageCompressMaxWidth(),
 		PageCompressQuality:       config.GetPageCompressQuality(),
@@ -221,7 +219,6 @@ func (h *SettingsHandler) UpdateSettings(c *gin.Context) {
 		JmAPI                     *string `json:"jmApi"`
 		JmImage                   *string `json:"jmImage"`
 		PageCompressEnabled       *bool   `json:"pageCompressEnabled"`
-		PageCompressClientEnabled *bool   `json:"pageCompressClientEnabled"`
 		PageCompressThresholdKB   *int    `json:"pageCompressThresholdKB"`
 		PageCompressMaxWidth      *int    `json:"pageCompressMaxWidth"`
 		PageCompressQuality       *int    `json:"pageCompressQuality"`
@@ -389,10 +386,6 @@ func (h *SettingsHandler) UpdateSettings(c *gin.Context) {
 	if body.PageCompressEnabled != nil {
 		enabled := *body.PageCompressEnabled
 		current.PageCompressEnabled = &enabled
-	}
-	if body.PageCompressClientEnabled != nil {
-		enabled := *body.PageCompressClientEnabled
-		current.PageCompressClientEnabled = &enabled
 	}
 	if body.PageCompressThresholdKB != nil {
 		current.PageCompressThresholdKB = config.ClampPageCompressThresholdKB(*body.PageCompressThresholdKB)

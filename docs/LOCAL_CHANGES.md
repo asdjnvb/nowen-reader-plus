@@ -10,6 +10,8 @@
 > 2026-12-13 增补四：书库管理改版——创建/编辑改为分区块弹窗，去掉「Calibre 漫画库」选项（保留同目录 metadata.opf/cover.jpg 读取），并新增书库级「跳过元数据刮削」（详见「十二.7」）
 > 2026-12-13 增补五：书库弹窗精简——移除「无需选择 Calibre 书库」蓝色说明框与四个区块的数字角标（详见「十二.8」）
 > 2026-12-13 增补六：漫画详情页标题旁「改名」铅笔改为常显（原先桌面端 hover 才出现，容易被当成没有），交互与系列详情页一致（详见「十二.9」）
+> 2026-12-16 深夜 ~ 12-17 增补：系列页收藏/分享按钮最终布局、部署约定收紧（NAS 与 GitHub 都不再自动更新，详见「十六」）
+> 2026-12-17 增补：取消客户端独立压缩开关，网页与客户端统一受 `pageCompressEnabled` 控制（详见「十七」）
 > 基线：上游 `origin/main`（v1.2.6） → 本地 `main`
 > 状态：领先上游 **56 个提交**，尚未推送；当前工作区 **49 个改动文件（+2,780 / −546）+ 23 个新增文件**未提交
 
@@ -602,3 +604,21 @@ ca36706 feat: 在线书源、元数据点击跳转、刮削增强与系列信息
 - **前端**：系列页「收藏整部」精简为红心图标按钮，移到标题行铅笔（改名）图标右侧（保留收藏状态/交互）；「分享系列」移回操作栏「下载整部」右侧，恢复带文字按钮样式（收藏按钮移走后腾出空间，不会换行），打开双模式的 `ComicShareDialog`（`seriesId` 走系列 API、`comicId` 走单本 API）。标题保持原样不截断、不用 `ml-auto` 推到最右。公开分享页 `app/share/[token]/page.tsx` 新增系列首页（系列封面/信息/「共 N 卷」、卷网格卡片含封面、显示名、页/章数、阅读与逐卷下载按钮）；点击某卷调 `fetchPublicShareItem(token, itemIndex)` 后复用 `ShareComicView`/`ShareNovelView` 阅读，顶部返回按钮回到卷列表，小说章节改用后端返回的 `chapterBase` 拼接（跨单本/系列卷共用）。`ShareHeader` 增加 `onBack`/`backLabel` 与卷 `displayLabel` 展示；分享管理页对系列分享显示「系列」标记与动态文案。
 - **主要文件**：`internal/store/migrate_comic_share_series.go`、`db.go`、`share_store.go`；`internal/handler/share_handler.go`、`routes_share.go`、`share_handler_test.go`（新增 `TestSeriesShareLifecycle`）；`frontend/src/api/shares.ts`、`components/ComicShareDialog.tsx`、`components/ShareManagementPanel.tsx`、`app/share/[token]/page.tsx`、`app/series/[id]/page.tsx`。
 - 验证：`go build ./...`、`go test ./internal/handler -run 'TestShare|TestSeriesShare'`、`go test ./internal/store -run TestComicShare` 通过；前端 `tsc -b`、`npm run build:all` 通过；`TestSeriesShareLifecycle` 覆盖创建/列表/公开根信息卷顺序/真实 TXT 卷阅读与章节/缺失文件卷 404/越界卷 404/令牌越权重定向/默认下载 403/允许下载 200/普通用户 403/停用 410/删除单条与整系列；本机 5080 已重启并复核 `/api/health`。
+
+### 16. 系列页收藏/分享按钮最终布局 + 部署约定收紧（2026-12-16 深夜 ~ 12-17）
+
+- **系列页按钮布局定稿**（`frontend/src/app/series/[id]/page.tsx`）：
+  - 「收藏整部」由带文字的大按钮精简为**红心图标按钮**，移到标题行改名铅笔图标右侧（固定间距 `gap-2`），已收藏时红心填充变红；保留 `handleToggleSeriesFavorite`、`favoriteBusy`、`aria-pressed`、title 提示等全部状态与交互。
+  - 「分享系列」从标题行移回操作栏「下载整部」右侧，**恢复带文字按钮**（`Share2` + "分享系列"）。曾尝试纯图标、标题行 `ml-auto`、标题固定宽度等方案，均因换行/随名字长短移动/太靠右被否；收藏按钮移走后操作栏腾出空间，带文字按钮不会换行。
+  - 标题保持原样（不截断、不用 `ml-auto` 推到最右）；分享仍打开双模式 `ComicShareDialog`。
+- **本机部署**：5080 重建重启多次以复核每个位置微调，最终版 health 200、前端资源 `index-Cb-iBDT2.js` 生效。
+- **NAS 同步**（用户明确要求，23:57~23:59）：`CGO_ENABLED=0 GOOS=linux GOARCH=amd64` 交叉编译（注意 `unc` 是 Windows 程序不认 Git Bash 的 `/tmp`，须把二进制放项目目录用相对路径上传）→ `MSYS_NO_PATHCONV=1 unc file upload ./nowen-server-linux-tmp /volume1/docker/nowen-reader-pro/nowen-reader --on-conflict replace --verify --yes`（size 52,928,780 一致）→ 重启 pro 容器 `1b44ae9ca7a1…`。日志确认迁移 68 应用成功、前端内嵌、服务监听 3000（宿主 6681）；二进制核验含 `series/:id/share`、`item/:itemIndex`、`PublicSeriesItem`、`download_disabled` 等串。临时产物已删。
+- **部署约定收紧**（用户 00:00 要求）：默认只部署本机 5080，**不再自动 commit/push GitHub**，也不自动更新 NAS；只有用户明确说「同步 NAS / 同步 GitHub / 推送 / 上线」时才操作对应目标。此前每轮改完自动提交推送的做法已停止。
+- 相关提交（本次位置调整均在 2026-12-16 内完成并推送）：`048b496`、`d8085e5`、`11b971a`；本轮文档增补按新约定不再自动提交。
+
+### 17. 取消客户端独立压缩开关，前后端统一（2026-12-17）
+
+- **背景**：后端原有一套「客户端独立压缩开关」——`pageCompressClientEnabled` 配置字段 + `GetPageCompressClientEnabled()` + `isClientCompressRequest()`（识别 `?client=1` / `X-Nowen-Client: 1`），第三方客户端带标识时可绕开网页总开关 `pageCompressEnabled` 单独请求压缩。本次改动取消该旁路，网页与客户端一视同仁。
+- **后端**（其他页面先改，`internal/config/config.go`、`internal/handler/images.go`、`internal/handler/settings.go`）：删除 `PageCompressClientEnabled` 字段与两个函数；`parsePageCompressOptions` 不再区分客户端请求，站内阅读统一由 `pageCompressEnabled` 控制，关闭时所有压缩参数返回原图；分享页 token 路由仍走独立的分享画质档位配置（不受该开关影响）；`SiteConfigResponse`/`UpdateSettings` 同步移除该字段的回显与写入。
+- **前端**（本次清理，`frontend/src/components/PageCompressCard.tsx`、`frontend/src/hooks/useSiteSettings.ts`）：删除设置页「允许客户端按需请求压缩」开关 UI 与类型/默认值/读写逻辑（原开关已失效、回显恒为默认 false）；`SiteSettings` 接口与 `defaultSettings`/`fetchSiteSettings` 同步移除该字段。全仓库已无 `pageCompressClientEnabled`/`X-Nowen-Client`/`client=1` 引用。
+- **验证与部署**：`go build ./...`、`go test ./internal/config ./internal/handler ./internal/store`（含分享/设置用例）、`tsc -b`、`npm run build:all` 均通过；本机 5080 重建重启 health 200、前端资源 `index-BDB2hCB2.js`，`GET /api/site-settings` 已无 `pageCompressClientEnabled` 字段。NAS pro 容器（6681）已同步：交叉编译覆盖二进制（52,964,022 字节）、重启、日志确认 `Server started`，二进制核验无旧开关串、保留 `pageCompressEnabled`/系列分享路由。

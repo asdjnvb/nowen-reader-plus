@@ -288,15 +288,6 @@ func serveComicPageImage(c *gin.Context, id string, pageIndex int) {
 	http.ServeContent(c.Writer, c.Request, filepath.Base(result.Path), result.ModTime, file)
 }
 
-// isClientCompressRequest 判断调用方是否显式声明自己是客户端。
-// 用一个独立标识而不是 cookie/UA：网页端不会带，客户端一行请求头即可。
-func isClientCompressRequest(c *gin.Context) bool {
-	if v := strings.TrimSpace(c.GetHeader("X-Nowen-Client")); v == "1" || strings.EqualFold(v, "true") {
-		return true
-	}
-	return c.Query("client") == "1"
-}
-
 // parsePageCompressOptions 解析页面压缩参数。
 //
 //	cz=1            开启压缩（缺省不压缩）
@@ -306,27 +297,21 @@ func isClientCompressRequest(c *gin.Context) bool {
 //	ct=<KB>         目标体积；ct=0 显式关闭目标体积模式，缺省用站点设置
 //	orig=1          强制返回原图（「查看原图」入口）
 //
-// 客户端（第三方 App / API 调用方）可以用 ?client=1 或 X-Nowen-Client: 1
-// 声明身份：此时是否允许压缩由独立的 pageCompressClientEnabled 决定，
-// 不再受网页端总开关约束，便于站点关掉网页压缩时仍让客户端按需取压缩图。
+// 站内阅读（网页与 App 客户端一视同仁）由 pageCompressEnabled 总开关控制：
+// 关闭时所有压缩参数一律忽略并返回原图。
 //
 // 公开分享页（token 路由）另有一套独立配置：不带 cz 参数时按「设置 → 分享管理」
 // 里配置的分享画质档位自动压缩；带 orig=1 取原图，带显式 cz 参数则完全按参数走。
 func parsePageCompressOptions(c *gin.Context) service.PageCompressOptions {
-	clientRequest := isClientCompressRequest(c)
 	sharePageRequest := strings.TrimSpace(c.Param("token")) != "" && strings.Contains(c.Request.URL.Path, "/share/")
-	if clientRequest {
-		if !config.GetPageCompressClientEnabled() {
-			return service.PageCompressOptions{}
-		}
-	} else if !sharePageRequest && !config.GetPageCompressEnabled() {
+	if !sharePageRequest && !config.GetPageCompressEnabled() {
 		return service.PageCompressOptions{}
 	}
 	if c.Query("orig") == "1" {
 		return service.PageCompressOptions{}
 	}
 	if raw, ok := c.GetQuery("cz"); ok {
-		if raw != "1" || (!clientRequest && !config.GetPageCompressEnabled()) {
+		if raw != "1" || !config.GetPageCompressEnabled() {
 			return service.PageCompressOptions{}
 		}
 		thresholdKB := config.GetPageCompressThresholdKB()
@@ -358,7 +343,7 @@ func parsePageCompressOptions(c *gin.Context) service.PageCompressOptions {
 	}
 
 	// 分享页：没有显式 cz / orig 时，使用独立的分享画质档位。
-	if sharePageRequest && !clientRequest {
+	if sharePageRequest {
 		preset := config.GetSharePageCompressPreset()
 		if !preset.Enabled {
 			return service.PageCompressOptions{}
