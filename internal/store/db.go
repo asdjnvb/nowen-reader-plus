@@ -691,6 +691,21 @@ func createTables() error {
 		`CREATE INDEX IF NOT EXISTS "MTL_status_idx" ON "MetadataTranslateLog"("status")`,
 		`CREATE INDEX IF NOT EXISTS "MTL_createdAt_idx" ON "MetadataTranslateLog"("createdAt" DESC)`,
 
+		// ComicShare (只读分享链接)
+		`CREATE TABLE IF NOT EXISTS "ComicShare" (
+			"id"           TEXT NOT NULL PRIMARY KEY,
+			"comicId"      TEXT NOT NULL,
+			"createdBy"    TEXT NOT NULL DEFAULT '',
+			"enabled"      BOOLEAN NOT NULL DEFAULT 1,
+			"allowDownload" BOOLEAN NOT NULL DEFAULT 0,
+			"expiresAt"    DATETIME,
+			"viewCount"    INTEGER NOT NULL DEFAULT 0,
+			"lastViewedAt" DATETIME,
+			"createdAt"    DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+		)`,
+		`CREATE INDEX IF NOT EXISTS "ComicShare_comicId_idx" ON "ComicShare"("comicId")`,
+		`CREATE INDEX IF NOT EXISTS "ComicShare_createdAt_idx" ON "ComicShare"("createdAt" DESC)`,
+
 		// ============================================================
 		// library_root_paths (书库多目录支持)
 		// ============================================================

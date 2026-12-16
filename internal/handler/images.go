@@ -230,6 +230,13 @@ func (h *ImageHandler) GetPageImage(c *gin.Context) {
 	if err := checkComicAccess(c, id); err != nil {
 		return
 	}
+	serveComicPageImage(c, id, pageIndex)
+}
+
+// serveComicPageImage 输出某本漫画指定页的图片（含画质压缩参数）。
+// 调用方负责完成漫画存在性与访问/分享校验。
+func serveComicPageImage(c *gin.Context, id string, pageIndex int) {
+	var err error
 	// 阅读页画质压缩：参数由前端按阅读器设置传入，这里只做范围夹取。
 	// 站点级总开关关闭时一律返回原图。
 	compressOpts := parsePageCompressOptions(c)

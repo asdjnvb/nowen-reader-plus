@@ -46,6 +46,7 @@ const DataQA = React.lazy(() => import("@/app/data-qa/page"));
 const FileStats = React.lazy(() => import("@/app/file-stats/page"));
 const History = React.lazy(() => import("@/app/history/page"));
 const BookFlipDevPage = React.lazy(() => import("@/app/dev/book-flip/page"));
+const ShareViewer = React.lazy(() => import("@/app/share/[token]/page"));
 
 /** 动态设置浏览器标签页标题（随路由与语言变化） */
 function SiteTitle() {
@@ -133,37 +134,69 @@ function ShellRouteLayout() {
   );
 }
 
+/** 已登录应用的统一外壳：鉴权、标题、全局进度条、底部导航。 */
+function AuthShellLayout() {
+  return (
+    <AuthGuard>
+      <SiteTitle />
+      <LibraryTypeCompatibilityGuard />
+      <PageProgressBar />
+      <Outlet />
+      <MobileBottomNav />
+    </AuthGuard>
+  );
+}
+
+function ShareRouteFallback() {
+  return (
+    <div className="flex min-h-dvh items-center justify-center bg-background">
+      <div className="h-8 w-8 animate-spin rounded-full border-2 border-border border-t-accent" />
+    </div>
+  );
+}
+
 function AppRoutes() {
   return (
     <Routes>
-      <Route element={<ShellRouteLayout />}>
-        <Route index element={<Home />} />
-        <Route path="books" element={<BooksPage />} />
-        <Route path="favorites" element={<BooksPage favoritesView />} />
-        <Route path="recommendations" element={<Recommendations />} />
-        <Route path="stats" element={<Stats />} />
-        <Route path="logs" element={<AdminRoute><Logs /></AdminRoute>} />
-        <Route path="settings" element={<Settings />} />
-        <Route path="history" element={<History />} />
-        <Route path="scraper" element={<AdminRoute><Scraper /></AdminRoute>} />
-        <Route path="collections" element={<AdminRoute><Collections /></AdminRoute>} />
-        <Route path="sources" element={<OnlineSources />} />
-        <Route path="sources/discover/:id" element={<SourceDiscover />} />
-        <Route path="online/:id" element={<OnlineBookDetail />} />
-        <Route path="discover" element={<Discover />} />
-        <Route path="tag-manager" element={<AdminRoute><TagManager /></AdminRoute>} />
-        <Route path="data-admin" element={<AdminRoute><DataAdmin /></AdminRoute>} />
-        <Route path="data-qa" element={<AdminRoute><DataQA /></AdminRoute>} />
-        <Route path="file-stats" element={<AdminRoute><FileStats /></AdminRoute>} />
-      </Route>
+      {/* 公开只读分享页：不经过 AuthGuard，未登录也可打开 */}
+      <Route
+        path="share/:token"
+        element={
+          <React.Suspense fallback={<ShareRouteFallback />}>
+            <ShareViewer />
+          </React.Suspense>
+        }
+      />
+      <Route element={<AuthShellLayout />}>
+        <Route element={<ShellRouteLayout />}>
+          <Route index element={<Home />} />
+          <Route path="books" element={<BooksPage />} />
+          <Route path="favorites" element={<BooksPage favoritesView />} />
+          <Route path="recommendations" element={<Recommendations />} />
+          <Route path="stats" element={<Stats />} />
+          <Route path="logs" element={<AdminRoute><Logs /></AdminRoute>} />
+          <Route path="settings" element={<Settings />} />
+          <Route path="history" element={<History />} />
+          <Route path="scraper" element={<AdminRoute><Scraper /></AdminRoute>} />
+          <Route path="collections" element={<AdminRoute><Collections /></AdminRoute>} />
+          <Route path="sources" element={<OnlineSources />} />
+          <Route path="sources/discover/:id" element={<SourceDiscover />} />
+          <Route path="online/:id" element={<OnlineBookDetail />} />
+          <Route path="discover" element={<Discover />} />
+          <Route path="tag-manager" element={<AdminRoute><TagManager /></AdminRoute>} />
+          <Route path="data-admin" element={<AdminRoute><DataAdmin /></AdminRoute>} />
+          <Route path="data-qa" element={<AdminRoute><DataQA /></AdminRoute>} />
+          <Route path="file-stats" element={<AdminRoute><FileStats /></AdminRoute>} />
+        </Route>
 
-      <Route element={<AnimatedOutlet />}>
-        <Route path="comic/:id" element={<ComicDetailRoute />} />
-        <Route path="reader/:id" element={<ReaderRoute />} />
-        <Route path="novel/:id" element={<NovelReader />} />
-        <Route path="series/:id" element={<SeriesDetail />} />
-        <Route path="group/:id" element={<GroupDetail />} />
-        <Route path="dev/book-flip" element={<BookFlipDevPage />} />
+        <Route element={<AnimatedOutlet />}>
+          <Route path="comic/:id" element={<ComicDetailRoute />} />
+          <Route path="reader/:id" element={<ReaderRoute />} />
+          <Route path="novel/:id" element={<NovelReader />} />
+          <Route path="series/:id" element={<SeriesDetail />} />
+          <Route path="group/:id" element={<GroupDetail />} />
+          <Route path="dev/book-flip" element={<BookFlipDevPage />} />
+        </Route>
       </Route>
     </Routes>
   );
@@ -177,13 +210,7 @@ function App() {
           <I18nProvider>
             <AuthProvider>
               <ToastProvider>
-                <AuthGuard>
-                  <SiteTitle />
-                  <LibraryTypeCompatibilityGuard />
-                  <PageProgressBar />
-                  <AppRoutes />
-                  <MobileBottomNav />
-                </AuthGuard>
+                <AppRoutes />
               </ToastProvider>
             </AuthProvider>
           </I18nProvider>

@@ -24,6 +24,7 @@ import {
   Shield,
   Search,
   Link2,
+  Share2,
   X,
   RefreshCw,
   Eye,
@@ -72,6 +73,11 @@ const SourceManagementPanel = dynamic(
   { loading: LoadingSkeleton }
 );
 
+const ShareManagementPanel = dynamic(
+  () => import("@/components/ShareManagementPanel").then((mod) => mod.ShareManagementPanel),
+  { loading: LoadingSkeleton }
+);
+
 const ScanRulesPanel = dynamic(
   () => import("@/components/ScanRulesPanel").then((mod) => mod.ScanRulesPanel),
   { loading: LoadingSkeleton }
@@ -111,6 +117,7 @@ type SettingsTab =
   | "scan-rules"
   | "users"
   | "libraries"
+  | "shares"
   | "user-groups"
   | "diagnostics"
   | "reader"
@@ -151,7 +158,7 @@ export default function SettingsPage() {
     "account",
     "reader",
     ...(isAdmin
-      ? ["site" as const, "metadata" as const, "sources" as const, "scan-rules" as const, "users" as const, "libraries" as const, "user-groups" as const, "diagnostics" as const]
+      ? ["site" as const, "metadata" as const, "sources" as const, "scan-rules" as const, "users" as const, "libraries" as const, "shares" as const, "user-groups" as const, "diagnostics" as const]
       : []),
     "about",
   ];
@@ -204,6 +211,7 @@ export default function SettingsPage() {
         ...(isAdmin
           ? [
               { id: "libraries" as const, label: "书库管理", icon: <BookOpen className="h-[18px] w-[18px]" />, desc: "目录、权限、公开策略", keywords: ["书库", "目录", "权限", "library"] },
+              { id: "shares" as const, label: "分享管理", icon: <Share2 className="h-[18px] w-[18px]" />, desc: "只读分享链接，启停与撤销", keywords: ["分享", "分享链接", "只读", "share", "link"] },
               { id: "users" as const, label: "用户管理", icon: <Users className="h-[18px] w-[18px]" />, desc: "账号、角色、注册策略", keywords: ["用户", "账号", "角色", "user", "role"] },
               { id: "user-groups" as const, label: "权限组", icon: <Users className="h-[18px] w-[18px]" />, desc: "批量管理用户书库权限", keywords: ["权限组", "用户组", "权限", "group"] },
             ]
@@ -286,6 +294,7 @@ export default function SettingsPage() {
       {activeTab === "scan-rules" && <ScanRulesPanel />}
       {activeTab === "users" && <UserManagementPanel />}
       {activeTab === "libraries" && <LibraryManagementPanel />}
+      {activeTab === "shares" && <ShareManagementPanel />}
       {activeTab === "user-groups" && <UserGroupManagementPanel />}
       {activeTab === "diagnostics" && <NASDiagnosticsPanel />}
       {activeTab === "reader" && <ReaderPreferencesPanel isAdmin={isAdmin} />}

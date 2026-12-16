@@ -42,6 +42,7 @@ import {
   ImagePlus,
   RefreshCw,
   Download,
+  Share2,
   Languages,
   Pencil,
   Check,
@@ -53,6 +54,7 @@ import {
 import { useTranslation, useLocale } from "@/lib/i18n";
 import ForbiddenPage from "@/components/ForbiddenPage";
 import OnlineImportDialog from "@/components/OnlineImportDialog";
+import ComicShareDialog from "@/components/ComicShareDialog";
 import { useToast } from "@/components/Toast";
 import { MetadataScrapePanel } from "@/components/MetadataScrapePanel";
 import { SimilarComics } from "@/components/Recommendations";
@@ -196,6 +198,8 @@ export default function ComicDetailPage() {
 
   // 下载原文件（仅本地书籍）。
   const [exporting, setExporting] = useState(false);
+  // 只读分享弹窗
+  const [shareOpen, setShareOpen] = useState(false);
 
   useEffect(() => {
     alternativesRef.current = alternatives;
@@ -1287,6 +1291,17 @@ export default function ComicDetailPage() {
                     {exporting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
                   </button>
                 )}
+                {!isOnline && (
+                  <button
+                    type="button"
+                    onClick={() => setShareOpen(true)}
+                    aria-label="分享作品"
+                    title="分享作品"
+                    className="motion-button ml-1 flex h-7 w-7 items-center justify-center rounded-lg border border-border text-muted transition-all hover:border-accent hover:text-accent btn-press"
+                  >
+                    <Share2 className="h-3.5 w-3.5" />
+                  </button>
+                )}
               </div>
             </div>
             )}
@@ -2130,6 +2145,13 @@ export default function ComicDetailPage() {
         virtualId={comicId}
         bookTitle={comic?.title}
         onClose={() => setImportOpen(false)}
+      />
+
+      <ComicShareDialog
+        open={shareOpen}
+        onClose={() => setShareOpen(false)}
+        comicId={comicId}
+        comicTitle={comic?.title}
       />
     </div>
   );

@@ -40,7 +40,11 @@ func (h *ComicHandler) ExportComic(c *gin.Context) {
 	if plan.Temp {
 		defer plan.Cleanup()
 	}
+	writeExportPlan(c, plan)
+}
 
+// writeExportPlan 把一个已构建好的导出计划以附件形式写回响应。
+func writeExportPlan(c *gin.Context, plan *service.ExportPlan) {
 	contentType := mime.TypeByExtension(strings.ToLower(filepath.Ext(plan.Name)))
 	switch plan.Kind {
 	case service.ExportCBZ:
