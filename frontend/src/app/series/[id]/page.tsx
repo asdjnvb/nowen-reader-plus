@@ -730,8 +730,9 @@ export default function SeriesDetailPage() {
                 </div>
               ) : (
                 <div className="mt-3 flex items-start gap-2">
-                  <h1 className="text-2xl font-bold tracking-tight text-foreground sm:text-3xl">{series.title}</h1>
-                  {series.canManage && <button onClick={() => setEditing(true)} className="mt-1 rounded-lg p-1.5 text-muted hover:bg-card hover:text-foreground"><Pencil className="h-4 w-4" /></button>}
+                  <h1 className="min-w-0 truncate text-2xl font-bold tracking-tight text-foreground sm:text-3xl">{series.title}</h1>
+                  {series.canManage && <button onClick={() => setEditing(true)} title="修改系列名称" className="mt-1 shrink-0 rounded-lg p-1.5 text-muted hover:bg-card hover:text-foreground"><Pencil className="h-4 w-4" /></button>}
+                  <button onClick={() => setShareOpen(true)} title="分享系列" className="ml-auto mt-1 shrink-0 rounded-lg p-1.5 text-muted hover:bg-card hover:text-foreground"><Share2 className="h-4 w-4" /></button>
                 </div>
               )}
 
@@ -752,7 +753,6 @@ export default function SeriesDetailPage() {
                 {series.canManage && <button onClick={toggleLock} disabled={busy} className="flex h-10 items-center gap-2 rounded-xl border border-border px-4 text-sm text-muted hover:text-foreground">{series.manualLocked ? <Unlock className="h-4 w-4" /> : <Lock className="h-4 w-4" />}{series.manualLocked ? "恢复自动" : "锁定结构"}</button>}
                 {series.canManage && <button onClick={handleRedetect} disabled={busy || series.manualLocked} className="flex h-10 items-center gap-2 rounded-xl border border-border px-4 text-sm text-muted hover:text-foreground disabled:opacity-40"><RefreshCw className={`h-4 w-4 ${busy ? "animate-spin" : ""}`} />重新识别</button>}
                 <button onClick={openDownload} disabled={allItems.length === 0} className="flex h-10 items-center gap-2 rounded-xl border border-border px-4 text-sm text-foreground hover:bg-background disabled:opacity-40"><Download className="h-4 w-4" />下载整部</button>
-                <button onClick={() => setShareOpen(true)} className="flex h-10 items-center gap-2 rounded-xl border border-border px-4 text-sm text-foreground hover:bg-background"><Share2 className="h-4 w-4" />分享系列</button>
               </div>
 
               <div className="mt-5 max-w-3xl border-t border-border/50 pt-4">
