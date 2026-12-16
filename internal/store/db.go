@@ -695,6 +695,7 @@ func createTables() error {
 		`CREATE TABLE IF NOT EXISTS "ComicShare" (
 			"id"           TEXT NOT NULL PRIMARY KEY,
 			"comicId"      TEXT NOT NULL,
+			"seriesId"     TEXT NOT NULL DEFAULT '',
 			"createdBy"    TEXT NOT NULL DEFAULT '',
 			"enabled"      BOOLEAN NOT NULL DEFAULT 1,
 			"allowDownload" BOOLEAN NOT NULL DEFAULT 0,
@@ -704,6 +705,7 @@ func createTables() error {
 			"createdAt"    DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 		)`,
 		`CREATE INDEX IF NOT EXISTS "ComicShare_comicId_idx" ON "ComicShare"("comicId")`,
+		`CREATE INDEX IF NOT EXISTS "ComicShare_seriesId_idx" ON "ComicShare"("seriesId")`,
 		`CREATE INDEX IF NOT EXISTS "ComicShare_createdAt_idx" ON "ComicShare"("createdAt" DESC)`,
 
 		// ============================================================

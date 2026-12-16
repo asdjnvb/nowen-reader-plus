@@ -35,7 +35,7 @@ const STATE_META: Record<ShareState, { label: string; className: string }> = {
   active: { label: "有效", className: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400" },
   expired: { label: "已过期", className: "bg-amber-500/10 text-amber-600 dark:text-amber-400" },
   disabled: { label: "已停用", className: "bg-zinc-500/15 text-muted" },
-  missing: { label: "作品已删除", className: "bg-red-500/10 text-red-500" },
+  missing: { label: "内容已删除", className: "bg-red-500/10 text-red-500" },
 };
 
 function formatTime(iso: string | null): string {
@@ -106,6 +106,7 @@ export function ShareManagementPanel() {
         s.comicAuthor || "",
         s.id,
         s.comicId,
+        s.seriesId || "",
         s.createdByName || "",
         s.createdBy || "",
       ]
@@ -193,7 +194,8 @@ export function ShareManagementPanel() {
     async (share: ComicShare) => {
       if (busyId) return;
       const label = share.comicTitle || share.id;
-      const ok = window.confirm(`确定删除「${label}」的这条分享链接吗？删除后无法恢复，原链接立即失效。`);
+      const targetLabel = share.targetType === "series" || share.seriesId ? "系列" : "作品";
+      const ok = window.confirm(`确定删除${targetLabel}「${label}」的这条分享链接吗？删除后无法恢复，原链接立即失效。`);
       if (!ok) return;
       setBusyId(share.id);
       try {
@@ -229,7 +231,7 @@ export function ShareManagementPanel() {
           <div>
             <h3 className="text-base font-semibold text-foreground">分享管理</h3>
             <p className="mt-0.5 text-xs leading-relaxed text-muted">
-              集中查看和撤销站内生成的只读分享链接。分享链接无需登录即可打开，但只能阅读对应的那一本作品，无法访问站内其他内容；是否允许下载原文件可按每条链接单独控制。
+              集中查看和撤销站内生成的只读分享链接。分享链接无需登录即可打开，但只能阅读对应的那一本作品或一个系列，无法访问站内其他内容；是否允许下载原文件可按每条链接单独控制。
             </p>
           </div>
         </div>
@@ -294,7 +296,7 @@ export function ShareManagementPanel() {
         <div className="rounded-2xl border border-dashed border-border px-6 py-14 text-center">
           <p className="text-sm text-muted">
             {shares.length === 0
-              ? "还没有任何分享链接。可以在作品详情页的下载按钮旁点分享图标创建。"
+              ? "还没有任何分享链接。可以在作品详情页的下载按钮旁点分享图标创建，也可以在系列页点「分享系列」创建。"
               : "没有符合当前筛选条件的分享链接。"}
           </p>
           {shares.length > 0 && (search || statusFilter !== "all") && (
@@ -324,8 +326,13 @@ export function ShareManagementPanel() {
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
                       <h4 className="truncate text-sm font-semibold text-foreground">
-                        {share.comicTitle || (share.comicAvailable ? "（未命名作品）" : "作品已不存在")}
+                        {share.comicTitle || (share.comicAvailable ? "（未命名作品）" : "内容已不存在")}
                       </h4>
+                      {(share.targetType === "series" || share.seriesId) && (
+                        <span className="inline-flex items-center rounded-full bg-accent/10 px-2 py-0.5 text-[11px] font-medium text-accent">
+                          系列
+                        </span>
+                      )}
                       <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium ${meta.className}`}>
                         {meta.label}
                       </span>

@@ -29,6 +29,7 @@ import {
   Pencil,
   RefreshCw,
   Save,
+  Share2,
   Sparkles,
   Tag,
   Trash2,
@@ -46,6 +47,7 @@ import WorkCategories from "@/components/WorkCategories";
 import DetailAmbientBackdrop from "@/components/DetailAmbientBackdrop";
 import { useToast } from "@/components/Toast";
 import { GroupMetadataSearch } from "@/components/GroupMetadataSearch";
+import ComicShareDialog from "@/components/ComicShareDialog";
 import type { SeriesDetail, SeriesItem } from "@/types/series";
 import { useAuth } from "@/lib/auth-context";
 import { calculateStoredReadingProgress, isStoredReadingFinished } from "@/lib/progress";
@@ -133,6 +135,8 @@ export default function SeriesDetailPage() {
   const [lastTranslateEngine, setLastTranslateEngine] = useState("");
   const [manageStructure, setManageStructure] = useState(false);
   const [showScraper, setShowScraper] = useState(false);
+  // 系列只读分享弹窗
+  const [shareOpen, setShareOpen] = useState(false);
   const [draftItems, setDraftItems] = useState<Record<string, { sectionId: string; sortIndex: number }>>({});
   const [draftOrder, setDraftOrder] = useState<string[]>([]);
   const [chapterBatchMode, setChapterBatchMode] = useState(false);
@@ -748,6 +752,7 @@ export default function SeriesDetailPage() {
                 {series.canManage && <button onClick={toggleLock} disabled={busy} className="flex h-10 items-center gap-2 rounded-xl border border-border px-4 text-sm text-muted hover:text-foreground">{series.manualLocked ? <Unlock className="h-4 w-4" /> : <Lock className="h-4 w-4" />}{series.manualLocked ? "恢复自动" : "锁定结构"}</button>}
                 {series.canManage && <button onClick={handleRedetect} disabled={busy || series.manualLocked} className="flex h-10 items-center gap-2 rounded-xl border border-border px-4 text-sm text-muted hover:text-foreground disabled:opacity-40"><RefreshCw className={`h-4 w-4 ${busy ? "animate-spin" : ""}`} />重新识别</button>}
                 <button onClick={openDownload} disabled={allItems.length === 0} className="flex h-10 items-center gap-2 rounded-xl border border-border px-4 text-sm text-foreground hover:bg-background disabled:opacity-40"><Download className="h-4 w-4" />下载整部</button>
+                <button onClick={() => setShareOpen(true)} className="flex h-10 items-center gap-2 rounded-xl border border-border px-4 text-sm text-foreground hover:bg-background"><Share2 className="h-4 w-4" />分享系列</button>
               </div>
 
               <div className="mt-5 max-w-3xl border-t border-border/50 pt-4">
@@ -1382,6 +1387,15 @@ export default function SeriesDetailPage() {
             </div>
           </div>
         </>
+      )}
+
+      {detail && (
+        <ComicShareDialog
+          open={shareOpen}
+          onClose={() => setShareOpen(false)}
+          seriesId={detail.series.id}
+          comicTitle={detail.series.title}
+        />
       )}
 
     </main>

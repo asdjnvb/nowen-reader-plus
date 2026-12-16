@@ -7,6 +7,10 @@ import { apiPath, appPath } from "@/lib/base-path";
 export interface ComicShare {
   id: string;
   comicId: string;
+  /** 系列分享时绑定的系列 ID；单本分享为空 */
+  seriesId?: string;
+  /** 分享目标类型 */
+  targetType?: "comic" | "series";
   createdBy: string;
   createdByName?: string;
   enabled: boolean;
@@ -16,9 +20,21 @@ export interface ComicShare {
   viewCount: number;
   lastViewedAt: string | null;
   createdAt: string;
+  /** 列表/管理展示用：系列分享时为系列标题/作者 */
   comicTitle?: string;
   comicAuthor?: string;
   comicAvailable: boolean;
+}
+
+export interface ShareSeriesItem {
+  index: number;
+  title: string;
+  displayLabel?: string;
+  coverUrl: string;
+  isNovel: boolean;
+  isPdf: boolean;
+  pageCount: number;
+  downloadUrl?: string;
 }
 
 export interface SharePageItem {
@@ -30,20 +46,32 @@ export interface SharePageItem {
 
 export interface SharePublicInfo {
   readOnly: true;
+  /** 单本分享为 comic；系列分享的根信息为 series，某一卷为 comic */
+  targetType?: "comic" | "series";
   token: string;
-  comicId: string;
+  comicId?: string;
+  /** 系列分享根信息 */
+  seriesId?: string;
+  totalItems?: number;
+  items?: ShareSeriesItem[];
+  /** 当前阅读单元在系列中的序号（系列某一卷） */
+  itemIndex?: number;
+  /** 系列某一卷在分组里的显示名（如「第 1 卷」） */
+  displayLabel?: string;
   title: string;
   author: string;
   description: string;
   coverUrl: string;
-  isNovel: boolean;
-  isPdf: boolean;
-  totalPages: number;
-  pages: SharePageItem[];
+  /** 小说章节接口前缀（已含 base path），跨单本/系列卷共用 */
+  chapterBase?: string;
+  isNovel?: boolean;
+  isPdf?: boolean;
+  totalPages?: number;
+  pages?: SharePageItem[];
   /** 该分享是否允许下载原文件 */
   allowDownload: boolean;
   /** 允许下载时的下载地址（含 base path）；否则为空字符串 */
-  downloadUrl: string;
+  downloadUrl?: string;
   createdAt: string;
   expiresAt: string | null;
 }
@@ -126,6 +154,40 @@ export async function revokeComicShare(comicId: string, shareId?: string): Promi
 }
 
 // ============================================================
+// 系列页：对整个系列创建 / 查看 / 撤销分享
+// ============================================================
+
+export async function fetchSeriesShares(seriesId: string): Promise<ComicShare[]> {
+  const data = await requestJson<{ shares: ComicShare[] }>(
+    `/api/series/${encodeURIComponent(seriesId)}/share`,
+    undefined,
+    "读取分享列表失败"
+  );
+  return data.shares || [];
+}
+
+export async function createSeriesShare(
+  seriesId: string,
+  expiresInDays: number,
+  allowDownload = false
+): Promise<ComicShare> {
+  const data = await requestJson<{ share: ComicShare }>(
+    `/api/series/${encodeURIComponent(seriesId)}/share`,
+    { method: "POST", body: JSON.stringify({ expiresInDays, allowDownload }) },
+    "创建分享失败"
+  );
+  return data.share;
+}
+
+export async function revokeSeriesShare(seriesId: string, shareId?: string): Promise<number> {
+  const path = shareId
+    ? `/api/series/${encodeURIComponent(seriesId)}/share/${encodeURIComponent(shareId)}`
+    : `/api/series/${encodeURIComponent(seriesId)}/share`;
+  const data = await requestJson<{ deleted: number }>(path, { method: "DELETE" }, "撤销分享失败");
+  return data.deleted || 0;
+}
+
+// ============================================================
 // 设置页：分享管理（管理员）
 // ============================================================
 
@@ -167,15 +229,30 @@ export async function fetchPublicShare(token: string, signal?: AbortSignal): Pro
   return (await res.json()) as SharePublicInfo;
 }
 
-export async function fetchShareChapter(
+/** 读取系列分享中某一卷的只读阅读信息（与单本分享的 SharePublicInfo 同形）。 */
+export async function fetchPublicShareItem(
   token: string,
+  itemIndex: number,
+  signal?: AbortSignal
+): Promise<SharePublicInfo> {
+  const res = await fetch(
+    apiPath(`/api/share/${encodeURIComponent(token)}/item/${itemIndex}`),
+    { credentials: "omit", signal }
+  );
+  if (!res.ok) throw await parseError(res, "该卷暂时无法阅读");
+  return (await res.json()) as SharePublicInfo;
+}
+
+/** 读取小说章节内容；chapterBase 来自分享信息里的 chapterBase（已含 base path）。 */
+export async function fetchShareChapter(
+  chapterBase: string,
   chapterIndex: number,
   signal?: AbortSignal
 ): Promise<ShareChapterContent> {
-  const res = await fetch(
-    apiPath(`/api/share/${encodeURIComponent(token)}/chapter/${chapterIndex}`),
-    { credentials: "omit", signal }
-  );
+  const res = await fetch(`${chapterBase}/chapter/${chapterIndex}`, {
+    credentials: "omit",
+    signal,
+  });
   if (!res.ok) throw await parseError(res, "章节加载失败");
   return (await res.json()) as ShareChapterContent;
 }

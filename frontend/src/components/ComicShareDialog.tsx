@@ -21,9 +21,12 @@ import {
   buildShareUrl,
   copyToClipboard,
   createComicShare,
+  createSeriesShare,
   fetchComicShares,
+  fetchSeriesShares,
   getShareState,
   revokeComicShare,
+  revokeSeriesShare,
   updateShare,
   type ComicShare,
   type ShareState,
@@ -32,7 +35,9 @@ import {
 interface ComicShareDialogProps {
   open: boolean;
   onClose: () => void;
-  comicId: string;
+  /** 单本作品分享传 comicId；系列分享传 seriesId（二者只传一个） */
+  comicId?: string;
+  seriesId?: string;
   comicTitle?: string;
 }
 
@@ -60,11 +65,13 @@ const STATE_META: Record<ShareState, { label: string; className: string }> = {
   active: { label: "有效", className: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400" },
   expired: { label: "已过期", className: "bg-amber-500/10 text-amber-600 dark:text-amber-400" },
   disabled: { label: "已停用", className: "bg-zinc-500/15 text-muted" },
-  missing: { label: "作品已删除", className: "bg-red-500/10 text-red-500" },
+  missing: { label: "内容已删除", className: "bg-red-500/10 text-red-500" },
 };
 
-export default function ComicShareDialog({ open, onClose, comicId, comicTitle }: ComicShareDialogProps) {
+export default function ComicShareDialog({ open, onClose, comicId, seriesId, comicTitle }: ComicShareDialogProps) {
   const toast = useToast();
+  const isSeries = Boolean(seriesId);
+  const targetId = (isSeries ? seriesId : comicId) || "";
   const [shares, setShares] = useState<ComicShare[]>([]);
   const [loading, setLoading] = useState(false);
   const [creating, setCreating] = useState(false);
@@ -76,12 +83,13 @@ export default function ComicShareDialog({ open, onClose, comicId, comicTitle }:
   const [togglingDownloadId, setTogglingDownloadId] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!open || !comicId) return;
+    if (!open || !targetId) return;
     let cancelled = false;
     setLoading(true);
     setLoadError("");
     setShares([]);
-    fetchComicShares(comicId)
+    const loader = isSeries ? fetchSeriesShares(targetId) : fetchComicShares(targetId);
+    loader
       .then((list) => {
         if (!cancelled) setShares(list);
       })
@@ -94,13 +102,15 @@ export default function ComicShareDialog({ open, onClose, comicId, comicTitle }:
     return () => {
       cancelled = true;
     };
-  }, [open, comicId]);
+  }, [open, targetId, isSeries]);
 
   const handleCreate = useCallback(async () => {
-    if (creating) return;
+    if (creating || !targetId) return;
     setCreating(true);
     try {
-      const share = await createComicShare(comicId, expiryDays, allowDownload);
+      const share = isSeries
+        ? await createSeriesShare(targetId, expiryDays, allowDownload)
+        : await createComicShare(targetId, expiryDays, allowDownload);
       setShares((prev) => [share, ...prev]);
       toast.success("分享链接已创建");
     } catch (err) {
@@ -108,7 +118,7 @@ export default function ComicShareDialog({ open, onClose, comicId, comicTitle }:
     } finally {
       setCreating(false);
     }
-  }, [allowDownload, comicId, creating, expiryDays, toast]);
+  }, [allowDownload, creating, expiryDays, isSeries, targetId, toast]);
 
   const handleToggleDownload = useCallback(
     async (share: ComicShare) => {
@@ -146,12 +156,13 @@ export default function ComicShareDialog({ open, onClose, comicId, comicTitle }:
 
   const handleRevoke = useCallback(
     async (share: ComicShare) => {
-      if (revokingId) return;
+      if (revokingId || !targetId) return;
       const ok = window.confirm("撤销后该分享链接会立即失效，确定撤销吗？");
       if (!ok) return;
       setRevokingId(share.id);
       try {
-        await revokeComicShare(comicId, share.id);
+        if (isSeries) await revokeSeriesShare(targetId, share.id);
+        else await revokeComicShare(targetId, share.id);
         setShares((prev) => prev.filter((s) => s.id !== share.id));
         toast.success("已撤销分享链接");
       } catch (err) {
@@ -160,7 +171,7 @@ export default function ComicShareDialog({ open, onClose, comicId, comicTitle }:
         setRevokingId(null);
       }
     },
-    [comicId, revokingId, toast]
+    [isSeries, revokingId, targetId, toast]
   );
 
   return (
@@ -179,7 +190,7 @@ export default function ComicShareDialog({ open, onClose, comicId, comicTitle }:
             </span>
             <div className="min-w-0">
               <h2 id="comic-share-dialog-title" className="text-base font-semibold text-foreground">
-                分享作品
+                {isSeries ? "分享系列" : "分享作品"}
               </h2>
               <p className="mt-0.5 truncate text-xs text-muted">{comicTitle || "只读分享链接"}</p>
             </div>
@@ -200,10 +211,14 @@ export default function ComicShareDialog({ open, onClose, comicId, comicTitle }:
             <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-accent" />
             <p>
               拿到链接的人<strong className="font-medium text-foreground">无需登录</strong>，只能
-              <strong className="font-medium text-foreground">只读阅读这本作品</strong>
+              <strong className="font-medium text-foreground">
+                {isSeries ? "只读阅读该系列的全部卷" : "只读阅读这本作品"}
+              </strong>
               ，无法访问站内其他内容，也不能修改信息或使用书库里的其他功能。
               {allowDownload
-                ? "当前允许下载原文件，拿到链接的人可以直接下载这本作品。"
+                ? isSeries
+                  ? "当前允许下载各卷原文件，拿到链接的人可以直接下载该系列每一卷。"
+                  : "当前允许下载原文件，拿到链接的人可以直接下载这本作品。"
                 : "当前不允许下载原文件，对方只能在线阅读。"}
             </p>
           </div>

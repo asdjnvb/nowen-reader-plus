@@ -10,11 +10,20 @@ import (
 	"time"
 )
 
+// 分享目标类型：单本作品或整个系列（目录作品）。
+const (
+	ShareTargetComic  = "comic"
+	ShareTargetSeries = "series"
+)
+
 // ComicShare 一条只读分享记录。
-// ID 即放进分享链接里的 token，不可猜测；只暴露该漫画的只读读取能力。
+// ID 即放进分享链接里的 token，不可猜测；只暴露目标的只读读取能力。
+// 单本分享使用 comicId；系列分享使用 seriesId（comicId 为空）。
 type ComicShare struct {
 	ID            string     `json:"id"`
 	ComicID       string     `json:"comicId"`
+	SeriesID      string     `json:"seriesId,omitempty"`
+	TargetType    string     `json:"targetType"`
 	CreatedBy     string     `json:"createdBy"`
 	CreatedByName string     `json:"createdByName,omitempty"`
 	Enabled       bool       `json:"enabled"`
@@ -24,7 +33,7 @@ type ComicShare struct {
 	LastViewedAt  *time.Time `json:"lastViewedAt"`
 	CreatedAt     time.Time  `json:"createdAt"`
 
-	// 联表补全字段（列表/管理用）
+	// 联表补全字段（列表/管理用）：系列分享时取自 ComicSeries。
 	ComicTitle     string `json:"comicTitle,omitempty"`
 	ComicAuthor    string `json:"comicAuthor,omitempty"`
 	ComicAvailable bool   `json:"comicAvailable"`
@@ -62,12 +71,27 @@ func nullTimePtr(nt sql.NullTime) *time.Time {
 // CreateComicShare 为指定漫画创建一条分享链接。
 // allowDownload 控制拿到链接的人能否下载原文件；expiresAt 为 nil 表示永久有效。
 func CreateComicShare(comicID, createdBy string, allowDownload bool, expiresAt *time.Time) (*ComicShare, error) {
+	return createShareRecord(comicID, "", createdBy, allowDownload, expiresAt)
+}
+
+// CreateSeriesShare 为指定目录作品（系列）创建一条只读分享链接。
+func CreateSeriesShare(seriesID, createdBy string, allowDownload bool, expiresAt *time.Time) (*ComicShare, error) {
+	return createShareRecord("", seriesID, createdBy, allowDownload, expiresAt)
+}
+
+func createShareRecord(comicID, seriesID, createdBy string, allowDownload bool, expiresAt *time.Time) (*ComicShare, error) {
 	if db == nil {
 		return nil, errors.New("store: database is not initialized")
 	}
 	now := time.Now().UTC()
+	targetType := ShareTargetComic
+	if seriesID != "" {
+		targetType = ShareTargetSeries
+	}
 	share := &ComicShare{
 		ComicID:        comicID,
+		SeriesID:       seriesID,
+		TargetType:     targetType,
 		CreatedBy:      createdBy,
 		Enabled:        true,
 		AllowDownload:  allowDownload,
@@ -83,9 +107,9 @@ func CreateComicShare(comicID, createdBy string, allowDownload bool, expiresAt *
 		}
 		share.ID = token
 		_, err = writerDB().Exec(
-			`INSERT INTO "ComicShare" ("id","comicId","createdBy","enabled","allowDownload","expiresAt","viewCount","createdAt")
-			 VALUES (?,?,?,?,?,?,0,?)`,
-			share.ID, share.ComicID, share.CreatedBy, share.Enabled, share.AllowDownload, nullableTimeArg(share.ExpiresAt), now,
+			`INSERT INTO "ComicShare" ("id","comicId","seriesId","createdBy","enabled","allowDownload","expiresAt","viewCount","createdAt")
+			 VALUES (?,?,?,?,?,?,?,0,?)`,
+			share.ID, share.ComicID, share.SeriesID, share.CreatedBy, share.Enabled, share.AllowDownload, nullableTimeArg(share.ExpiresAt), now,
 		)
 		if err == nil {
 			return share, nil
@@ -113,9 +137,9 @@ func GetComicShare(id string) (*ComicShare, error) {
 	var expiresAt, lastViewedAt sql.NullTime
 	var enabled, allowDownload int
 	err := db.QueryRow(
-		`SELECT "id","comicId","createdBy","enabled","allowDownload","expiresAt","viewCount","lastViewedAt","createdAt"
+		`SELECT "id","comicId","seriesId","createdBy","enabled","allowDownload","expiresAt","viewCount","lastViewedAt","createdAt"
 		 FROM "ComicShare" WHERE "id" = ?`, id,
-	).Scan(&s.ID, &s.ComicID, &s.CreatedBy, &enabled, &allowDownload, &expiresAt, &s.ViewCount, &lastViewedAt, &s.CreatedAt)
+	).Scan(&s.ID, &s.ComicID, &s.SeriesID, &s.CreatedBy, &enabled, &allowDownload, &expiresAt, &s.ViewCount, &lastViewedAt, &s.CreatedAt)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, nil
@@ -126,15 +150,22 @@ func GetComicShare(id string) (*ComicShare, error) {
 	s.AllowDownload = allowDownload != 0
 	s.ExpiresAt = nullTimePtr(expiresAt)
 	s.LastViewedAt = nullTimePtr(lastViewedAt)
+	if s.SeriesID != "" {
+		s.TargetType = ShareTargetSeries
+	} else {
+		s.TargetType = ShareTargetComic
+	}
 	return &s, nil
 }
 
-const comicShareSelect = `SELECT s."id", s."comicId", s."createdBy", s."enabled", s."allowDownload", s."expiresAt",
+const comicShareSelect = `SELECT s."id", s."comicId", s."seriesId", s."createdBy", s."enabled", s."allowDownload", s."expiresAt",
 	s."viewCount", s."lastViewedAt", s."createdAt",
 	COALESCE(c."title", ''), COALESCE(c."author", ''), CASE WHEN c."id" IS NULL THEN 0 ELSE 1 END,
-	COALESCE(u."username", '')
+	COALESCE(u."username", ''),
+	COALESCE(cs."title", ''), COALESCE(cs."author", ''), CASE WHEN cs."id" IS NULL THEN 0 ELSE 1 END
 	FROM "ComicShare" s
 	LEFT JOIN "Comic" c ON c."id" = s."comicId"
+	LEFT JOIN "ComicSeries" cs ON cs."id" = s."seriesId"
 	LEFT JOIN "User" u ON u."id" = s."createdBy"`
 
 func scanComicShareRows(rows *sql.Rows) ([]ComicShare, error) {
@@ -142,20 +173,33 @@ func scanComicShareRows(rows *sql.Rows) ([]ComicShare, error) {
 	out := make([]ComicShare, 0)
 	for rows.Next() {
 		var s ComicShare
-		var enabled, allowDownload, available int
+		var enabled, allowDownload, available, seriesAvailable int
 		var expiresAt, lastViewedAt sql.NullTime
+		var comicTitle, comicAuthor, seriesTitle, seriesAuthor string
 		if err := rows.Scan(
-			&s.ID, &s.ComicID, &s.CreatedBy, &enabled, &allowDownload, &expiresAt,
+			&s.ID, &s.ComicID, &s.SeriesID, &s.CreatedBy, &enabled, &allowDownload, &expiresAt,
 			&s.ViewCount, &lastViewedAt, &s.CreatedAt,
-			&s.ComicTitle, &s.ComicAuthor, &available, &s.CreatedByName,
+			&comicTitle, &comicAuthor, &available, &s.CreatedByName,
+			&seriesTitle, &seriesAuthor, &seriesAvailable,
 		); err != nil {
 			return nil, err
 		}
 		s.Enabled = enabled != 0
 		s.AllowDownload = allowDownload != 0
-		s.ComicAvailable = available != 0
 		s.ExpiresAt = nullTimePtr(expiresAt)
 		s.LastViewedAt = nullTimePtr(lastViewedAt)
+		if s.SeriesID != "" {
+			s.TargetType = ShareTargetSeries
+			// 系列分享在列表里复用 ComicTitle/ComicAuthor/ComicAvailable 字段展示。
+			s.ComicTitle = seriesTitle
+			s.ComicAuthor = seriesAuthor
+			s.ComicAvailable = seriesAvailable != 0
+		} else {
+			s.TargetType = ShareTargetComic
+			s.ComicTitle = comicTitle
+			s.ComicAuthor = comicAuthor
+			s.ComicAvailable = available != 0
+		}
 		out = append(out, s)
 	}
 	return out, rows.Err()
@@ -169,6 +213,21 @@ func ListComicSharesByComic(comicID string) ([]ComicShare, error) {
 	rows, err := db.Query(
 		comicShareSelect+` WHERE s."comicId" = ? ORDER BY s."createdAt" DESC, s."rowid" DESC LIMIT 500`,
 		comicID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	return scanComicShareRows(rows)
+}
+
+// ListComicSharesBySeries 列出某系列的全部分享记录（按创建时间倒序）。
+func ListComicSharesBySeries(seriesID string) ([]ComicShare, error) {
+	if db == nil {
+		return nil, nil
+	}
+	rows, err := db.Query(
+		comicShareSelect+` WHERE s."seriesId" = ? ORDER BY s."createdAt" DESC, s."rowid" DESC LIMIT 500`,
+		seriesID,
 	)
 	if err != nil {
 		return nil, err
@@ -226,6 +285,19 @@ func DeleteComicSharesByComic(comicID string) (int64, error) {
 		return 0, nil
 	}
 	res, err := writerDB().Exec(`DELETE FROM "ComicShare" WHERE "comicId" = ?`, comicID)
+	if err != nil {
+		return 0, err
+	}
+	n, _ := res.RowsAffected()
+	return n, nil
+}
+
+// DeleteComicSharesBySeries 删除某系列的全部分享记录。
+func DeleteComicSharesBySeries(seriesID string) (int64, error) {
+	if db == nil {
+		return 0, nil
+	}
+	res, err := writerDB().Exec(`DELETE FROM "ComicShare" WHERE "seriesId" = ?`, seriesID)
 	if err != nil {
 		return 0, err
 	}
