@@ -70,6 +70,8 @@ type SiteConfigResponse struct {
 	PageCompressMaxWidth      int  `json:"pageCompressMaxWidth"`
 	PageCompressQuality       int  `json:"pageCompressQuality"`
 	PageCompressTargetKB      int  `json:"pageCompressTargetKB"`
+	// 站内阅读页的默认画质档：original | clarity | balanced | saver（不再暴露具体参数）。
+	PageCompressMode string `json:"pageCompressMode"`
 	// 公开分享页的在线阅读画质：original | clarity | balanced | saver。
 	SharePageCompressMode string `json:"sharePageCompressMode"`
 }
@@ -148,6 +150,7 @@ func (h *SettingsHandler) GetSettings(c *gin.Context) {
 		PageCompressMaxWidth:      config.GetPageCompressMaxWidth(),
 		PageCompressQuality:       config.GetPageCompressQuality(),
 		PageCompressTargetKB:      config.GetPageCompressTargetKB(),
+		PageCompressMode:          config.GetPageCompressMode(),
 		SharePageCompressMode:     config.GetSharePageCompressMode(),
 	}
 
@@ -223,6 +226,7 @@ func (h *SettingsHandler) UpdateSettings(c *gin.Context) {
 		PageCompressMaxWidth      *int    `json:"pageCompressMaxWidth"`
 		PageCompressQuality       *int    `json:"pageCompressQuality"`
 		PageCompressTargetKB      *int    `json:"pageCompressTargetKB"`
+		PageCompressMode          *string `json:"pageCompressMode"`
 		SharePageCompressMode     *string `json:"sharePageCompressMode"`
 		// ConvertExistingTags 为 true 时，保存后立刻把库里已有标签也转成目标字形。
 		ConvertExistingTags bool `json:"convertExistingTags"`
@@ -401,6 +405,18 @@ func (h *SettingsHandler) UpdateSettings(c *gin.Context) {
 	}
 	if body.PageCompressTargetKB != nil {
 		current.PageCompressTargetKB = config.ClampPageCompressTargetKB(*body.PageCompressTargetKB)
+	}
+	if body.PageCompressMode != nil {
+		mode := config.NormalizeCompressQualityMode(*body.PageCompressMode)
+		current.PageCompressMode = mode
+		// 兼容只认数值参数的旧客户端/接口调用方：同步写入该档位的参数，
+		// 避免「界面选了省流、缺省参数还是均衡」这种两套行为。
+		if preset := config.GetCompressQualityPreset(mode); preset.Enabled {
+			current.PageCompressThresholdKB = preset.ThresholdKB
+			current.PageCompressMaxWidth = preset.MaxWidth
+			current.PageCompressQuality = preset.Quality
+			current.PageCompressTargetKB = preset.TargetKB
+		}
 	}
 	if body.SharePageCompressMode != nil {
 		current.SharePageCompressMode = config.NormalizeSharePageCompressMode(*body.SharePageCompressMode)

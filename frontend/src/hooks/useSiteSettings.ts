@@ -2,6 +2,10 @@
 
 import { useState, useEffect } from "react";
 import { apiPath } from "@/lib/base-path";
+import {
+  normalizeCompressQualityMode,
+  type CompressQualityMode,
+} from "@/lib/page-compress";
 
 interface SiteSettings {
   siteName: string;
@@ -16,14 +20,11 @@ interface SiteSettings {
   /** 刮削链路是否默认走代理；为 false 时面板上的「本次走代理」才有意义。 */
   metadataProxyEnabled: boolean;
   iconVersion: number;
-  /** 阅读页压缩的站点级总开关与默认值。 */
+  /** 阅读页压缩的站点级总开关与默认画质档位。 */
   pageCompressEnabled: boolean;
   /** 是否允许第三方客户端（?client=1）主动请求压缩，独立于网页总开关。 */
   pageCompressClientEnabled: boolean;
-  pageCompressThresholdKB: number;
-  pageCompressMaxWidth: number;
-  /** 站点默认目标体积（KB），0 表示站点未启用目标体积模式。 */
-  pageCompressTargetKB: number;
+  pageCompressMode: CompressQualityMode;
 }
 
 // 模块级图标版本号：仅在会话初始化或站点设置失效时更新，避免重渲染反复请求图标
@@ -41,9 +42,7 @@ const defaultSettings: SiteSettings = {
   iconVersion,
   pageCompressEnabled: true,
   pageCompressClientEnabled: false,
-  pageCompressThresholdKB: 1024,
-  pageCompressMaxWidth: 1600,
-  pageCompressTargetKB: 0,
+  pageCompressMode: "balanced",
 };
 
 // 模块级缓存，避免每个组件都重复请求
@@ -70,9 +69,7 @@ async function fetchSiteSettings(): Promise<SiteSettings> {
       iconVersion: version,
       pageCompressEnabled: data.pageCompressEnabled ?? true,
       pageCompressClientEnabled: data.pageCompressClientEnabled ?? false,
-      pageCompressThresholdKB: data.pageCompressThresholdKB || 1024,
-      pageCompressMaxWidth: data.pageCompressMaxWidth || 1600,
-      pageCompressTargetKB: data.pageCompressTargetKB || 0,
+      pageCompressMode: normalizeCompressQualityMode(data.pageCompressMode),
     };
   } catch {
     return { ...defaultSettings, iconVersion: version };

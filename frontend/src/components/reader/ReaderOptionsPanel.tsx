@@ -9,6 +9,13 @@ import type {
   ReadingDirection,
 } from "@/types/reader";
 import type { ReaderOptionScope } from "@/hooks/useReaderOptions";
+import {
+  COMPRESS_QUALITY_PRESETS,
+  getCompressPreset,
+  normalizeCompressQualityMode,
+  type CompressQualityMode,
+  type CompressQualitySelection,
+} from "@/lib/page-compress";
 import { useState, useEffect, useRef } from "react";
 
 interface ReaderOptionsPanelProps {
@@ -23,8 +30,8 @@ interface ReaderOptionsPanelProps {
   onResetOverride?: (scope: "series" | "comic") => void;
   /** 站点级压缩总开关；关闭时面板里的开关不可用。 */
   siteCompressEnabled?: boolean;
-  /** 站点默认目标体积（KB），0 表示站点未启用目标体积模式。 */
-  siteCompressTargetKB?: number;
+  /** 站点默认画质档位，供「跟随站点」显示与生效。 */
+  siteCompressMode?: CompressQualityMode;
   /** 「查看原图」开关与其切换。 */
   showOriginal?: boolean;
   onToggleOriginal?: (v: boolean) => void;
@@ -41,12 +48,42 @@ export default function ReaderOptionsPanel({
   hasComicOverride = false,
   onResetOverride,
   siteCompressEnabled = true,
-  siteCompressTargetKB = 0,
+  siteCompressMode = "balanced",
   showOriginal = false,
   onToggleOriginal,
 }: ReaderOptionsPanelProps) {
   const t = useTranslation();
   const ro = t.readerOptions;
+
+  // 画质档位：站点默认档 + 四档预设；文案走多语言，数值统一来自 page-compress。
+  const effectiveSiteMode = normalizeCompressQualityMode(siteCompressMode);
+  const presetLabel = (mode: CompressQualityMode) => {
+    switch (mode) {
+      case "original": return ro.compressPresetOriginal;
+      case "clarity": return ro.compressPresetClarity;
+      case "saver": return ro.compressPresetSaver;
+      default: return ro.compressPresetBalanced;
+    }
+  };
+  const presetDesc = (mode: CompressQualityMode) => {
+    if (mode === "original") return ro.compressPresetOriginalDesc;
+    const preset = getCompressPreset(mode);
+    return ro.compressPresetDesc
+      .replace("{width}", String(preset.maxWidth))
+      .replace("{size}", String(preset.targetKB));
+  };
+  const qualityChoices: { value: CompressQualitySelection; label: string; desc: string }[] = [
+    {
+      value: "follow",
+      label: ro.compressQualityFollow.replace("{mode}", presetLabel(effectiveSiteMode)),
+      desc: presetDesc(effectiveSiteMode),
+    },
+    ...COMPRESS_QUALITY_PRESETS.map((preset) => ({
+      value: preset.value,
+      label: presetLabel(preset.value),
+      desc: presetDesc(preset.value),
+    })),
+  ];
 
   // 本地输入状态
   const [containerWidthInput, setContainerWidthInput] = useState(
@@ -694,81 +731,34 @@ export default function ReaderOptionsPanel({
               {options.pageCompress && siteCompressEnabled && (
                 <>
                   <div>
-                    <Label>{ro.compressThreshold}</Label>
-                    <p className="mb-1.5 text-[11px] text-white/35">{ro.compressThresholdDesc}</p>
-                    <InputWithApply
-                      value={String(options.pageCompressThresholdKB)}
-                      onValueChange={(v) => {
-                        const n = Number(v);
-                        if (Number.isFinite(n) && n > 0) {
-                          onChange({ pageCompressThresholdKB: Math.min(51200, Math.max(64, Math.round(n))) });
-                        }
-                      }}
-                      onApply={() => {}}
-                      placeholder="1024"
-                    />
-                  </div>
-
-                  <div>
-                    <Label>{ro.compressMaxWidth}</Label>
-                    <p className="mb-1.5 text-[11px] text-white/35">{ro.compressMaxWidthDesc}</p>
-                    <InputWithApply
-                      value={String(options.pageCompressMaxWidth)}
-                      onValueChange={(v) => {
-                        const n = Number(v);
-                        if (Number.isFinite(n) && n > 0) {
-                          onChange({ pageCompressMaxWidth: Math.min(4096, Math.max(320, Math.round(n))) });
-                        }
-                      }}
-                      onApply={() => {}}
-                      placeholder="1600"
-                    />
-                  </div>
-
-                  {/* 目标体积模式：优先于上面的固定宽度/质量 */}
-                  <Toggle
-                    checked={options.pageCompressTargetKB !== 0}
-                    onToggle={(v) =>
-                      onChange({
-                        // 打开时优先跟随站点默认值；站点没配就落到 300KB 起步。
-                        pageCompressTargetKB: v ? (siteCompressTargetKB > 0 ? -1 : 300) : 0,
-                      })
-                    }
-                    label={ro.compressTargetMode}
-                    desc={ro.compressTargetModeDesc}
-                  />
-
-                  {options.pageCompressTargetKB !== 0 && (
-                    <div>
-                      <Label>{ro.compressTargetKB}</Label>
-                      <p className="mb-1.5 text-[11px] text-white/35">{ro.compressTargetKBDesc}</p>
-                      <InputWithApply
-                        value={String(
-                          options.pageCompressTargetKB > 0
-                            ? options.pageCompressTargetKB
-                            : siteCompressTargetKB > 0
-                            ? siteCompressTargetKB
-                            : 300
-                        )}
-                        onValueChange={(v) => {
-                          const n = Number(v);
-                          if (Number.isFinite(n) && n > 0) {
-                            onChange({ pageCompressTargetKB: Math.min(10240, Math.max(32, Math.round(n))) });
-                          }
-                        }}
-                        onApply={() => {}}
-                        placeholder="300"
-                      />
-                      {siteCompressTargetKB > 0 && options.pageCompressTargetKB !== -1 && (
-                        <button
-                          onClick={() => onChange({ pageCompressTargetKB: -1 })}
-                          className="mt-1.5 text-[11px] text-blue-400/80 hover:text-blue-300 transition-colors"
-                        >
-                          {ro.compressTargetFollowSite.replace("{kb}", String(siteCompressTargetKB))}
-                        </button>
-                      )}
+                    <Label>{ro.compressQualityMode}</Label>
+                    <p className="mb-2 text-[11px] text-white/35">{ro.compressQualityModeDesc}</p>
+                    <div className="grid grid-cols-2 gap-2">
+                      {qualityChoices.map((choice) => {
+                        const active = (options.pageCompressMode ?? "follow") === choice.value;
+                        return (
+                          <button
+                            key={choice.value}
+                            type="button"
+                            aria-pressed={active}
+                            onClick={() => onChange({ pageCompressMode: choice.value })}
+                            className={`rounded-lg border px-2.5 py-2 text-left transition-colors ${
+                              active
+                                ? "border-accent/60 bg-accent/15"
+                                : "border-white/10 bg-white/5 hover:border-accent/40"
+                            }`}
+                          >
+                            <span className={`block text-[11px] font-medium ${active ? "text-accent" : "text-white/80"}`}>
+                              {choice.label}
+                            </span>
+                            <span className="mt-0.5 block text-[10px] leading-snug text-white/35">
+                              {choice.desc}
+                            </span>
+                          </button>
+                        );
+                      })}
                     </div>
-                  )}
+                  </div>
 
                   {onToggleOriginal && (
                     <Toggle

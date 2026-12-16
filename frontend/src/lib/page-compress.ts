@@ -1,78 +1,109 @@
 /**
- * 阅读页画质压缩：把阅读器选项翻译成后端页面接口的查询参数。
+ * 阅读页画质压缩：档位预设 + 页面接口查询参数。
  *
- * 后端参数（都在合法范围内钳制，越界值不会造成异常）：
+ * 站点设置和阅读器面板都只选档位，不再暴露具体数值；
+ * 档位统一映射到后端的压缩参数（后端仍会钳制越界值）：
  *   cz=1        开启压缩
  *   cth=<KB>    触发阈值
  *   cw=<px>     压缩后最大宽度
- *   ct=<KB>     目标体积；ct=0 表示不用目标体积模式
+ *   cq=<1-100>  质量
+ *   ct=<KB>     目标体积
  *   orig=1      强制返回原图（「查看原图」入口）
  */
 
-export interface PageCompressSettings {
-  pageCompress: boolean;
-  pageCompressThresholdKB: number;
-  pageCompressMaxWidth: number;
-  /**
-   * 目标体积（KB），三态：
-   *   -1  跟随站点默认值（默认行为）
-   *    0  明确关闭目标体积模式，走「固定宽度 + 固定质量」
-   *   >0  指定目标体积
-   */
-  pageCompressTargetKB: number;
-}
+export type CompressQualityMode = "original" | "clarity" | "balanced" | "saver";
+/** 阅读器个人档位：follow 表示跟随站点的默认档。 */
+export type CompressQualitySelection = CompressQualityMode | "follow";
 
-/** 站点级默认值（管理员在站点设置里配置）。 */
-export interface SiteCompressDefaults {
-  enabled: boolean;
+export interface CompressPreset {
+  value: CompressQualityMode;
+  /** 中文标签与说明（站点设置使用；阅读器面板使用多语言文案）。 */
+  label: string;
+  desc: string;
   thresholdKB: number;
   maxWidth: number;
-  /** 站点默认目标体积（KB），0 表示站点也没启用目标体积模式。 */
+  quality: number;
   targetKB: number;
 }
 
-/** 阈值、宽度与目标体积的取值范围，与后端保持一致。 */
-export const PAGE_COMPRESS_LIMITS = {
-  minThresholdKB: 64,
-  maxThresholdKB: 51200,
-  minMaxWidth: 320,
-  maxMaxWidth: 4096,
-  minTargetKB: 32,
-  maxTargetKB: 10240,
-} as const;
+/** 四档预设，与公开分享页的画质档位完全一致。 */
+export const COMPRESS_QUALITY_PRESETS: CompressPreset[] = [
+  {
+    value: "original",
+    label: "原图",
+    desc: "完全不压缩，画质最好、流量最大",
+    thresholdKB: 1024,
+    maxWidth: 1600,
+    quality: 75,
+    targetKB: 0,
+  },
+  {
+    value: "clarity",
+    label: "高清",
+    desc: "最大宽 2000px，目标 300KB / 页",
+    thresholdKB: 64,
+    maxWidth: 2000,
+    quality: 85,
+    targetKB: 300,
+  },
+  {
+    value: "balanced",
+    label: "均衡",
+    desc: "最大宽 1600px，目标 150KB / 页（默认）",
+    thresholdKB: 64,
+    maxWidth: 1600,
+    quality: 75,
+    targetKB: 150,
+  },
+  {
+    value: "saver",
+    label: "省流",
+    desc: "最大宽 1100px，目标 80KB / 页",
+    thresholdKB: 64,
+    maxWidth: 1100,
+    quality: 60,
+    targetKB: 80,
+  },
+];
 
-/** 阅读器「跟随站点默认」的哨兵值。 */
-export const TARGET_FOLLOW_SITE = -1;
+export const DEFAULT_COMPRESS_QUALITY_MODE: CompressQualityMode = "balanced";
 
-function clamp(value: number, min: number, max: number, fallback: number): number {
-  if (!Number.isFinite(value) || value <= 0) return fallback;
-  return Math.min(max, Math.max(min, Math.round(value)));
+export function isCompressQualityMode(value: unknown): value is CompressQualityMode {
+  return COMPRESS_QUALITY_PRESETS.some((preset) => preset.value === value);
 }
 
-/** 把阅读器的三态目标体积解析成实际要发给后端的值（0 = 不用目标体积模式）。 */
-export function resolveTargetKB(
-  readerTargetKB: number,
-  siteTargetKB: number
-): number {
-  if (readerTargetKB === TARGET_FOLLOW_SITE || !Number.isFinite(readerTargetKB)) {
-    return siteTargetKB > 0
-      ? clamp(siteTargetKB, PAGE_COMPRESS_LIMITS.minTargetKB, PAGE_COMPRESS_LIMITS.maxTargetKB, 0)
-      : 0;
-  }
-  if (readerTargetKB <= 0) return 0;
-  return clamp(
-    readerTargetKB,
-    PAGE_COMPRESS_LIMITS.minTargetKB,
-    PAGE_COMPRESS_LIMITS.maxTargetKB,
-    0
+/** 非法或缺失的档位归一到「均衡」。 */
+export function normalizeCompressQualityMode(
+  value: unknown,
+  fallback: CompressQualityMode = DEFAULT_COMPRESS_QUALITY_MODE
+): CompressQualityMode {
+  return isCompressQualityMode(value) ? value : fallback;
+}
+
+export function getCompressPreset(mode: CompressQualityMode): CompressPreset {
+  return (
+    COMPRESS_QUALITY_PRESETS.find((preset) => preset.value === mode) ??
+    COMPRESS_QUALITY_PRESETS[2]
   );
+}
+
+export interface PageCompressSettings {
+  pageCompress: boolean;
+  /** follow = 使用站点默认档；其余为具体档位。 */
+  pageCompressMode: CompressQualitySelection;
+}
+
+export interface SiteCompressDefaults {
+  enabled: boolean;
+  /** 站点默认画质档位。 */
+  mode: CompressQualityMode;
 }
 
 /**
  * 生成页面压缩的查询串。
  *
- * @param opts      用户在阅读器里的设置
- * @param site      站点级默认值；站点总开关关闭时返回空串（不压缩）
+ * @param opts      用户在阅读器里的开关与档位
+ * @param site      站点级总开关与默认档；站点总开关关闭时返回空串（不压缩）
  * @param original  为 true 时强制取原图
  */
 export function buildPageCompressQuery(
@@ -80,27 +111,17 @@ export function buildPageCompressQuery(
   site: SiteCompressDefaults,
   original = false
 ): string {
-  // 站点总开关关闭：一律不压缩，后端也会兜底忽略参数。
-  if (!site.enabled) return "";
-  if (original) return "orig=1";
-  if (!opts.pageCompress) return "";
+  if (!site.enabled || original || !opts.pageCompress) return "";
 
-  const thresholdKB = clamp(
-    opts.pageCompressThresholdKB,
-    PAGE_COMPRESS_LIMITS.minThresholdKB,
-    PAGE_COMPRESS_LIMITS.maxThresholdKB,
-    site.thresholdKB
-  );
-  const maxWidth = clamp(
-    opts.pageCompressMaxWidth,
-    PAGE_COMPRESS_LIMITS.minMaxWidth,
-    PAGE_COMPRESS_LIMITS.maxMaxWidth,
-    site.maxWidth
-  );
-  // 目标体积始终显式下发，避免前后端对「跟随站点」的解读出现分歧。
-  const targetKB = resolveTargetKB(opts.pageCompressTargetKB, site.targetKB);
+  const siteMode = normalizeCompressQualityMode(site.mode);
+  const mode =
+    opts.pageCompressMode === "follow"
+      ? siteMode
+      : normalizeCompressQualityMode(opts.pageCompressMode, siteMode);
+  if (mode === "original") return "";
 
-  return `cz=1&cth=${thresholdKB}&cw=${maxWidth}&ct=${targetKB}`;
+  const preset = getCompressPreset(mode);
+  return `cz=1&cth=${preset.thresholdKB}&cw=${preset.maxWidth}&cq=${preset.quality}&ct=${preset.targetKB}`;
 }
 
 /** 给页面 URL 追加查询串，自动处理已有 ? 的情况。 */

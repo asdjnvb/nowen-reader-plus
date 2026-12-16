@@ -99,6 +99,9 @@ type SiteConfig struct {
 	// SharePageCompressMode 公开分享页的在线阅读画质：original | clarity | balanced | saver。
 	// 与登录阅读器的压缩设置相互独立，缺省 balanced（压缩）；下载接口始终给原文件。
 	SharePageCompressMode string `json:"sharePageCompressMode,omitempty"`
+	// PageCompressMode 站内阅读页的默认画质档：original | clarity | balanced | saver。
+	// 只存档位，不再暴露阈值/宽度/质量等具体参数；缺省 balanced。
+	PageCompressMode string `json:"pageCompressMode,omitempty"`
 
 	// StorageThreshold 存储用量预警阈值（数据管理模块）。
 	// 任一字段为 0 表示不启用对应阈值。
@@ -648,13 +651,23 @@ func NormalizeSharePageCompressMode(v string) string {
 	}
 }
 
+// NormalizeCompressQualityMode 归一画质档位，非法值一律回落到「均衡」。
+func NormalizeCompressQualityMode(v string) string {
+	return NormalizeSharePageCompressMode(v)
+}
+
 // GetSharePageCompressMode 返回公开分享页当前配置的画质档位。
 func GetSharePageCompressMode() string {
 	return NormalizeSharePageCompressMode(loadSiteConfig().SharePageCompressMode)
 }
 
-// SharePageCompressPreset 是某一档分享画质对应的页面压缩参数。
-type SharePageCompressPreset struct {
+// GetPageCompressMode 返回站内阅读页默认的画质档位。
+func GetPageCompressMode() string {
+	return NormalizeCompressQualityMode(loadSiteConfig().PageCompressMode)
+}
+
+// CompressQualityPreset 是某一画质档位对应的页面压缩参数。
+type CompressQualityPreset struct {
 	Mode        string
 	Enabled     bool
 	ThresholdKB int
@@ -663,28 +676,41 @@ type SharePageCompressPreset struct {
 	TargetKB    int
 }
 
-// GetSharePageCompressPreset 返回当前分享页画质档位的具体参数。
-// 与阅读器的站点开关无关：分享页需要独立配置，下载永远返回原文件。
-func GetSharePageCompressPreset() SharePageCompressPreset {
-	switch GetSharePageCompressMode() {
+// SharePageCompressPreset 保留旧名称，供既有调用方使用。
+type SharePageCompressPreset = CompressQualityPreset
+
+// GetCompressQualityPreset 返回指定档位的具体参数，分享页与阅读页共用同一套档位。
+func GetCompressQualityPreset(mode string) CompressQualityPreset {
+	switch NormalizeCompressQualityMode(mode) {
 	case ShareCompressOriginal:
-		return SharePageCompressPreset{Mode: ShareCompressOriginal}
+		return CompressQualityPreset{Mode: ShareCompressOriginal}
 	case ShareCompressClarity:
-		return SharePageCompressPreset{
+		return CompressQualityPreset{
 			Mode: ShareCompressClarity, Enabled: true,
 			ThresholdKB: MinPageCompressThresholdKB, MaxWidth: 2000, Quality: 85, TargetKB: 300,
 		}
 	case ShareCompressSaver:
-		return SharePageCompressPreset{
+		return CompressQualityPreset{
 			Mode: ShareCompressSaver, Enabled: true,
 			ThresholdKB: MinPageCompressThresholdKB, MaxWidth: 1100, Quality: 60, TargetKB: 80,
 		}
 	default:
-		return SharePageCompressPreset{
+		return CompressQualityPreset{
 			Mode: ShareCompressBalanced, Enabled: true,
 			ThresholdKB: MinPageCompressThresholdKB, MaxWidth: 1600, Quality: 75, TargetKB: 150,
 		}
 	}
+}
+
+// GetSharePageCompressPreset 返回当前分享页画质档位的具体参数。
+// 与阅读器的站点开关无关：分享页需要独立配置，下载永远返回原文件。
+func GetSharePageCompressPreset() CompressQualityPreset {
+	return GetCompressQualityPreset(GetSharePageCompressMode())
+}
+
+// GetPageCompressPreset 返回站内阅读页默认档位的具体参数。
+func GetPageCompressPreset() CompressQualityPreset {
+	return GetCompressQualityPreset(GetPageCompressMode())
 }
 
 // GetPageSize returns configured items per page.

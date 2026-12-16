@@ -98,27 +98,19 @@ export default function ReaderPage() {
       buildPageCompressQuery(
         {
           pageCompress: readerOpts.pageCompress,
-          pageCompressThresholdKB: readerOpts.pageCompressThresholdKB,
-          pageCompressMaxWidth: readerOpts.pageCompressMaxWidth,
-          pageCompressTargetKB: readerOpts.pageCompressTargetKB,
+          pageCompressMode: readerOpts.pageCompressMode,
         },
         {
           enabled: siteSettings.pageCompressEnabled,
-          thresholdKB: siteSettings.pageCompressThresholdKB,
-          maxWidth: siteSettings.pageCompressMaxWidth,
-          targetKB: siteSettings.pageCompressTargetKB,
+          mode: siteSettings.pageCompressMode,
         },
         showOriginal
       ),
     [
       readerOpts.pageCompress,
-      readerOpts.pageCompressThresholdKB,
-      readerOpts.pageCompressMaxWidth,
-      readerOpts.pageCompressTargetKB,
+      readerOpts.pageCompressMode,
       siteSettings.pageCompressEnabled,
-      siteSettings.pageCompressThresholdKB,
-      siteSettings.pageCompressMaxWidth,
-      siteSettings.pageCompressTargetKB,
+      siteSettings.pageCompressMode,
       showOriginal,
     ]
   );
@@ -956,7 +948,7 @@ export default function ReaderPage() {
           hasComicOverride={hasComicOverride}
           onResetOverride={resetOverride}
           siteCompressEnabled={siteSettings.pageCompressEnabled}
-          siteCompressTargetKB={siteSettings.pageCompressTargetKB}
+          siteCompressMode={siteSettings.pageCompressMode}
           showOriginal={showOriginal}
           onToggleOriginal={setShowOriginal}
         />

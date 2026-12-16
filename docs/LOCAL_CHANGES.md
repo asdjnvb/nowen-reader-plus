@@ -585,3 +585,11 @@ ca36706 feat: 在线书源、元数据点击跳转、刮削增强与系列信息
 - 验证：`tsc --noEmit`、`npm run build:all`、重编译嵌入前端的服务端二进制并重启 5080；无头浏览器实测管理页开关开态滑块 `x=轨道+18px`、弹窗开关关态 `x=轨道+2px` / 开态 `x=轨道+14px`，截图确认白点完整落在轨道内，`PAGE_ERRORS: 0`。
 - **开关/保存后不再重新拉列表**：`Toast.tsx` 的 `contextValue` 原来每次渲染都新建对象，任一 toast 弹出都会让所有 `useToast()` 消费者拿到新引用；分享管理面板与画质卡片的 `load` 依赖它，`toast.success()` 后又触发 `useEffect` 重新 `GET /api/shares`，视觉上像整页刷新。改为 `useMemo` 稳定上下文（内部四个回调本就是 `useCallback`）。实测开启/关闭各只发 1 次 `PUT /api/shares/:id`，`GET /api/shares` 额外请求数为 0。
 - **分享页画质改为点选即保存**：去掉「保存画质」按钮，点击档位即乐观切换并用 250ms 防抖合并连续点击（只发最后一次），成功后提示并 `invalidateSiteSettings()`，失败回滚。实测连续「省流 → 均衡」只发 1 次 `PUT {"sharePageCompressMode":"balanced"}`，可见卡片与服务端配置均为 `balanced`。
+
+### 14. 阅读页画质压缩改为四档预设（2026-12-16 增补十一）
+
+- **统一档位**：阅读页与公开分享页现在共用同一套四档——原图（不压缩）、高清（最大宽 2000px / 质量 85 / 目标 300KB）、均衡（1600px / 75 / 150KB，默认）、省流（1100px / 60 / 80KB），触发阈值 64KB。前端 `lib/page-compress.ts` 集中定义 `COMPRESS_QUALITY_PRESETS` 与 `buildPageCompressQuery`，不再暴露阈值、宽度、质量、目标体积等具体参数输入框。
+- **站点设置**：`PageCompressCard` 去掉四个数值输入框与「保存/取消修改」，改为四档单选卡片；点击档位或切换总开关即保存，`invalidateSiteSettings()` 同步阅读页。后端 `SiteConfig` 新增 `pageCompressMode`（非法值归一为 `balanced`），`GET /api/site-settings` 回显、`PUT` 支持部分更新；保存档位时会同步写入该档的数值参数，兼容只认数值的旧客户端。
+- **阅读器选项**：`ReaderOptions` 的三个数值字段改为 `pageCompressMode`（`follow` = 跟随站点，或四档之一，默认 `follow`）；旧 localStorage 里残留的数值字段自然忽略。`ReaderOptionsPanel` 的画质分组改为五个按钮（跟随站点（档位名）/原图/高清/均衡/省流），文案走中英双语；「查看原图」临时开关保留。页面 URL 按所选档位下发 `cz=1&cth/cw/cq/ct`（原图档则完全不带压缩参数）。
+- **主要文件**：`internal/config/config.go`、`config_test.go`、`internal/handler/settings.go`；`frontend/src/lib/page-compress.ts`、`types/reader.ts`、`hooks/useSiteSettings.ts`、`app/reader/[id]/page.tsx`、`components/PageCompressCard.tsx`、`components/reader/ReaderOptionsPanel.tsx`、`lib/i18n/locales/{zh-CN,en}.ts`。
+- 验证：`go build ./...`、`go test ./internal/config ./internal/handler ./internal/store`、`tsc --noEmit`、`npm run build:all` 均通过；重启 5080 后实测 `PUT {"pageCompressMode":"saver"}` → GET 回显 `saver/80KB/1100px`，`clarity` → `300KB/2000px`，恢复 `balanced` → `150KB/1600px`；无头浏览器实测站点卡片四档单选自动保存、阅读器五个档位切换并重载后页面图片请求分别为 `cw=1100&ct=80`、`cw=2000&ct=300`、原图档无 `cz`、跟随站点按站点档位，`PAGE_ERRORS: 0`。分享页画质与下载原文件行为未改动，配置已恢复为均衡。

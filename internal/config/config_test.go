@@ -309,3 +309,53 @@ func TestSharePageCompressMode(t *testing.T) {
 		}
 	}
 }
+
+func TestPageCompressMode(t *testing.T) {
+	if got := NormalizeCompressQualityMode("bogus"); got != ShareCompressBalanced {
+		t.Fatalf("normalize reader mode = %q", got)
+	}
+	if got := GetCompressQualityPreset(" SAVER ").TargetKB; got != 80 {
+		t.Fatalf("saver target = %d, want 80", got)
+	}
+
+	t.Setenv("DATA_DIR", t.TempDir())
+	siteConfigMu.Lock()
+	oldCache, oldTs := siteConfigCache, siteConfigCacheTs
+	siteConfigCache = &SiteConfig{}
+	siteConfigCacheTs = time.Now()
+	siteConfigMu.Unlock()
+	t.Cleanup(func() {
+		siteConfigMu.Lock()
+		siteConfigCache, siteConfigCacheTs = oldCache, oldTs
+		siteConfigMu.Unlock()
+	})
+
+	// 缺省档位与分享页一致：均衡。
+	if got := GetPageCompressMode(); got != ShareCompressBalanced {
+		t.Fatalf("default reader mode = %q", got)
+	}
+	preset := GetPageCompressPreset()
+	if !preset.Enabled || preset.MaxWidth != 1600 || preset.TargetKB != 150 {
+		t.Fatalf("default reader preset: %+v", preset)
+	}
+
+	for _, tc := range []struct {
+		mode    string
+		enabled bool
+		width   int
+		target  int
+	}{
+		{ShareCompressOriginal, false, 0, 0},
+		{ShareCompressClarity, true, 2000, 300},
+		{ShareCompressSaver, true, 1100, 80},
+	} {
+		siteConfigMu.Lock()
+		siteConfigCache.PageCompressMode = tc.mode
+		siteConfigCacheTs = time.Now()
+		siteConfigMu.Unlock()
+		p := GetPageCompressPreset()
+		if p.Mode != tc.mode || p.Enabled != tc.enabled || p.MaxWidth != tc.width || p.TargetKB != tc.target {
+			t.Fatalf("reader preset %q = %+v", tc.mode, p)
+		}
+	}
+}

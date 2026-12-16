@@ -462,6 +462,15 @@ const zhCN = {
     compressTargetKBDesc: "单页压缩后的体积上限，范围 32~10240；达不到时会尽量压到最小",
     compressTargetFollowSite: "改回跟随站点默认（{kb} KB）",
     compressDisabledBySite: "站点管理员已在站点设置里关闭了页面压缩，此处的开关不生效。",
+    compressQualityMode: "画质档位",
+    compressQualityModeDesc: "直接选择预设，不再调节具体参数",
+    compressQualityFollow: "跟随站点（{mode}）",
+    compressPresetOriginal: "原图",
+    compressPresetClarity: "高清",
+    compressPresetBalanced: "均衡",
+    compressPresetSaver: "省流",
+    compressPresetOriginalDesc: "完全不压缩，画质最好、流量最大",
+    compressPresetDesc: "最大宽 {width}px，目标 {size}KB / 页",
     viewOriginal: "查看原图",
     viewOriginalDesc: "临时关闭压缩，直接加载未处理的原始大图",
     imageBrightness: "亮度",
@@ -1768,6 +1777,15 @@ export interface Translations {
     compressTargetKBDesc: string;
     compressTargetFollowSite: string;
     compressDisabledBySite: string;
+    compressQualityMode: string;
+    compressQualityModeDesc: string;
+    compressQualityFollow: string;
+    compressPresetOriginal: string;
+    compressPresetClarity: string;
+    compressPresetBalanced: string;
+    compressPresetSaver: string;
+    compressPresetOriginalDesc: string;
+    compressPresetDesc: string;
     viewOriginal: string;
     viewOriginalDesc: string;
     imageBrightness: string;
