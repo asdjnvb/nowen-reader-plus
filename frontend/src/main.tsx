@@ -37,6 +37,7 @@ const GroupDetail = React.lazy(() => import("@/app/group/[id]/page"));
 const Scraper = React.lazy(() => import("@/app/scraper/page"));
 const Collections = React.lazy(() => import("@/app/collections/page"));
 const OnlineSources = React.lazy(() => import("@/app/sources/page"));
+const ComicDownload = React.lazy(() => import("@/app/comic-download/page"));
 const SourceDiscover = React.lazy(() => import("@/app/sources/discover/[id]/page"));
 const OnlineBookDetail = React.lazy(() => import("@/app/online/[id]/page"));
 const Discover = React.lazy(() => import("@/app/discover/page"));
@@ -69,6 +70,7 @@ function SiteTitle() {
       "/scraper": t.scraper?.title || (isEn ? "Scraper" : "元数据刮削"),
       "/tag-manager": t.tagManager?.title || (isEn ? "Tag Manager" : "标签与分类管理"),
       "/logs": t.errorLogs.title,
+      "/comic-download": isEn ? "Comic Download" : "漫画下载",
     };
     const section = routeTitles[pathname];
     document.title = section ? `${section} · ${siteName}` : siteName;
@@ -180,6 +182,7 @@ function AppRoutes() {
           <Route path="scraper" element={<AdminRoute><Scraper /></AdminRoute>} />
           <Route path="collections" element={<AdminRoute><Collections /></AdminRoute>} />
           <Route path="sources" element={<OnlineSources />} />
+          <Route path="comic-download" element={<ComicDownload />} />
           <Route path="sources/discover/:id" element={<SourceDiscover />} />
           <Route path="online/:id" element={<OnlineBookDetail />} />
           <Route path="discover" element={<Discover />} />
