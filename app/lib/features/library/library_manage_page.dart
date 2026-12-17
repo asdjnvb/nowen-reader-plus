@@ -165,6 +165,12 @@ class _LibraryManagePageState extends State<LibraryManagePage> {
                       editionMergeScope: fields['editionMergeScope'] as String?,
                       defaultAccess: fields['defaultAccess'] as String?,
                       locked: fields['locked'] as bool?,
+                      skipScrape: fields['skipScrape'] as bool?,
+                      namingRule: fields['namingRule'] is Map
+                          ? LibraryNamingRule.fromJson(
+                              fields['namingRule'] as Map<String, dynamic>,
+                            )
+                          : null,
                       rootPath: fields['rootPath'] as String?,
                       rootPaths: (fields['rootPaths'] as List?)
                           ?.map((e) => '$e')
@@ -795,6 +801,14 @@ class _LibraryManagePageState extends State<LibraryManagePage> {
                               const SizedBox(width: 4),
                               _badge(c, '只读', tone: _BadgeTone.amber),
                             ],
+                            if (lib.skipScrape) ...<Widget>[
+                              const SizedBox(width: 4),
+                              _badge(c, '跳过刮削', tone: _BadgeTone.grey),
+                            ],
+                            if (lib.namingRule?.enabled == true) ...<Widget>[
+                              const SizedBox(width: 4),
+                              _badge(c, '命名规则', tone: _BadgeTone.blue),
+                            ],
                             if (!lib.enabled) ...<Widget>[
                               const SizedBox(width: 4),
                               _badge(c, '已停用', tone: _BadgeTone.grey),
@@ -1101,6 +1115,9 @@ class _LibraryEditSheetState extends State<_LibraryEditSheet> {
   late String _scope = widget.lib.editionMergeScope;
   late String _access = widget.lib.defaultAccess;
   late bool _locked = widget.lib.locked;
+  late bool _skipScrape = widget.lib.skipScrape;
+  late bool _naming =
+      widget.lib.namingRule?.enabled == true;
   late bool _scan = widget.lib.scanEnabled;
   late bool _enabled = widget.lib.enabled;
   late List<String> _paths = <String>[...widget.lib.allPaths];
@@ -1155,6 +1172,15 @@ class _LibraryEditSheetState extends State<_LibraryEditSheet> {
     if (_scope != lib.editionMergeScope) body['editionMergeScope'] = _scope;
     if (_access != lib.defaultAccess) body['defaultAccess'] = _access;
     if (_locked != lib.locked) body['locked'] = _locked;
+    if (_skipScrape != lib.skipScrape) body['skipScrape'] = _skipScrape;
+    if (_naming != (lib.namingRule?.enabled == true)) {
+      body['namingRule'] = <String, dynamic>{
+        'enabled': _naming,
+        'stripPrefixRegex': lib.namingRule?.stripPrefixRegex ?? '',
+        'stripSuffixRegex': lib.namingRule?.stripSuffixRegex ?? '',
+        'translateTitle': lib.namingRule?.translateTitle ?? false,
+      };
+    }
     if (_scan != lib.scanEnabled) body['scanEnabled'] = _scan;
     if (_enabled != lib.enabled) body['enabled'] = _enabled;
     final before = lib.allPaths;
@@ -1320,6 +1346,20 @@ class _LibraryEditSheetState extends State<_LibraryEditSheet> {
                     hint: '禁止写回元数据、移动或删除原文件',
                     value: _locked,
                     onChanged: (v) => setState(() => _locked = v),
+                  ),
+                  _switchRow(
+                    c,
+                    title: '跳过元数据刮削',
+                    hint: '批量/自动刮削时跳过这个库，手动单本刮削不受影响',
+                    value: _skipScrape,
+                    onChanged: (v) => setState(() => _skipScrape = v),
+                  ),
+                  _switchRow(
+                    c,
+                    title: '本子名字命名规则',
+                    hint: '入库后按服务端配置的规则清洗书名；规则在服务端「自动化扫描规则」里配置',
+                    value: _naming,
+                    onChanged: (v) => setState(() => _naming = v),
                   ),
                   _switchRow(
                     c,

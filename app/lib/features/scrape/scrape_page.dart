@@ -408,31 +408,17 @@ class _ScrapePageState extends State<ScrapePage> {
           Row(
             children: <Widget>[
               Expanded(
-                child: TextField(
+                child: UiSearchCard(
+                  height: 42,
+                  radius: 8,
+                  fill: c.fill,
+                  border: c.outer,
+                  iconColor: c.sub,
                   controller: _query,
-                  textInputAction: TextInputAction.search,
+                  hint: '书名 / 作者',
+                  textStyle: TextStyle(fontSize: 14, color: c.ink),
+                  hintStyle: TextStyle(fontSize: 14, color: c.muted),
                   onSubmitted: (_) => _search(),
-                  style: TextStyle(fontSize: 14, color: c.ink),
-                  decoration: InputDecoration(
-                    isDense: true,
-                    hintText: '书名 / 作者',
-                    hintStyle: TextStyle(fontSize: 14, color: c.muted),
-                    prefixIcon: Icon(Icons.search, size: 18, color: c.sub),
-                    contentPadding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 11,
-                    ),
-                    filled: true,
-                    fillColor: c.fill,
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(8),
-                      borderSide: BorderSide(color: c.outer),
-                    ),
-                    enabledBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(8),
-                      borderSide: BorderSide(color: c.outer),
-                    ),
-                  ),
                 ),
               ),
               const SizedBox(width: 10),

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
@@ -6,6 +7,7 @@ import 'package:go_router/go_router.dart';
 import '../../core/api.dart';
 import '../../core/back_exit.dart';
 import '../../core/session_scope.dart';
+import '../../core/site_branding.dart';
 import '../../core/ui_prefs.dart';
 import '../../core/theme.dart';
 import '../../widgets/comic_row.dart';
@@ -32,7 +34,7 @@ class _LibraryPageState extends State<LibraryPage> {
   final ScrollController _scroll = ScrollController();
 
   /// 顶栏高度（不含状态栏）。上滑时整条滑出屏幕，下滑或回到顶部时滑回。
-  static const double _barHeight = 64;
+  static const double _barHeight = 52;
 
   bool _barHidden = false;
   double _lastPx = 0;
@@ -80,10 +82,14 @@ class _LibraryPageState extends State<LibraryPage> {
   /// 分类卡是否展开成多行：横排一次只看得到两三张，展开后一屏看全
   bool _dirExpandCats = false;
 
-  /// 「选择书库」浮层有两个入口，各自贴着点下去的地方展开：
-  /// 顶栏书名（左对齐）和「浏览书库 · 展开全部」（右对齐）。
-  final GlobalKey _libTitleKey = GlobalKey();
+  /// 「选择书库」浮层的锚点：「浏览书库 · 展开全部」右对齐展开。
   final GlobalKey _libStripKey = GlobalKey();
+
+  /// 顶栏书库类型下拉的锚点：浮层贴着这个按钮下方展开
+  final GlobalKey _kindAnchorKey = GlobalKey();
+
+  /// 排序浮窗锚点：贴着排序图标下方展开（不用底部弹窗）。
+  final GlobalKey _sortAnchorKey = GlobalKey();
 
   List<ComicBrief> _items = const <ComicBrief>[];
   List<ComicBrief> _continue = const <ComicBrief>[];
@@ -138,6 +144,8 @@ class _LibraryPageState extends State<LibraryPage> {
     super.didChangeDependencies();
     if (!_started) {
       _started = true;
+      // 只读上次「同步数据」存下的品牌缓存，不主动请求后端
+      unawaited(SiteBrandingStore.loadCached());
       _refresh();
     }
   }
@@ -178,6 +186,8 @@ class _LibraryPageState extends State<LibraryPage> {
   Future<void> _refresh() async {
     // 下拉刷新时把顶栏带回来，否则刷完还藏着头顶空一块
     if (_barHidden) setState(() => _barHidden = false);
+    // 站点名称 / 图标只在「设置 → 站点设置 → 同步数据」里手动拉取，
+    // 首页下拉刷新不再请求它们，避免重复占用资源
     await Future.wait(<Future<void>>[
       _loadLibraries(),
       _fetch(reset: true),
@@ -406,8 +416,20 @@ class _LibraryPageState extends State<LibraryPage> {
     setState(() => _libCounts = counts);
   }
 
+  /// 除「类型（全部 / 漫画 / 小说）」与排序外没有别的筛选条件。
+  /// 类型切换不再把继续阅读藏掉；只有指定书库 / 收藏 / 标签 / 阅读状态等
+  /// 收窄条件生效时才让位，免得和筛选结果混在一起让人以为筛漏了。
+  bool get _onlyKindFilter =>
+      !_filter.favoritesOnly &&
+      _filter.status == null &&
+      _filter.tags.isEmpty &&
+      _filter.category == null &&
+      _filter.author == null &&
+      _filter.publisher == null &&
+      _filter.libraryIds.isEmpty;
+
   Future<void> _loadContinue() async {
-    if (_onlineMode || _filter != const ComicFilter()) return;
+    if (_onlineMode || !_onlyKindFilter) return;
     try {
       final list = await SessionScope.of(context).api
           .continueReading(limit: 10);
@@ -416,6 +438,144 @@ class _LibraryPageState extends State<LibraryPage> {
     } on ApiException {
       // 继续阅读只是锦上添花，失败了不影响主列表
     }
+  }
+
+  /// 继续阅读长按：贴着被按住的卡片弹出浮动菜单（查看详情 / 删除阅读记录）
+  Future<void> _showContinueActions(ComicBrief comic, Rect anchor) async {
+    await showFloatingPopover<void>(
+      context,
+      anchor: anchor,
+      width: 208,
+      builder: (view, close, maxHeight) {
+        final c = view.colors;
+        return ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: maxHeight),
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.only(bottom: 4),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Text(
+                        comic.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          color: c.ink,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        comic.isSeries ? '继续阅读 · 系列' : '继续阅读',
+                        style: TextStyle(fontSize: 10.5, color: c.sub),
+                      ),
+                    ],
+                  ),
+                ),
+                Divider(height: 1, thickness: 0.6, color: c.line),
+                _ContinueAction(
+                  icon: Icons.info_outline_rounded,
+                  label: '查看详情',
+                  onTap: () {
+                    close(null);
+                    unawaited(_openComicDetail(comic));
+                  },
+                ),
+                _ContinueAction(
+                  icon: Icons.delete_outline_rounded,
+                  label: '删除阅读记录',
+                  color: const Color(0xFFE5484D),
+                  onTap: () {
+                    close(null);
+                    unawaited(_deleteContinueRecord(comic));
+                  },
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Future<void> _openComicDetail(ComicBrief comic) async {
+    if (comic.isSeries) {
+      await context.push('/series/${Uri.encodeComponent(comic.seriesId)}');
+      if (mounted) _onResume();
+      return;
+    }
+    await context.push('/comic/${Uri.encodeComponent(comic.id)}', extra: comic);
+    if (mounted) _onResume();
+  }
+
+  Future<void> _deleteContinueRecord(ComicBrief comic) async {
+    final api = SessionScope.of(context).apiOrNull;
+    if (api == null) return;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('删除阅读记录'),
+        content: Text(
+          comic.isSeries
+              ? '将删除《${comic.title}》整个系列的阅读记录与进度，书架里的书不受影响。'
+              : '将删除《${comic.title}》的阅读记录与进度，书架里的书不受影响。',
+          style: const TextStyle(fontSize: 13.5, height: 1.5),
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('取消'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('删除'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+
+    try {
+      if (comic.isSeries) {
+        // 系列折叠卡：逐卷清掉有进度的那几本
+        final detail = await api.seriesDetail(comic.seriesId);
+        final ids = detail.volumes
+            .where((v) => v.comic.hasProgress)
+            .map((v) => v.comic.id)
+            .toList(growable: false);
+        for (final id in ids) {
+          await api.deleteReadingHistory(id);
+        }
+      } else {
+        await api.deleteReadingHistory(comic.id);
+      }
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      if (e.isUnauthorized) {
+        SessionScope.of(context).handleUnauthorized();
+        return;
+      }
+      _toast(e.message);
+      return;
+    } catch (_) {
+      if (!mounted) return;
+      _toast('删除失败，稍后再试');
+      return;
+    }
+    if (!mounted) return;
+    setState(() {
+      _continue = _continue
+          .where((item) => item.id != comic.id)
+          .toList(growable: false);
+    });
+    _toast('已删除阅读记录');
   }
 
   Future<void> _fetch({required bool reset}) async {
@@ -494,30 +654,108 @@ class _LibraryPageState extends State<LibraryPage> {
     }
   }
 
+  /// 独立排序入口：贴着排序图标展开的单选浮窗（不用底部弹窗）。
+  Future<void> _pickSort() async {
+    final picked = await showAnchorPopover<PopoverPick<ComicSort>>(
+      context,
+      anchor: _sortAnchorKey,
+      align: PopoverAlign.right,
+      width: 208,
+      gap: 6,
+      builder: (view, close, maxHeight) {
+        final c = view.colors;
+        final accent = c.dark ? c.accentLight : c.accent;
+        return ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: maxHeight),
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.symmetric(vertical: 6),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 6, 16, 8),
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      '排序方式',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w500,
+                        color: c.muted,
+                      ),
+                    ),
+                  ),
+                ),
+                for (final sort in ComicSort.values)
+                  InkWell(
+                    onTap: () => close(PopoverPick<ComicSort>(sort)),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 12,
+                      ),
+                      child: Row(
+                        children: <Widget>[
+                          Expanded(
+                            child: Text(
+                              sort.label,
+                              style: TextStyle(
+                                fontSize: 15,
+                                fontWeight: _filter.sort == sort
+                                    ? FontWeight.w600
+                                    : FontWeight.w500,
+                                color: _filter.sort == sort ? accent : c.ink,
+                              ),
+                            ),
+                          ),
+                          if (_filter.sort == sort)
+                            Icon(Icons.check_rounded, size: 20, color: accent)
+                          else
+                            const SizedBox(width: 20),
+                        ],
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+    if (picked == null || !mounted || picked.value == _filter.sort) return;
+    _applyFilter(_filter.copyWith(sort: picked.value));
+  }
+
   void _applyFilter(ComicFilter next) {
     if (next == _filter) return;
-    setState(() => _filter = next);
+    // 类型（筛选页也能改）可能和已选书库不兼容：把不匹配的书库去掉，
+    // 否则会出现「漫画 + 小说库」这种必然为空的组合；在线小说只属于小说。
+    final allowed = _libsForKind(next.kind).map((l) => l.id).toSet();
+    final kept = next.libraryIds
+        .where(allowed.contains)
+        .toList(growable: false);
+    if (kept.length != next.libraryIds.length) {
+      next = next.copyWith(libraryIds: kept);
+    }
+    final libsChanged = !_sameLibs(kept, _libIds);
+    final exitOnline = _onlineMode && next.kind == ComicKind.comic;
+    setState(() {
+      _filter = next;
+      if (libsChanged) _libIds = kept;
+      if (exitOnline) _onlineMode = false;
+    });
+    if (libsChanged) _resetDirs();
     _fetch(reset: true);
     // 类型分布和书库芯片都得跟着新条件重算，否则数字互相打架
     final api = SessionScope.of(context).apiOrNull;
     if (api != null && _libs.isNotEmpty) _loadLibraryCounts(api, _libs);
+    if (_onlyKindFilter) _loadContinue();
   }
 
   /// 从详情页返回后，进度和收藏可能变了，静默对一次
   Future<void> _onResume() async {
     await _fetch(reset: true);
     await _loadContinue();
-  }
-
-  /// 当前书库的中文名（「全部书库」是客户端虚拟项，多选时显示个数）
-  String get _libName {
-    if (_onlineMode) return '在线小说';
-    if (_libIds.isEmpty) return '全部书库';
-    if (_libIds.length > 1) return '${_libIds.length} 个书库';
-    for (final l in _libs) {
-      if (l.id == _libIds.first) return l.name;
-    }
-    return '全部书库';
   }
 
   static bool _sameLibs(List<String> a, List<String> b) {
@@ -564,6 +802,39 @@ class _LibraryPageState extends State<LibraryPage> {
   /// 芯片「全部」= 清空选择
   void _pickLibrary(String? id) =>
       _setLibraries(id == null ? const <String>[] : <String>[id]);
+
+  /// 书库类型是否与当前类型切换兼容。混合库 / 未标注类型都算兼容，
+  /// 这样历史书库不会因为 type 缺失被藏掉。
+  static bool _libFitsKind(LibraryInfo lib, ComicKind kind) {
+    final t = lib.type.toLowerCase();
+    if (kind == ComicKind.comic) return t != 'novel';
+    if (kind == ComicKind.novel) return t != 'comic';
+    return true;
+  }
+
+  List<LibraryInfo> _libsForKind(ComicKind kind) {
+    if (kind == ComicKind.all) return _libs;
+    return _libs.where((l) => _libFitsKind(l, kind)).toList(growable: false);
+  }
+
+  /// 顶栏「全部 / 漫画 / 小说」切换：改 filter.kind，同时把下面「浏览书库」
+  /// 里不再匹配当前类型的书库选择清掉，避免出现「选了小说库却看漫画」的空结果。
+  void _setKind(ComicKind kind) {
+    if (kind == _filter.kind) return;
+    final visible = _libsForKind(kind);
+    final allowed = visible.map((l) => l.id).toSet();
+    final kept = _libIds.where(allowed.contains).toList(growable: false);
+    final libsChanged = !_sameLibs(kept, _libIds);
+    final exitOnline = _onlineMode && kind == ComicKind.comic;
+    setState(() {
+      _libIds = kept;
+      if (exitOnline) _onlineMode = false;
+    });
+    if (libsChanged || exitOnline) _resetDirs();
+    _applyFilter(_filter.copyWith(kind: kind, libraryIds: kept));
+    if (exitOnline) _loadOnlineCount();
+    _loadContinue();
+  }
 
   /// 芯片上的某个库：点一下就只选它，再点一下就取消
   void _toggleLibrary(String id) {
@@ -685,39 +956,39 @@ class _LibraryPageState extends State<LibraryPage> {
                     scrollDirection: Axis.horizontal,
                     padding: const EdgeInsets.only(left: 9),
                     children: <Widget>[
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 7),
-                      margin: const EdgeInsets.only(right: 7),
-                      alignment: Alignment.center,
-                      decoration: BoxDecoration(
-                        color: c.accentWash,
-                        borderRadius: BorderRadius.circular(6),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: <Widget>[
-                          Icon(
-                            Icons.account_tree_outlined,
-                            size: 11,
-                            color: c.accentDeep,
-                          ),
-                          const SizedBox(width: 3),
-                          Text(
-                            '目录分类',
-                            style: TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w600,
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 7),
+                        margin: const EdgeInsets.only(right: 7),
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          color: c.accentWash,
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            Icon(
+                              Icons.account_tree_outlined,
+                              size: 11,
                               color: c.accentDeep,
                             ),
-                          ),
-                        ],
+                            const SizedBox(width: 3),
+                            Text(
+                              '目录分类',
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w600,
+                                color: c.accentDeep,
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
-                    ),
-                    _dirCrumb(c, '全部作品', null),
-                    for (final b in crumbs) ...<Widget>[
-                      Icon(Icons.chevron_right, size: 13, color: c.muted),
-                      _dirCrumb(c, b.name, b),
-                    ],
+                      _dirCrumb(c, '全部作品', null),
+                      for (final b in crumbs) ...<Widget>[
+                        Icon(Icons.chevron_right, size: 13, color: c.muted),
+                        _dirCrumb(c, b.name, b),
+                      ],
                     ],
                   ),
                 ),
@@ -851,20 +1122,24 @@ class _LibraryPageState extends State<LibraryPage> {
     );
   }
 
-  /// [fromStrip] = 从「浏览书库 · 展开全部」点开：
-  /// 浮层贴那一行右对齐展开；否则从顶栏书名往下、左对齐展开。
-  Future<void> _openLibrarySheet({bool fromStrip = false}) async {
-    if (_libs.isEmpty) return;
+  /// 从「浏览书库 · 展开全部」点开：浮层贴那一行右对齐展开，
+  /// 只列当前类型（全部 / 漫画 / 小说）下的书库。
+  Future<void> _openLibrarySheet() async {
+    final visible = _libsForKind(_filter.kind);
+    if (visible.isEmpty) return;
     final picked = await showLibrarySheet(
       context,
-      anchor: fromStrip ? _libStripKey : _libTitleKey,
-      align: fromStrip ? PopoverAlign.right : PopoverAlign.left,
-      libraries: _libs,
+      anchor: _libStripKey,
+      align: PopoverAlign.right,
+      libraries: visible,
       selectedIds: _libIds,
       counts: _libCounts,
       onlineSelected: _onlineMode,
       onlineCount: _onlineCount,
-      onToggleOnline: _toggleOnline,
+      onToggleOnline:
+          UiPrefs.onlineEnabled.value && _filter.kind != ComicKind.comic
+          ? _toggleOnline
+          : null,
       onManage: _manageLibraries,
       onChanged: _setLibraries,
     );
@@ -996,163 +1271,306 @@ class _LibraryPageState extends State<LibraryPage> {
     );
   }
 
-  /// 顶栏（原 Scaffold.appBar 的内容）：书库名 + 副标题 + 四个图标。
-  /// 做成浮层是为了能整条滑走，用 AppBar 的话高度占位收不回去。
+  /// 顶栏：单行。左侧站点图标 + 两行文字（上：站点名称，下：当前书库类型），
+  /// 右侧推荐 / 合集 / 收藏 / 视图 / 排序 / 筛选；整条随滚动滑走。
   Widget _buildTopBar(AppColors c, double statusTop) {
     if (_selecting) return _buildSelectionBar(c, statusTop);
+    final kind = _filter.kind;
+    final accent = c.dark ? c.accentLight : c.accent;
+    final kindCount = switch (kind) {
+      ComicKind.all => _allCountForSwitch,
+      ComicKind.comic => _onlineMode ? 0 : _comicTotal,
+      ComicKind.novel => _onlineMode ? _total : _novelTotal,
+    };
     return Container(
       height: statusTop + _barHeight,
       padding: EdgeInsets.only(top: statusTop),
       color: c.bg,
-      child: Row(
-        children: <Widget>[
-          const SizedBox(width: 16),
-          Expanded(
-            child: GestureDetector(
-              key: _libTitleKey,
-              behavior: HitTestBehavior.opaque,
-              onTap: () => _openLibrarySheet(),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 1, 4, 2),
+        child: Row(
+          children: <Widget>[
+            // 站点品牌：只读全局缓存（由「站点设置 → 同步数据」手动写入），
+            // 首页自己不发任何站点设置请求
+            ValueListenableBuilder<SiteBrandingData>(
+              valueListenable: SiteBrandingStore.current,
+              builder: (context, brand, _) =>
+                  _SiteMark(icon: brand.icon, size: 32),
+            ),
+            const SizedBox(width: 9),
+            Expanded(
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.center,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: <Widget>[
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: <Widget>[
-                      Flexible(
-                        child: Text(
-                          _libName,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontSize: 19,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
+                  // 上半：站点名称（上次手动同步存下的 siteName）
+                  ValueListenableBuilder<SiteBrandingData>(
+                    valueListenable: SiteBrandingStore.current,
+                    builder: (context, brand, _) => Text(
+                      brand.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 14.5,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: -0.2,
+                        height: 1.2,
+                        color: c.ink,
                       ),
-                      const SizedBox(width: 3),
-                      Icon(Icons.expand_more, size: 20, color: c.sub),
-                    ],
+                    ),
                   ),
-                  const SizedBox(height: 2),
-                  Text(
-                    _subtitle(),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 12, color: c.sub),
+                  const SizedBox(height: 1),
+                  // 下半：当前类型，点击展开「全部 / 漫画 / 小说」下拉
+                  GestureDetector(
+                    key: _kindAnchorKey,
+                    behavior: HitTestBehavior.opaque,
+                    onTap: _openKindMenu,
+                    child: Padding(
+                      padding: const EdgeInsets.only(
+                        right: 10,
+                        top: 2,
+                        bottom: 2,
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          Text(
+                            kind.label,
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              height: 1.15,
+                              color: accent,
+                            ),
+                          ),
+                          if (kindCount != null) ...<Widget>[
+                            const SizedBox(width: 4),
+                            Text(
+                              '$kindCount',
+                              style: TextStyle(
+                                fontSize: 11,
+                                height: 1.15,
+                                color: c.muted,
+                              ),
+                            ),
+                          ],
+                          const SizedBox(width: 1),
+                          Icon(
+                            Icons.keyboard_arrow_down_rounded,
+                            size: 16,
+                            color: accent,
+                          ),
+                        ],
+                      ),
+                    ),
                   ),
                 ],
               ),
             ),
-          ),
-          // 后端有推荐接口（GET /api/recommendations），顶栏放个入口
-          IconButton(
-            tooltip: '推荐',
-            onPressed: () => context.push('/recommend'),
-            icon: Icon(Icons.auto_awesome_outlined, size: 20, color: c.sub),
-          ),
-          // 原型 P2 顶栏第一个图标（i-shelf）。这里放的是**合集**，
-          // 不是系列：合集 = 网页端手动编排的书单，系列 = 同一部作品的各卷。
-          IconButton(
-            tooltip: '合集',
-            onPressed: () => context.push('/collections'),
-            icon: Icon(
-              Icons.collections_bookmark_outlined,
-              size: 20,
-              color: c.sub,
-            ),
-          ),
-          IconButton(
-            tooltip: _filter.favoritesOnly ? '取消收藏筛选' : '只看收藏',
-            onPressed: () => _applyFilter(
-              _filter.copyWith(favoritesOnly: !_filter.favoritesOnly),
-            ),
-            icon: Icon(
-              _filter.favoritesOnly ? Icons.favorite : Icons.favorite_border,
-              size: 20,
-              color: _filter.favoritesOnly ? const Color(0xFFF43F5E) : c.sub,
-            ),
-          ),
-          IconButton(
-            tooltip: _listView ? '切换为网格' : '切换为列表',
-            onPressed: () => setState(() => _listView = !_listView),
-            icon: Icon(
-              _listView ? Icons.grid_view_rounded : Icons.view_list_rounded,
-              size: 20,
-              color: c.sub,
-            ),
-          ),
-          // 筛选：页面式（原型 P3），选完把条件带回来
-          Stack(
-            alignment: Alignment.center,
-            children: <Widget>[
-              IconButton(
-                tooltip: '筛选',
-                onPressed: () async {
-                  final next = await context.push<ComicFilter>(
-                    '/filter',
-                    extra: _filter,
-                  );
-                  if (next != null && mounted) _applyFilter(next);
-                },
-                icon: Icon(Icons.tune_rounded, size: 20, color: c.sub),
+            // 收藏移回顶栏
+            _barAction(
+              c,
+              icon: _filter.favoritesOnly
+                  ? Icons.favorite
+                  : Icons.favorite_border,
+              tooltip: _filter.favoritesOnly ? '取消收藏筛选' : '只看收藏',
+              color: _filter.favoritesOnly ? const Color(0xFFF43F5E) : null,
+              onTap: () => _applyFilter(
+                _filter.copyWith(favoritesOnly: !_filter.favoritesOnly),
               ),
-              if (_filter.kind != ComicKind.all ||
+            ),
+            // 后端有推荐接口（GET /api/recommendations）
+            _barAction(
+              c,
+              icon: Icons.auto_awesome_outlined,
+              tooltip: '推荐',
+              onTap: () => context.push('/recommend'),
+            ),
+            // 合集 = 网页端手动编排的书单（不是系列）
+            _barAction(
+              c,
+              icon: Icons.collections_bookmark_outlined,
+              tooltip: '合集',
+              onTap: () => context.push('/collections'),
+            ),
+            _barAction(
+              c,
+              icon: _listView
+                  ? Icons.grid_view_rounded
+                  : Icons.view_list_rounded,
+              tooltip: _listView ? '切换为网格' : '切换为列表',
+              onTap: () => setState(() => _listView = !_listView),
+            ),
+            // 排序（从筛选页分离出来）：独立入口
+            _barAction(
+              c,
+              icon: Icons.swap_vert_rounded,
+              tooltip: '排序 · ${_filter.sort.label}',
+              onTap: _pickSort,
+              dot: !_filter.isDefaultSort,
+              anchorKey: _sortAnchorKey,
+            ),
+            // 筛选：页面式，选完把条件带回来
+            _barAction(
+              c,
+              icon: Icons.tune_rounded,
+              tooltip: '筛选',
+              onTap: () async {
+                final next = await context.push<ComicFilter>(
+                  '/filter',
+                  extra: _filter,
+                );
+                if (next != null && mounted) _applyFilter(next);
+              },
+              dot:
+                  _filter.favoritesOnly ||
                   _filter.status != null ||
-                  _filter.hasScope)
-                Positioned(
-                  right: 8,
-                  top: 10,
-                  child: Container(
-                    width: 7,
-                    height: 7,
-                    decoration: BoxDecoration(
-                      color: c.accent,
-                      shape: BoxShape.circle,
+                  _filter.hasScope,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// 类型下拉菜单：贴着「当前类型」文字展开，
+  /// 只保留 全部 / 漫画 / 小说（收藏已移回顶栏图标）。
+  Future<void> _openKindMenu() async {
+    final picked = await showAnchorPopover<PopoverPick<ComicKind>>(
+      context,
+      anchor: _kindAnchorKey,
+      align: PopoverAlign.left,
+      width: 212,
+      gap: 6,
+      builder: (view, close, maxHeight) {
+        final c = view.colors;
+        final accent = c.dark ? c.accentLight : c.accent;
+        final counts = <ComicKind, int?>{
+          ComicKind.all: _allCountForSwitch,
+          ComicKind.comic: _onlineMode ? 0 : _comicTotal,
+          ComicKind.novel: _onlineMode ? _total : _novelTotal,
+        };
+        final icons = <ComicKind, IconData>{
+          ComicKind.all: Icons.grid_view_rounded,
+          ComicKind.comic: Icons.photo_library_outlined,
+          ComicKind.novel: Icons.menu_book_rounded,
+        };
+
+        Widget item(ComicKind kind) {
+          final selected = _filter.kind == kind;
+          final count = counts[kind];
+          return InkWell(
+            onTap: () => close(PopoverPick<ComicKind>(kind)),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
+              child: Row(
+                children: <Widget>[
+                  Icon(icons[kind], size: 22, color: selected ? accent : c.sub),
+                  const SizedBox(width: 15),
+                  Expanded(
+                    child: Text(
+                      kind.label,
+                      style: TextStyle(
+                        fontSize: 16.5,
+                        fontWeight: selected
+                            ? FontWeight.w600
+                            : FontWeight.w500,
+                        color: selected ? accent : c.ink,
+                      ),
                     ),
                   ),
-                ),
-            ],
+                  if (count != null) ...<Widget>[
+                    Text(
+                      '$count',
+                      style: TextStyle(fontSize: 12.5, color: c.muted),
+                    ),
+                    const SizedBox(width: 8),
+                  ],
+                  if (selected)
+                    Icon(Icons.check_rounded, size: 21, color: accent)
+                  else
+                    const SizedBox(width: 21),
+                ],
+              ),
+            ),
+          );
+        }
+
+        return ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: maxHeight),
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.symmetric(vertical: 6),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                for (final kind in ComicKind.values) item(kind),
+              ],
+            ),
           ),
-          const SizedBox(width: 2),
+        );
+      },
+    );
+    if (picked == null || !mounted) return;
+    _setKind(picked.value);
+  }
+
+  /// 顶栏小图标按钮：统一 38×38 点击区，比 Material 默认 40/48 更紧凑
+  Widget _barAction(
+    AppColors c, {
+    required IconData icon,
+    required String tooltip,
+    required VoidCallback onTap,
+    Color? color,
+    bool dot = false,
+    GlobalKey? anchorKey,
+  }) {
+    return SizedBox(
+      key: anchorKey,
+      width: 38,
+      height: 38,
+      child: Stack(
+        alignment: Alignment.center,
+        children: <Widget>[
+          IconButton(
+            tooltip: tooltip,
+            onPressed: onTap,
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints.tightFor(width: 38, height: 38),
+            style: IconButton.styleFrom(
+              padding: EdgeInsets.zero,
+              minimumSize: const Size(38, 38),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+            icon: Icon(icon, size: 21, color: color ?? c.sub),
+          ),
+          if (dot)
+            Positioned(
+              right: 6,
+              top: 5,
+              child: Container(
+                width: 7,
+                height: 7,
+                decoration: BoxDecoration(
+                  color: c.accent,
+                  shape: BoxShape.circle,
+                ),
+              ),
+            ),
         ],
       ),
     );
   }
 
-  /// 副标题：书库本数 + 当前生效的收窄条件（原型 `26,458 本 · 漫画 4,302 / 小说 1,208`）
-  String _subtitle() {
-    if (_onlineMode) return '$_total 本 · 来自在线书源';
-    final buf = StringBuffer('$_total 本');
+  int? get _allCountForSwitch {
+    if (_onlineMode) return _total;
     final comics = _comicTotal;
     final novels = _novelTotal;
-    if (comics != null && novels != null && comics + novels > 0) {
-      // 筛选后可能只剩一类，这时别再写「/ 小说 0」
-      if (comics > 0 && novels > 0) {
-        buf.write(' · 漫画 $comics / 小说 $novels');
-      } else if (comics > 0) {
-        buf.write(' · 漫画 $comics');
-      } else {
-        buf.write(' · 小说 $novels');
-      }
-    } else {
-      // 只选了一个库时才值得写它的类型（「· 漫画库」这种）
-      if (_libIds.length == 1) {
-        for (final l in _libs) {
-          if (l.id == _libIds.first && l.typeLabel.isNotEmpty) {
-            buf.write(' · ${l.typeLabel}');
-            break;
-          }
-        }
-      }
-    }
-    if (_filter.favoritesOnly) buf.write(' · 只看收藏');
-    if (_filter.status != null) buf.write(' · ${_filter.status!.label}');
-    if (_filter.kind != ComicKind.all) buf.write(' · ${_filter.kind.label}');
-    return buf.toString();
+    if (comics != null && novels != null) return comics + novels;
+    if (_filter.kind == ComicKind.all) return _total;
+    return null;
   }
 
-  /// 只为副标题取一次类型分布，失败就静默放弃，不影响主列表。
+  /// 类型切换分段上的计数（全部 / 漫画 / 小说），失败就静默放弃，不影响主列表。
   ///
   /// 基础条件必须继承当前所有筛选（分类 / 标签 / 收藏 / 在读…），
   /// 只把 `kind` 换成 comic / novel——否则筛完 3 本，副标题还写「漫画 8 / 小说 1」。
@@ -1204,6 +1622,14 @@ class _LibraryPageState extends State<LibraryPage> {
           ErrorBanner(_error!),
           const SizedBox(height: 16),
           PrimaryButton(label: '重试', onPressed: _refresh),
+          const SizedBox(height: 10),
+          Center(
+            child: TextButton.icon(
+              onPressed: () => context.push('/offline'),
+              icon: const Icon(Icons.offline_pin_outlined, size: 18),
+              label: const Text('进入离线书架'),
+            ),
+          ),
         ],
       );
     }
@@ -1250,15 +1676,14 @@ class _LibraryPageState extends State<LibraryPage> {
                 color: c.accentLight,
               ),
             ),
-          // 有筛选条件时不显示：继续阅读里是全库的书，跟筛选结果混在一起会让人以为筛漏了
-          if (!_onlineMode &&
-              _continue.isNotEmpty &&
-              _filter == const ComicFilter())
+          // 类型切到漫画 / 小说也照常显示；只有加了收窄条件才让位
+          if (!_onlineMode && _continue.isNotEmpty && _onlyKindFilter)
             SliverToBoxAdapter(
               child: _ContinueRow(
                 items: _continue,
                 headers: _headers,
                 onSeeAll: () => context.push('/continue'),
+                onLongPress: _showContinueActions,
               ),
             ),
           // 原型 P2：「浏览书库」在「继续阅读」下面，不在顶部
@@ -1271,23 +1696,29 @@ class _LibraryPageState extends State<LibraryPage> {
                   key: _libStripKey,
                   fontSize: 13,
                   action: '展开全部',
-                  onAction: () => _openLibrarySheet(fromStrip: true),
+                  onAction: _openLibrarySheet,
                   padding: const EdgeInsets.fromLTRB(16, 10, 16, 2),
                 ),
-                // 在线功能总开关关掉后，书库条里不再出「在线小说」芯片
+                // 在线功能总开关关掉后，书库条里不再出「在线小说」芯片；
+                // 书库列表跟着顶栏类型切换（漫画下不显示小说库与在线小说）
                 ValueListenableBuilder<bool>(
                   valueListenable: UiPrefs.onlineEnabled,
-                  builder: (context, online, _) => LibraryStrip(
-                    libraries: _libs,
-                    selectedIds: _libIds,
-                    onPick: _pickLibrary,
-                    onToggle: _toggleLibrary,
-                    allCount: _total,
-                    counts: _libCounts,
-                    onlineSelected: online && _onlineMode,
-                    onlineCount: _onlineCount,
-                    onToggleOnline: online ? _toggleOnline : null,
-                  ),
+                  builder: (context, online, _) {
+                    final visible = _libsForKind(_filter.kind);
+                    return LibraryStrip(
+                      libraries: visible,
+                      selectedIds: _libIds,
+                      onPick: _pickLibrary,
+                      onToggle: _toggleLibrary,
+                      allCount: _total,
+                      counts: _libCounts,
+                      onlineSelected: online && _onlineMode,
+                      onlineCount: _onlineCount,
+                      onToggleOnline: online && _filter.kind != ComicKind.comic
+                          ? _toggleOnline
+                          : null,
+                    );
+                  },
                 ),
                 // 目录分类只对「作品深度 ≥ 2」的单库视图有意义
                 if (_dirLibrary != null) _dirSection(c),
@@ -1553,11 +1984,13 @@ class _ContinueRow extends StatelessWidget {
     required this.items,
     required this.headers,
     required this.onSeeAll,
+    required this.onLongPress,
   });
 
   final List<ComicBrief> items;
   final Map<String, String> headers;
   final VoidCallback onSeeAll;
+  final void Function(ComicBrief comic, Rect anchor) onLongPress;
 
   @override
   Widget build(BuildContext context) {
@@ -1578,8 +2011,11 @@ class _ContinueRow extends StatelessWidget {
             padding: const EdgeInsets.symmetric(horizontal: 16),
             itemCount: items.length,
             separatorBuilder: (_, _) => const SizedBox(width: 10),
-            itemBuilder: (context, i) =>
-                _ContinueCard(comic: items[i], headers: headers),
+            itemBuilder: (context, i) => _ContinueCard(
+              comic: items[i],
+              headers: headers,
+              onLongPress: (rect) => onLongPress(items[i], rect),
+            ),
           ),
         ),
       ],
@@ -1589,10 +2025,15 @@ class _ContinueRow extends StatelessWidget {
 
 /// 继续阅读小卡：封面右上角「当前/总数」，底部进度条，下面只有一行标题。
 class _ContinueCard extends StatelessWidget {
-  const _ContinueCard({required this.comic, required this.headers});
+  const _ContinueCard({
+    required this.comic,
+    required this.headers,
+    this.onLongPress,
+  });
 
   final ComicBrief comic;
   final Map<String, String> headers;
+  final ValueChanged<Rect>? onLongPress;
 
   @override
   Widget build(BuildContext context) {
@@ -1607,6 +2048,13 @@ class _ContinueCard extends StatelessWidget {
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: () => _resume(context),
+      onLongPress: onLongPress == null
+          ? null
+          : () {
+              final box = context.findRenderObject() as RenderBox?;
+              if (box == null || !box.hasSize) return;
+              onLongPress!(box.localToGlobal(Offset.zero) & box.size);
+            },
       child: SizedBox(
         width: 86,
         child: Column(
@@ -1723,6 +2171,41 @@ class _ContinueCard extends StatelessWidget {
     if (total <= 0) return '';
     final current = (comic.lastReadPage ?? 0) + 1;
     return '$current/$total';
+  }
+}
+
+/// 继续阅读长按弹层里的一行操作
+class _ContinueAction extends StatelessWidget {
+  const _ContinueAction({
+    required this.icon,
+    required this.label,
+    required this.onTap,
+    this.color,
+  });
+
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+  final Color? color;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final fg = color ?? c.ink;
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(8),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+        child: Row(
+          children: <Widget>[
+            Icon(icon, size: 17, color: color ?? c.sub),
+            const SizedBox(width: 10),
+            Text(label, style: TextStyle(fontSize: 13.5, color: fg)),
+          ],
+        ),
+      ),
+    );
   }
 }
 
@@ -1851,11 +2334,7 @@ class _DirNodeCard extends StatelessWidget {
                         color: c.muted,
                       ),
                     )
-                  : CoverImage(
-                      url: coverUrl,
-                      headers: headers,
-                      radius: 6,
-                    ),
+                  : CoverImage(url: coverUrl, headers: headers, radius: 6),
             ),
             const SizedBox(width: 8),
             Expanded(
@@ -1886,11 +2365,7 @@ class _DirNodeCard extends StatelessWidget {
                         ),
                       ),
                       if (node.hasChildren)
-                        Icon(
-                          Icons.chevron_right,
-                          size: 13,
-                          color: c.muted,
-                        ),
+                        Icon(Icons.chevron_right, size: 13, color: c.muted),
                     ],
                   ),
                 ],
@@ -1901,4 +2376,154 @@ class _DirNodeCard extends StatelessWidget {
       ),
     );
   }
+}
+
+/// 顶栏站点图标：后端站点设置配了自定义图标就显示它，
+/// 没配或解码失败时回退到内置 App 图标（叠放书页 + 书签）。
+class _SiteMark extends StatelessWidget {
+  const _SiteMark({required this.icon, this.size = 32});
+
+  final Uint8List? icon;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    final bytes = icon;
+    if (bytes == null || bytes.isEmpty) return _AppMark(size: size);
+    return SizedBox(
+      width: size,
+      height: size,
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(size * 0.3),
+        child: Image.memory(
+          bytes,
+          width: size,
+          height: size,
+          fit: BoxFit.cover,
+          gaplessPlayback: true,
+          errorBuilder: (_, _, _) => _AppMark(size: size),
+        ),
+      ),
+    );
+  }
+}
+
+/// 内置品牌图标：延续 App 图标的「叠放书页 + 书签」造型，
+/// 用主题品牌渐变做底，深色 / 浅色及换主色时自动跟随。
+class _AppMark extends StatelessWidget {
+  const _AppMark({this.size = 32});
+
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final radius = BorderRadius.circular(size * 0.3);
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        borderRadius: radius,
+        gradient: c.brandGradient,
+        boxShadow: <BoxShadow>[
+          BoxShadow(
+            color: c.accent.withValues(alpha: c.dark ? 0.42 : 0.28),
+            blurRadius: 9,
+            offset: const Offset(0, 3),
+          ),
+        ],
+      ),
+      child: ClipRRect(
+        borderRadius: radius,
+        child: Stack(
+          alignment: Alignment.center,
+          children: <Widget>[
+            Positioned(
+              left: -size * 0.28,
+              top: -size * 0.34,
+              child: Container(
+                width: size * 0.92,
+                height: size * 0.92,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: Colors.white.withValues(alpha: 0.16),
+                ),
+              ),
+            ),
+            Transform.translate(
+              offset: Offset(-size * 0.055, size * 0.035),
+              child: Transform.rotate(
+                angle: -0.22,
+                child: Container(
+                  width: size * 0.31,
+                  height: size * 0.43,
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.72),
+                    borderRadius: BorderRadius.circular(size * 0.055),
+                  ),
+                ),
+              ),
+            ),
+            Transform.translate(
+              offset: Offset(size * 0.03, -size * 0.005),
+              child: Transform.rotate(
+                angle: 0.08,
+                child: Container(
+                  width: size * 0.35,
+                  height: size * 0.47,
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(size * 0.055),
+                    boxShadow: <BoxShadow>[
+                      BoxShadow(
+                        color: Colors.black.withValues(alpha: 0.18),
+                        blurRadius: 4,
+                        offset: const Offset(0, 2),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            Positioned(
+              top: size * 0.16,
+              right: size * 0.265,
+              child: CustomPaint(
+                size: Size(size * 0.095, size * 0.2),
+                painter: _RibbonPainter(
+                  color: c.dark ? c.accentWash : c.accentDeep,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _RibbonPainter extends CustomPainter {
+  const _RibbonPainter({required this.color});
+
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final p = Paint()
+      ..color = color
+      ..isAntiAlias = true;
+    final w = size.width;
+    final h = size.height;
+    final path = Path()
+      ..moveTo(0, 0)
+      ..lineTo(w, 0)
+      ..lineTo(w, h)
+      ..lineTo(w / 2, h * 0.72)
+      ..lineTo(0, h)
+      ..close();
+    canvas.drawPath(path, p);
+  }
+
+  @override
+  bool shouldRepaint(_RibbonPainter oldDelegate) => oldDelegate.color != color;
 }

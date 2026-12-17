@@ -78,7 +78,7 @@ class _LibrarySearchPageState extends State<LibrarySearchPage> {
       _filter.status != null ||
       _filter.hasScope ||
       _filter.hasLibrary ||
-      _filter.sort != ComicSort.title;
+      !_filter.isDefaultSort;
 
   /// 全部筛选里还有「类型 / 书库」这类不在胶囊条上的条件
   bool get _hasHiddenFilter =>
@@ -430,7 +430,7 @@ class _LibrarySearchPageState extends State<LibrarySearchPage> {
     final v = picked.value;
     final sort = ComicSort.values.firstWhere(
       (s) => s.field == v,
-      orElse: () => ComicSort.title,
+      orElse: () => ComicSort.addedAt,
     );
     _applyFilter(_filter.copyWith(sort: sort));
   }
@@ -788,12 +788,12 @@ class _LibrarySearchPageState extends State<LibrarySearchPage> {
                         c,
                         key: _sortKey,
                         label: '排序',
-                        value: _filter.sort == ComicSort.title
+                        value: _filter.isDefaultSort
                             ? null
                             : _filter.sort.label,
                         onTap: _pickSort,
                         onClear: () => _applyFilter(
-                          _filter.copyWith(sort: ComicSort.title),
+                          _filter.copyWith(sort: ComicSort.addedAt),
                         ),
                       ),
                     ],
@@ -1391,32 +1391,27 @@ class _FacetPopoverState extends State<_FacetPopover> {
                 color: c.fill,
                 borderRadius: BorderRadius.circular(8),
               ),
-              child: Row(
-                children: <Widget>[
-                  Icon(Icons.search, size: 15, color: c.muted),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: TextField(
-                      controller: _ctrl,
-                      onChanged: (v) => setState(() => _q = v),
-                      style: TextStyle(fontSize: 13, color: c.ink),
-                      decoration: InputDecoration(
-                        isDense: true,
-                        border: InputBorder.none,
-                        hintText: '搜索${widget.noun}',
-                        hintStyle: TextStyle(fontSize: 13, color: c.muted),
-                      ),
-                    ),
-                  ),
-                  if (_q.isNotEmpty)
-                    GestureDetector(
-                      onTap: () {
-                        _ctrl.clear();
-                        setState(() => _q = '');
-                      },
-                      child: Icon(Icons.cancel, size: 14, color: c.muted),
-                    ),
-                ],
+              child: UiSearchCard(
+                height: 34,
+                radius: 8,
+                padding: const EdgeInsets.symmetric(horizontal: 9),
+                fill: Colors.transparent,
+                border: Colors.transparent,
+                icon: Icons.search,
+                controller: _ctrl,
+                hint: '搜索${widget.noun}',
+                textStyle: TextStyle(fontSize: 13, color: c.ink),
+                hintStyle: TextStyle(fontSize: 13, color: c.muted),
+                onChanged: (v) => setState(() => _q = v),
+                suffix: _q.isNotEmpty
+                    ? GestureDetector(
+                        onTap: () {
+                          _ctrl.clear();
+                          setState(() => _q = '');
+                        },
+                        child: Icon(Icons.cancel, size: 14, color: c.muted),
+                      )
+                    : null,
               ),
             ),
           ),

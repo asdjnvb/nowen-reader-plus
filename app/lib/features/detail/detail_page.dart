@@ -2,14 +2,16 @@ import 'dart:async';
 
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/api.dart';
 import '../../core/download_service.dart';
+import '../../core/export_service.dart';
 import '../../core/session_scope.dart';
 import '../../core/theme.dart';
 import '../../widgets/cover_progress.dart';
+import '../../widgets/more_menu.dart';
+import '../../widgets/share_dialog.dart';
 import '../../widgets/ui.dart';
 import 'taxonomy_picker.dart';
 
@@ -43,7 +45,11 @@ class _DetailPageState extends State<DetailPage> {
   bool _favBusy = false;
   bool _switchBusy = false;
   bool _descExpanded = false;
+  bool _exporting = false;
   ApiClient? _api;
+
+  /// 右上角「更多」浮窗的锚点（三点按钮）
+  final GlobalKey _moreKey = GlobalKey();
 
   /// 在线书（id 形如 `online:...`）的缓存全本 / 导出到书库。
   bool get _isOnline => widget.comicId.startsWith('online:');
@@ -564,30 +570,76 @@ class _DetailPageState extends State<DetailPage> {
     if (mounted) _load();
   }
 
-  Future<void> _copyLink() async {
-    final base = _api?.baseUrl ?? '';
-    await Clipboard.setData(
-      ClipboardData(text: '$base/comic/${widget.comicId}'),
-    );
-    if (!mounted) return;
-    _toast('链接已复制');
+  /// 三点菜单：贴着按钮展开「导出 / 分享 / 刷新」浮窗，不再用底部弹窗
+  Future<void> _showMoreMenu() async {
+    final action = await showMorePopover(context, anchor: _moreKey);
+    if (action == null || !mounted) return;
+    switch (action) {
+      case MoreAction.export:
+        await _exportOriginal();
+      case MoreAction.share:
+        await _openShare();
+      case MoreAction.refresh:
+        await _refreshPage();
+    }
   }
 
-  Future<void> _toggleFinished() async {
-    final brief = _brief;
-    if (brief == null) return;
-    final finished = brief.readingStatus == 'finished';
-    try {
-      final api = _api;
-      if (api == null) return;
-      await api.setReadingStatus(widget.comicId, finished ? '' : 'finished');
-      if (!mounted) return;
-      _toast(finished ? '已取消已读' : '已标记为已读');
-      await _load();
-    } on ApiException catch (e) {
-      if (!mounted) return;
-      _toast(e.message);
+  /// 刷新：重拉详情与封面请求头
+  Future<void> _refreshPage() async {
+    await _load();
+    if (!mounted) return;
+    final err = _error;
+    if (err != null && err.isNotEmpty) {
+      _toast(err);
+    } else if (_detail != null) {
+      _toast('已刷新');
     }
+  }
+
+  /// 导出原文件到设备（系统「另存为」）
+  Future<void> _exportOriginal() async {
+    if (_isOnline) {
+      _toast('在线书籍没有本地文件，无法导出');
+      return;
+    }
+    if (_exporting) return;
+    final api = _api;
+    if (api == null) return;
+    final brief = _detail?.brief ?? _brief;
+    setState(() => _exporting = true);
+    _toast('正在准备导出文件…');
+    try {
+      final saved = await ExportService.instance.exportComic(
+        api: api,
+        comicId: widget.comicId,
+        title: brief?.title ?? 'export',
+        isNovel: brief?.isNovel ?? false,
+      );
+      if (!mounted) return;
+      _toast(saved == null ? '已取消导出' : '已导出到所选位置');
+    } on ApiException catch (e) {
+      if (mounted) _toast(e.message);
+    } finally {
+      if (mounted) setState(() => _exporting = false);
+    }
+  }
+
+  /// 分享：弹出只读分享链接对话框（创建 / 复制 / 撤销）
+  Future<void> _openShare() async {
+    if (_isOnline) {
+      _toast('在线书籍暂不支持分享');
+      return;
+    }
+    final api = _api;
+    if (api == null) return;
+    final brief = _detail?.brief ?? _brief;
+    await showShareDialog(
+      context,
+      api: api,
+      comicId: widget.comicId,
+      canManage: SessionScope.of(context).user?.isAdmin ?? false,
+      title: brief?.title ?? '未命名作品',
+    );
   }
 
   @override
@@ -603,11 +655,12 @@ class _DetailPageState extends State<DetailPage> {
           SliverToBoxAdapter(
             child: _Hero(
               brief: brief,
+              moreKey: _moreKey,
               coverUrl: _coverImageUrl(_api, brief),
               headers: _headers,
               onBack: () => context.pop(),
               onFavorite: _toggleFavorite,
-              onMore: _showMoreSheet,
+              onMore: _showMoreMenu,
               onAuthor: author == null || author.isEmpty
                   ? null
                   : () => _openFilter(
@@ -888,48 +941,6 @@ class _DetailPageState extends State<DetailPage> {
     );
   }
 
-  void _showMoreSheet() {
-    final finished = _brief?.readingStatus == 'finished';
-    showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: Colors.transparent,
-      builder: (sheetContext) {
-        final c = sheetContext.colors;
-        return _SheetPanel(
-          title: '更多操作',
-          colors: c,
-          children: <Widget>[
-            _SheetRow(
-              icon: Icons.link,
-              label: '复制书籍链接',
-              onTap: () {
-                Navigator.of(sheetContext).pop();
-                _copyLink();
-              },
-            ),
-            _SheetRow(
-              icon: finished ? Icons.remove_done : Icons.done_all,
-              label: finished ? '取消已读' : '标记为已读',
-              onTap: () {
-                Navigator.of(sheetContext).pop();
-                _toggleFinished();
-              },
-            ),
-            _SheetRow(
-              icon: Icons.refresh,
-              label: '刷新元数据',
-              onTap: () {
-                Navigator.of(sheetContext).pop();
-                _load();
-              },
-            ),
-            const SizedBox(height: 8),
-          ],
-        );
-      },
-    );
-  }
-
   void _showMetaSheet() {
     final detail = _detail;
     final brief = _brief;
@@ -1019,6 +1030,7 @@ class _HeroMeta {
 class _Hero extends StatelessWidget {
   const _Hero({
     required this.brief,
+    required this.moreKey,
     required this.coverUrl,
     required this.headers,
     required this.onBack,
@@ -1030,6 +1042,9 @@ class _Hero extends StatelessWidget {
   });
 
   final ComicBrief? brief;
+
+  /// 右上角三点按钮的锚点，用于定位「更多操作」浮窗
+  final GlobalKey moreKey;
 
   /// 头图用的封面地址。空串表示没封面（后端没给），退回原型的蓝紫渐变底。
   final String coverUrl;
@@ -1111,7 +1126,11 @@ class _Hero extends StatelessWidget {
                       onTap: onFavorite,
                     ),
                     const SizedBox(width: 9),
-                    _GlassButton(icon: Icons.more_horiz, onTap: onMore),
+                    _GlassButton(
+                      key: moreKey,
+                      icon: Icons.more_horiz,
+                      onTap: onMore,
+                    ),
                   ],
                 ),
               ),
@@ -1240,7 +1259,12 @@ class _MetaLine extends StatelessWidget {
 }
 
 class _GlassButton extends StatelessWidget {
-  const _GlassButton({required this.icon, required this.onTap, this.color});
+  const _GlassButton({
+    super.key,
+    required this.icon,
+    required this.onTap,
+    this.color,
+  });
 
   final IconData icon;
   final VoidCallback onTap;
@@ -1607,37 +1631,6 @@ class _SheetPanel extends StatelessWidget {
               ...children,
             ],
           ),
-        ),
-      ),
-    );
-  }
-}
-
-class _SheetRow extends StatelessWidget {
-  const _SheetRow({
-    required this.icon,
-    required this.label,
-    required this.onTap,
-  });
-
-  final IconData icon;
-  final String label;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.colors;
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(8),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 13),
-        child: Row(
-          children: <Widget>[
-            Icon(icon, size: 18, color: c.sub),
-            const SizedBox(width: 12),
-            Text(label, style: TextStyle(fontSize: 14, color: c.ink)),
-          ],
         ),
       ),
     );

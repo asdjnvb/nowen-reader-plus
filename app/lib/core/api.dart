@@ -925,6 +925,39 @@ class ApiClient {
   Future<void> updateSiteSettings(Map<String, dynamic> body) =>
       _send('PUT', '/api/site-settings', body: body);
 
+  /// 上传站点图标 `POST /api/site-settings/icon`（multipart，字段名 file）。
+  /// 后端只收 PNG / JPG / JPEG / WebP，且 ≤ 2MB，和网页端保持一致。
+  /// 走 [_dio] 让 CookieManager 自动带会话，不能经过 [_send] 的 JSON contentType。
+  Future<void> uploadSiteIcon(String path) async {
+    final form = FormData();
+    form.files.add(MapEntry('file', await MultipartFile.fromFile(path)));
+    Response<dynamic> res;
+    try {
+      res = await _dio.post<dynamic>(
+        '/api/site-settings/icon',
+        data: form,
+        options: Options(
+          contentType: 'multipart/form-data',
+          sendTimeout: const Duration(seconds: 30),
+          receiveTimeout: const Duration(seconds: 30),
+        ),
+      );
+    } on DioException catch (e) {
+      throw _mapDioException(e);
+    }
+    final code = res.statusCode ?? 0;
+    if (code < 200 || code >= 300) {
+      throw ApiException(
+        _kindOf(code),
+        _messageFrom(res.data, code),
+        statusCode: code,
+      );
+    }
+  }
+
+  /// 删除站点图标 `DELETE /api/site-settings/icon`。
+  Future<void> deleteSiteIcon() => _send('DELETE', '/api/site-settings/icon');
+
   // ------------------------------------------------------------ 在线书源（P5）
 
   /// 当前启用中的书源实例。`GET /api/sources` 只返回 enabled 的，所以这里
@@ -1680,28 +1713,35 @@ class ApiClient {
 
   /// 阅读页取图地址。
   ///
-  /// 画质参数必须同时带 [client]=1 与显式的 cth/cw/cq —— 后端
-  /// `parsePageCompressOptions` 里，`isClientCompressRequest` 不成立时会走
-  /// 网页端的站点开关；开关关掉，省流就静默失效。原型 P8 底部那行小字
-  /// 专门提示过这一点。
+  /// 画质参数与网页端一致：带显式 `cz/cw/cq/ct` 时后端按参数压缩，
+  /// 是否生效统一由站点总开关 `pageCompressEnabled` 决定。
+  ///
+  /// 四档预设（与后端 `GetCompressQualityPreset` 一致）：
+  /// `cth`=触发阈值 KB、`cw`=最大宽度、`cq`=JPEG 质量、`ct`=目标体积 KB。
+  /// 原图档不传压缩参数，改传 `orig=1`。
   String pageUrl(
     String comicId,
     int pageIndex, {
     int? thresholdKB,
     int? maxWidth,
     int? quality,
+    int? targetKB,
   }) {
     if (isLocal(comicId)) {
       return OfflineLibrary.instance.pageUri(comicId, pageIndex);
     }
     final b = StringBuffer(
       '$baseUrl/api/comics/${Uri.encodeComponent(comicId)}'
-      '/page/$pageIndex?client=1',
+      '/page/$pageIndex?',
     );
-    if (thresholdKB != null && thresholdKB > 0) {
-      b.write('&cz=1&cth=$thresholdKB');
-      if (maxWidth != null && maxWidth > 0) b.write('&cw=$maxWidth');
-      if (quality != null && quality > 0) b.write('&cq=$quality');
+    if (thresholdKB != null &&
+        thresholdKB > 0 &&
+        maxWidth != null &&
+        maxWidth > 0 &&
+        quality != null &&
+        quality > 0) {
+      b.write('&cz=1&cth=$thresholdKB&cw=$maxWidth&cq=$quality');
+      if (targetKB != null && targetKB >= 0) b.write('&ct=$targetKB');
     } else {
       // 原图档：显式 orig=1，避免站点默认压缩把「看原图」也压了
       b.write('&orig=1');
@@ -1724,6 +1764,15 @@ class ApiClient {
         if (totalPages != null && totalPages > 0) 'totalPages': totalPages,
         if (ratio != null) 'positionRatio': ratio.clamp(0.0, 1.0),
       },
+    );
+  }
+
+  /// 删除一本的阅读记录（清最近阅读时间与进度）。后端 `DELETE /api/reading/history?id=`。
+  Future<void> deleteReadingHistory(String comicId) async {
+    await _send(
+      'DELETE',
+      '/api/reading/history',
+      query: <String, dynamic>{'id': comicId},
     );
   }
 
@@ -1775,6 +1824,416 @@ class ApiClient {
           '/bookmarks/${Uri.encodeComponent(bookmarkId)}',
     );
   }
+
+  // ── 自动化扫描规则 ────────────────────────────────────────────
+
+  /// 读取扫描规则配置。`rules` 是完整的 ScanRulesConfig（PUT 时须整体回传）。
+  Future<Map<String, dynamic>> scanRules() async {
+    final data = await _send('GET', '/api/scan-rules');
+    return data is Map ? Map<String, dynamic>.from(data) : <String, dynamic>{};
+  }
+
+  /// 保存扫描规则（整体替换）。保存前请保留 GET 回来的其它字段。
+  Future<Map<String, dynamic>> updateScanRules(
+    Map<String, dynamic> rules,
+  ) async {
+    final data = await _send('PUT', '/api/scan-rules', body: rules);
+    return data is Map ? Map<String, dynamic>.from(data) : <String, dynamic>{};
+  }
+
+  /// 试运行命名规则：返回会命中的条目预览，不写库。
+  Future<dynamic> previewScanRules({List<String>? comicIds}) => _send(
+    'POST',
+    '/api/scan-rules/preview',
+    body: <String, dynamic>{
+      if (comicIds != null) 'comicIds': comicIds,
+    },
+  );
+
+  /// 手动触发规则引擎（写库）。
+  Future<dynamic> applyScanRules({
+    List<String>? comicIds,
+    bool dryRun = false,
+  }) => _send(
+    'POST',
+    '/api/scan-rules/apply',
+    body: <String, dynamic>{
+      if (comicIds != null) 'comicIds': comicIds,
+      'dryRun': dryRun,
+    },
+  );
+
+  /// 规则运行记录。
+  Future<Map<String, dynamic>> scanRuleLogs({int limit = 50}) async {
+    final data = await _send(
+      'GET',
+      '/api/scan-rules/logs',
+      query: <String, dynamic>{'limit': limit},
+    );
+    return data is Map ? Map<String, dynamic>.from(data) : <String, dynamic>{};
+  }
+
+  // ── 元数据批量翻译 / 翻译记录 ────────────────────────────────
+
+  /// 批量翻译元数据。后端返回 SSE 流（`data: {...}\n\n`），
+  /// 这里直接把原始字节流交给调用方逐块解析，进度/取消都靠它。
+  ///
+  /// 请求体：`targetLang` 必填，`fields` / `libraryIds` / `engine` 可选。
+  Future<Stream<List<int>>> translateBatch({
+    required String targetLang,
+    List<String>? fields,
+    List<String>? libraryIds,
+    String? engine,
+  }) async {
+    final body = <String, dynamic>{
+      'targetLang': targetLang,
+      if (fields != null) 'fields': fields,
+      if (libraryIds != null && libraryIds.isNotEmpty) 'libraryIds': libraryIds,
+      if (engine != null && engine.isNotEmpty) 'engine': engine,
+    };
+    final res = await _dio.post<dynamic>(
+      '/api/metadata/translate-batch',
+      data: body,
+      options: Options(
+        method: 'POST',
+        contentType: Headers.jsonContentType,
+        responseType: ResponseType.stream,
+        sendTimeout: const Duration(seconds: 30),
+        // 翻译可能跑很久，别让 receiveTimeout 把它掐断
+        receiveTimeout: null,
+      ),
+    );
+    final data = res.data;
+    if (data is Stream<List<int>>) return data;
+    // Dio 5 的 ResponseType.stream 返回 ResponseBody，字节流在 .stream
+    if (data is ResponseBody) {
+      final inner = data.stream;
+      if (inner is Stream<List<int>>) return inner;
+    }
+    throw ApiException(ApiErrorKind.server, '服务端未返回进度流');
+  }
+
+  /// 翻译记录。query 支持 batchId/status/kind/failedOnly/limit/offset。
+  /// 返回 `{logs:[...], total:int, stats:{total,translated,failed,skipped}}`。
+  Future<Map<String, dynamic>> translateLogs({
+    String? batchId,
+    String? status,
+    String? kind,
+    bool failedOnly = false,
+    int limit = 50,
+    int offset = 0,
+  }) async {
+    final query = <String, dynamic>{
+      'limit': limit,
+      'offset': offset,
+      if (batchId != null && batchId.isNotEmpty) 'batchId': batchId,
+      if (status != null && status.isNotEmpty) 'status': status,
+      if (kind != null && kind.isNotEmpty) 'kind': kind,
+      if (failedOnly) 'failedOnly': '1',
+    };
+    final data = await _send('GET', '/api/metadata/translate-logs', query: query);
+    return data is Map
+        ? Map<String, dynamic>.from(data)
+        : <String, dynamic>{};
+  }
+
+  /// 清空翻译记录；batchId 非空时只清该批次。
+  Future<void> clearTranslateLogs({String? batchId}) => _send(
+    'DELETE',
+    '/api/metadata/translate-logs',
+    query: {
+      if (batchId != null && batchId.isNotEmpty) 'batchId': batchId,
+    },
+  );
+
+  // ------------------------------------------------------------ 导出原文件
+
+  /// 打开导出原文件流（`GET /api/comics/:id/export?format=original`）。
+  ///
+  /// 返回响应头里的文件名和 MIME，以及尚未消费的字节流；调用方负责消费完。
+  /// 4xx/5xx 时后端回 JSON `{error}`，这里读出来转成 [ApiException]。
+  Future<ExportStream> openExport(
+    String comicId, {
+    String format = 'original',
+    String fallbackExt = 'cbz',
+  }) async {
+    final Response<ResponseBody> res;
+    try {
+      res = await _dio.get<ResponseBody>(
+        '/api/comics/${Uri.encodeComponent(comicId)}/export',
+        queryParameters: <String, dynamic>{'format': format},
+        options: Options(
+          responseType: ResponseType.stream,
+          // 漫画目录现场打包可能很慢，别用默认的 20 秒
+          receiveTimeout: const Duration(minutes: 30),
+          sendTimeout: const Duration(seconds: 20),
+        ),
+      );
+    } on DioException catch (e) {
+      throw _mapDioException(e);
+    }
+    final code = res.statusCode ?? 0;
+    if (code < 200 || code >= 300) {
+      final detail = await _readErrorText(res.data);
+      throw ApiException(
+        _kindOf(code),
+        detail.isNotEmpty ? detail : '导出失败（$code）',
+        statusCode: code,
+      );
+    }
+    final body = res.data;
+    if (body == null) {
+      throw ApiException(ApiErrorKind.server, '导出返回为空');
+    }
+    final fileName = _exportFileName(
+      res.headers.value('content-disposition'),
+      'export.$fallbackExt',
+    );
+    final headerMime = res.headers.value('content-type')?.split(';').first.trim();
+    return ExportStream(
+      stream: body.stream.cast<Uint8List>(),
+      fileName: fileName,
+      mimeType: (headerMime == null ||
+              headerMime.isEmpty ||
+              headerMime == 'application/octet-stream')
+          ? _mimeForName(fileName)
+          : headerMime,
+    );
+  }
+
+  Future<String> _readErrorText(ResponseBody? body) async {
+    if (body == null) return '';
+    final builder = BytesBuilder(copy: false);
+    try {
+      await for (final chunk in body.stream) {
+        builder.add(chunk);
+        if (builder.length >= 64 * 1024) break;
+      }
+    } catch (_) {
+      // 错误体读不出来就退回通用提示
+    }
+    if (builder.length == 0) return '';
+    try {
+      final decoded = jsonDecode(
+        utf8.decode(builder.takeBytes(), allowMalformed: true),
+      );
+      if (decoded is Map) {
+        for (final key in const ['error', 'message']) {
+          final v = decoded[key];
+          if (v is String && v.trim().isNotEmpty) return v.trim();
+        }
+      }
+    } catch (_) {
+      // 非 JSON 错误体
+    }
+    return '';
+  }
+
+  static String _exportFileName(String? disposition, String fallback) {
+    if (disposition != null && disposition.isNotEmpty) {
+      final star = RegExp(
+        r"filename\*\s*=\s*UTF-8''([^;]+)",
+        caseSensitive: false,
+      ).firstMatch(disposition);
+      if (star != null) {
+        try {
+          final name = Uri.decodeComponent(star.group(1)!.trim());
+          if (name.isNotEmpty) return name;
+        } catch (_) {
+          // 编码坏了就退回普通 filename
+        }
+      }
+      final plain =
+          RegExp(
+            r'filename\s*=\s*"([^"]+)"',
+            caseSensitive: false,
+          ).firstMatch(disposition) ??
+          RegExp(
+            r'filename\s*=\s*([^;]+)',
+            caseSensitive: false,
+          ).firstMatch(disposition);
+      if (plain != null) {
+        final name = plain.group(1)!.trim().replaceAll('"', '');
+        if (name.isNotEmpty) return name;
+      }
+    }
+    return fallback;
+  }
+
+  static String _mimeForName(String name) {
+    final ext = name.contains('.') ? name.split('.').last.toLowerCase() : '';
+    switch (ext) {
+      case 'cbz':
+        return 'application/vnd.comicbook+zip';
+      case 'epub':
+        return 'application/epub+zip';
+      case 'txt':
+        return 'text/plain';
+      case 'zip':
+        return 'application/zip';
+      case 'pdf':
+        return 'application/pdf';
+      default:
+        return 'application/octet-stream';
+    }
+  }
+
+  // ------------------------------------------------------------ 只读分享
+
+  /// 某本作品已有的分享列表。`GET /api/comics/:id/share`
+  Future<List<ComicShare>> comicShares(String comicId) async {
+    final data = await _send(
+      'GET',
+      '/api/comics/${Uri.encodeComponent(comicId)}/share',
+    );
+    final list = data is Map ? data['shares'] : null;
+    if (list is! List) return const <ComicShare>[];
+    return list
+        .whereType<Map<String, dynamic>>()
+        .map(ComicShare.fromJson)
+        .where((s) => s.id.isNotEmpty)
+        .toList(growable: false);
+  }
+
+  /// 创建单本分享链接。`POST /api/comics/:id/share`
+  /// [expiresInDays] 0 = 永久有效，1~3650 = 从此刻起 N 天。
+  Future<ComicShare> createComicShare(
+    String comicId, {
+    int expiresInDays = 7,
+    bool allowDownload = false,
+  }) async {
+    final data = await _send(
+      'POST',
+      '/api/comics/${Uri.encodeComponent(comicId)}/share',
+      body: <String, dynamic>{
+        'expiresInDays': expiresInDays,
+        'allowDownload': allowDownload,
+      },
+    );
+    final raw = data is Map ? data['share'] : null;
+    if (raw is! Map) {
+      throw ApiException(ApiErrorKind.server, '创建分享返回格式不对');
+    }
+    return ComicShare.fromJson(Map<String, dynamic>.from(raw));
+  }
+
+  /// 撤销分享。不传 [shareId] 时撤销这本书的全部分享。
+  Future<int> revokeComicShare(String comicId, {String? shareId}) async {
+    final suffix = shareId == null || shareId.isEmpty
+        ? ''
+        : '/${Uri.encodeComponent(shareId)}';
+    final data = await _send(
+      'DELETE',
+      '/api/comics/${Uri.encodeComponent(comicId)}/share$suffix',
+    );
+    return data is Map ? (_asIntLocal(data['deleted']) ?? 0) : 0;
+  }
+
+  /// 某个系列已有的分享列表。`GET /api/series/:id/share`
+  Future<List<ComicShare>> seriesShares(String seriesId) async {
+    final data = await _send(
+      'GET',
+      '/api/series/${Uri.encodeComponent(seriesId)}/share',
+    );
+    final list = data is Map ? data['shares'] : null;
+    if (list is! List) return const <ComicShare>[];
+    return list
+        .whereType<Map<String, dynamic>>()
+        .map(ComicShare.fromJson)
+        .where((s) => s.id.isNotEmpty)
+        .toList(growable: false);
+  }
+
+  /// 创建整个系列的分享链接。`POST /api/series/:id/share`
+  Future<ComicShare> createSeriesShare(
+    String seriesId, {
+    int expiresInDays = 7,
+    bool allowDownload = false,
+  }) async {
+    final data = await _send(
+      'POST',
+      '/api/series/${Uri.encodeComponent(seriesId)}/share',
+      body: <String, dynamic>{
+        'expiresInDays': expiresInDays,
+        'allowDownload': allowDownload,
+      },
+    );
+    final raw = data is Map ? data['share'] : null;
+    if (raw is! Map) {
+      throw ApiException(ApiErrorKind.server, '创建分享返回格式不对');
+    }
+    return ComicShare.fromJson(Map<String, dynamic>.from(raw));
+  }
+
+  /// 撤销系列分享。不传 [shareId] 时撤销整个系列的全部分享。
+  Future<int> revokeSeriesShare(String seriesId, {String? shareId}) async {
+    final suffix = shareId == null || shareId.isEmpty
+        ? ''
+        : '/${Uri.encodeComponent(shareId)}';
+    final data = await _send(
+      'DELETE',
+      '/api/series/${Uri.encodeComponent(seriesId)}/share$suffix',
+    );
+    return data is Map ? (_asIntLocal(data['deleted']) ?? 0) : 0;
+  }
+
+  // ------------------------------------------------------------ 分享管理（管理员）
+
+  /// 全站分享列表。`GET /api/shares?limit=`
+  ///
+  /// 管理员在「分享管理」页用；普通用户调用会被后端 403。
+  Future<List<ComicShare>> adminShares({int limit = 500}) async {
+    final data = await _send(
+      'GET',
+      '/api/shares',
+      query: <String, dynamic>{'limit': limit},
+    );
+    final list = data is Map ? data['shares'] : null;
+    if (list is! List) return const <ComicShare>[];
+    return list
+        .whereType<Map<String, dynamic>>()
+        .map(ComicShare.fromJson)
+        .where((s) => s.id.isNotEmpty)
+        .toList(growable: false);
+  }
+
+  /// 管理员更新分享：启用/停用、允许下载、有效期。
+  ///
+  /// `PUT /api/shares/:shareId`，只传要改的字段；
+  /// [expiresInDays] 0 = 永久有效，1~3650 = 从当前时间起 N 天。
+  Future<ComicShare> updateShare(
+    String shareId, {
+    bool? enabled,
+    bool? allowDownload,
+    int? expiresInDays,
+  }) async {
+    final body = <String, dynamic>{
+      'enabled': ?enabled,
+      'allowDownload': ?allowDownload,
+      'expiresInDays': ?expiresInDays,
+    };
+    final data = await _send(
+      'PUT',
+      '/api/shares/${Uri.encodeComponent(shareId)}',
+      body: body,
+    );
+    final raw = data is Map ? data['share'] : null;
+    if (raw is! Map) {
+      throw ApiException(ApiErrorKind.server, '更新分享返回格式不对');
+    }
+    return ComicShare.fromJson(Map<String, dynamic>.from(raw));
+  }
+
+  /// 管理员删除单条分享。`DELETE /api/shares/:shareId`
+  Future<void> deleteShare(String shareId) => _send(
+    'DELETE',
+    '/api/shares/${Uri.encodeComponent(shareId)}',
+  );
+
+  /// 重新识别系列（`POST /api/series/:id/re-detect`）：按目录重扫卷和顺序。
+  Future<void> redetectSeries(String seriesId) =>
+      _send('POST', '/api/series/${Uri.encodeComponent(seriesId)}/re-detect');
+
 }
 
 int? _intOf(Object? v) {

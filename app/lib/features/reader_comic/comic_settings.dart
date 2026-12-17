@@ -2,34 +2,9 @@ import 'dart:ui' show Color;
 
 import 'package:shared_preferences/shared_preferences.dart';
 
-/// 阅读页画质档位。
-///
-/// 三个数直传后端 `parsePageCompressOptions`：
-/// `cz=1` 开省流、`cth` 阈值 KB、`cw` 最大宽度、`cq` JPEG 质量。
-/// `null` 表示原图档，走 `orig=1`。
-enum ComicQuality {
-  dataSaver('省流', 120, 720, 68),
-  balanced('均衡', 150, 1080, 80),
-  high('高清', 260, 1600, 88),
-  original('原图', null, null, null);
+import '../../core/compress_settings.dart';
 
-  const ComicQuality(this.label, this.thresholdKB, this.maxWidth, this.quality);
-
-  final String label;
-  final int? thresholdKB;
-  final int? maxWidth;
-  final int? quality;
-
-  /// 底部那行小字要显示的内容，和原型 P8 一致
-  String get queryLabel => thresholdKB == null
-      ? 'orig=1&client=1'
-      : 'cz=1&cth=$thresholdKB&cw=$maxWidth&cq=$quality&client=1';
-
-  static ComicQuality fromName(String? name) => ComicQuality.values.firstWhere(
-    (e) => e.name == name,
-    orElse: () => ComicQuality.balanced,
-  );
-}
+export '../../core/compress_settings.dart' show ComicQuality;
 
 /// 页面模式（原型 P8b「页面模式」）。
 ///

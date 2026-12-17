@@ -4,6 +4,7 @@ import 'dart:async';
 
 import '../../core/api.dart';
 import 'novel_settings.dart';
+import '../../widgets/ui.dart';
 
 /// 小说阅读器的两个弹层：设置（P9d，含原「界面」面板的全部项）和目录。
 ///
@@ -428,6 +429,8 @@ Future<void> showNovelSettingsPanel(
   required ValueChanged<NovelSettings> onChanged,
 }) {
   var s = settings;
+  // 九宫格自定义：当前选中的格子（默认中间格，和默认「菜单」动作一致）
+  var pickedCell = 4;
   return _showSheet<void>(
     context,
     maxHeightFactor: 0.9,
@@ -626,6 +629,74 @@ Future<void> showNovelSettingsPanel(
                 onChanged: (v) => apply(s.copyWith(showBattery: v)),
               ),
               Padding(
+                padding: const EdgeInsets.fromLTRB(18, 14, 18, 0),
+                child: Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: Text(
+                        '点击区域 · 九宫格',
+                        style: TextStyle(fontSize: 12.5, color: palette.sub),
+                      ),
+                    ),
+                    Text(
+                      '第 ${pickedCell + 1} 格 · ${s.tapGrid[pickedCell].label}',
+                      style: const TextStyle(
+                        fontSize: 11,
+                        color: Color(0xFF4F46E5),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(18, 8, 18, 0),
+                child: Column(
+                  children: <Widget>[
+                    for (var r = 0; r < 3; r++) ...<Widget>[
+                      if (r > 0) const SizedBox(height: 4),
+                      Row(
+                        children: <Widget>[
+                          for (var c = 0; c < 3; c++) ...<Widget>[
+                            if (c > 0) const SizedBox(width: 4),
+                            Expanded(
+                              child: _TapGridCell(
+                                label: s.tapGrid[r * 3 + c].label,
+                                selected: pickedCell == r * 3 + c,
+                                palette: palette,
+                                onTap: () =>
+                                    setSheet(() => pickedCell = r * 3 + c),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(18, 8, 18, 0),
+                child: Text(
+                  '默认左右两列翻页、中列呼出菜单；点格子后从下方选该格动作。',
+                  style: TextStyle(
+                    fontSize: 10.5,
+                    color: palette.sub,
+                    height: 1.55,
+                  ),
+                ),
+              ),
+              _OptionChips<NovelTapAction>(
+                options: NovelTapAction.values,
+                selected: s.tapGrid[pickedCell],
+                labelOf: (a) => a.label,
+                palette: palette,
+                onPick: (a) {
+                  final grid = List<NovelTapAction>.of(s.tapGrid);
+                  grid[pickedCell] = a;
+                  apply(s.copyWith(tapGrid: grid));
+                },
+              ),
+              Padding(
                 padding: const EdgeInsets.fromLTRB(18, 12, 18, 6),
                 child: Text(
                   '字号 / 行距 / 主题 / 翻页会随阅读偏好同步到服务端（scope global_novel），'
@@ -670,75 +741,13 @@ Future<void> showNovelToc(
             ),
           ),
           Flexible(
-            child: ListView.builder(
-              padding: const EdgeInsets.only(bottom: 12),
-              itemCount: entries.length,
-              itemBuilder: (_, i) {
-                final e = entries[i].label.isEmpty
-                    ? '第 ${i + 1} 章'
-                    : entries[i].label;
-                final isCurrent = i == current;
-                return InkWell(
-                  onTap: () {
-                    Navigator.of(context).pop();
-                    onPick(i);
-                  },
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 18,
-                      vertical: 12,
-                    ),
-                    decoration: BoxDecoration(
-                      border: Border(
-                        bottom: BorderSide(color: palette.line, width: 0.6),
-                      ),
-                    ),
-                    child: Row(
-                      children: <Widget>[
-                        SizedBox(
-                          width: 34,
-                          child: Text(
-                            '${i + 1}',
-                            style: TextStyle(
-                              fontSize: 10.5,
-                              color: isCurrent
-                                  ? const Color(0xFF6366F1)
-                                  : palette.sub,
-                              fontFeatures: const <FontFeature>[
-                                FontFeature.tabularFigures(),
-                              ],
-                            ),
-                          ),
-                        ),
-                        Expanded(
-                          child: Text(
-                            e,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 13,
-                              height: 1.35,
-                              color: isCurrent
-                                  ? const Color(0xFF4F46E5)
-                                  : palette.ink,
-                              fontWeight: isCurrent
-                                  ? FontWeight.w600
-                                  : FontWeight.w400,
-                            ),
-                          ),
-                        ),
-                        if (isCurrent)
-                          Text(
-                            '当前',
-                            style: TextStyle(
-                              fontSize: 10.5,
-                              color: palette.sub,
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
-                );
+            child: _NovelTocList(
+              entries: entries,
+              current: current,
+              palette: palette,
+              onPick: (i) {
+                Navigator.of(context).pop();
+                onPick(i);
               },
             ),
           ),
@@ -746,6 +755,118 @@ Future<void> showNovelToc(
       ),
     ),
   );
+}
+
+/// 目录列表：打开时把当前章定位在第二行，上面留一行显示上一章。
+///
+/// 目录可能上千章，用固定行高 + initialScrollOffset 才能不靠逐条测量
+/// 就把当前章放到准确位置。
+class _NovelTocList extends StatefulWidget {
+  const _NovelTocList({
+    required this.entries,
+    required this.current,
+    required this.palette,
+    required this.onPick,
+  });
+
+  final List<PageEntry> entries;
+  final int current;
+  final NovelTheme palette;
+  final ValueChanged<int> onPick;
+
+  @override
+  State<_NovelTocList> createState() => _NovelTocListState();
+}
+
+class _NovelTocListState extends State<_NovelTocList> {
+  static const double _rowHeight = 44;
+
+  late final ScrollController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    // 第一段 = 当前章；当前章是第 1 章时没有上一章，直接置顶
+    final offset =
+        (widget.current - 1).clamp(0, widget.entries.length) * _rowHeight;
+    _controller = ScrollController(initialScrollOffset: offset.toDouble());
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = widget.palette;
+    final entries = widget.entries;
+    final current = widget.current;
+    return ListView.builder(
+      controller: _controller,
+      itemExtent: _rowHeight,
+      padding: const EdgeInsets.only(bottom: 12),
+      itemCount: entries.length,
+      itemBuilder: (_, i) {
+        final e = entries[i].label.isEmpty ? '第 ${i + 1} 章' : entries[i].label;
+        final isCurrent = i == current;
+        return InkWell(
+          onTap: () => widget.onPick(i),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+            decoration: BoxDecoration(
+              color: isCurrent
+                  ? const Color(0xFF6366F1).withValues(alpha: 0.08)
+                  : Colors.transparent,
+              border: Border(
+                bottom: BorderSide(color: palette.line, width: 0.6),
+              ),
+            ),
+            child: Row(
+              children: <Widget>[
+                SizedBox(
+                  width: 34,
+                  child: Text(
+                    '${i + 1}',
+                    style: TextStyle(
+                      fontSize: 10.5,
+                      color: isCurrent ? const Color(0xFF6366F1) : palette.sub,
+                      fontFeatures: const <FontFeature>[
+                        FontFeature.tabularFigures(),
+                      ],
+                    ),
+                  ),
+                ),
+                Expanded(
+                  child: Text(
+                    e,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 13,
+                      height: 1.35,
+                      color: isCurrent
+                          ? const Color(0xFF4F46E5)
+                          : palette.ink,
+                      fontWeight: isCurrent
+                          ? FontWeight.w600
+                          : FontWeight.w400,
+                    ),
+                  ),
+                ),
+                if (isCurrent)
+                  Text(
+                    '当前',
+                    style: TextStyle(fontSize: 10.5, color: palette.sub),
+                  ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
 }
 
 /// 全书搜索（原型 P8 的放大镜）。走后端 `/api/comics/:id/search`，
@@ -902,38 +1023,22 @@ class _SearchSheetState extends State<_SearchSheet> {
             ),
             Padding(
               padding: const EdgeInsets.fromLTRB(14, 2, 14, 8),
-              child: Container(
+              child: UiSearchCard(
+                height: 46,
+                radius: 8,
                 padding: const EdgeInsets.symmetric(horizontal: 11),
-                decoration: BoxDecoration(
-                  color: palette.card,
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: palette.line),
-                ),
-                child: Row(
-                  children: <Widget>[
-                    Icon(Icons.search_rounded, size: 17, color: palette.sub),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: TextField(
-                        controller: _controller,
-                        focusNode: _focus,
-                        onChanged: _onChanged,
-                        textInputAction: TextInputAction.search,
-                        style: TextStyle(fontSize: 13.5, color: palette.ink),
-                        cursorColor: const Color(0xFF6366F1),
-                        decoration: InputDecoration(
-                          border: InputBorder.none,
-                          isDense: true,
-                          hintText: '搜索整本书的正文…',
-                          hintStyle: TextStyle(
-                            fontSize: 13.5,
-                            color: palette.sub,
-                          ),
-                        ),
-                      ),
-                    ),
-                    if (_controller.text.isNotEmpty)
-                      GestureDetector(
+                fill: palette.card,
+                border: palette.line,
+                accent: const Color(0xFF6366F1),
+                iconColor: palette.sub,
+                controller: _controller,
+                focusNode: _focus,
+                hint: '搜索整本书的正文…',
+                textStyle: TextStyle(fontSize: 13.5, color: palette.ink),
+                hintStyle: TextStyle(fontSize: 13.5, color: palette.sub),
+                onChanged: _onChanged,
+                suffix: _controller.text.isNotEmpty
+                    ? GestureDetector(
                         onTap: () {
                           _controller.clear();
                           _onChanged('');
@@ -943,9 +1048,8 @@ class _SearchSheetState extends State<_SearchSheet> {
                           size: 16,
                           color: palette.sub,
                         ),
-                      ),
-                  ],
-                ),
+                      )
+                    : null,
               ),
             ),
             Padding(
@@ -1097,6 +1201,50 @@ class _SearchSheetState extends State<_SearchSheet> {
       ),
       maxLines: 2,
       overflow: TextOverflow.ellipsis,
+    );
+  }
+}
+
+/// 九宫格里的一格：选中格实心紫 + 白字（和全局选中芯片一致）。
+class _TapGridCell extends StatelessWidget {
+  const _TapGridCell({
+    required this.label,
+    required this.selected,
+    required this.palette,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final NovelTheme palette;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onTap,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 140),
+        height: 34,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: selected
+              ? const Color(0xFF6366F1)
+              : const Color(0xFF6366F1).withValues(alpha: 0.06),
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(
+            color: selected ? const Color(0xFF6366F1) : palette.line,
+          ),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 11.5,
+            fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+            color: selected ? Colors.white : palette.ctrl,
+          ),
+        ),
+      ),
     );
   }
 }

@@ -1,8 +1,11 @@
 import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../core/api.dart';
+import '../../core/offline_library.dart';
 import '../../core/session_scope.dart';
 import '../../core/theme.dart';
+import '../../widgets/offline_entry.dart';
 import '../../widgets/ui.dart';
 
 class ConnectPage extends StatefulWidget {
@@ -17,6 +20,32 @@ class _ConnectPageState extends State<ConnectPage> {
   bool _prefilled = false;
   bool _busy = false;
   String? _error;
+  int _offlineCount = 0;
+  int _offlineBytes = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadOffline();
+  }
+
+  Future<void> _loadOffline() async {
+    final all = await OfflineLibrary.instance.all();
+    var bytes = 0;
+    for (final m in all) {
+      bytes += m.totalBytes;
+    }
+    if (!mounted) return;
+    setState(() {
+      _offlineCount = all.length;
+      _offlineBytes = bytes;
+    });
+  }
+
+  Future<void> _openOffline() async {
+    await context.push('/offline');
+    if (mounted) await _loadOffline();
+  }
 
   @override
   void didChangeDependencies() {
@@ -65,6 +94,8 @@ class _ConnectPageState extends State<ConnectPage> {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final session = SessionScope.of(context);
+    final err = _error ?? session.error;
     return Scaffold(
       body: SafeArea(
         child: SingleChildScrollView(
@@ -92,12 +123,19 @@ class _ConnectPageState extends State<ConnectPage> {
                 '局域网填 IP:端口；外网访问填你的域名或内网穿透地址。',
                 style: TextStyle(fontSize: 12, color: c.sub, height: 1.5),
               ),
-              if (_error != null) ...<Widget>[
+              if (err != null) ...<Widget>[
                 const SizedBox(height: 16),
-                ErrorBanner(_error!),
+                ErrorBanner(err),
               ],
               const SizedBox(height: 24),
               PrimaryButton(label: '连接', onPressed: _connect, busy: _busy),
+              const SizedBox(height: 12),
+              OfflineShelfEntryCard(
+                count: _offlineCount,
+                bytes: _offlineBytes,
+                emphasized: err != null && _offlineCount > 0,
+                onTap: _openOffline,
+              ),
               const SizedBox(height: 28),
               Divider(color: c.line),
               const SizedBox(height: 16),

@@ -207,6 +207,43 @@ enum NovelPageEffect {
 }
 
 /// 小说阅读器偏好。只作用于小说阅读器，和漫画阅读设置互不影响（原型 P9d）。
+/// 小说阅读器九宫格点击区的单格动作（原型 P9b）。
+enum NovelTapAction {
+  prevPage('上一页'),
+  nextPage('下一页'),
+  prevChapter('上一章'),
+  nextChapter('下一章'),
+  menu('菜单'),
+  toc('目录'),
+  speak('朗读'),
+  bookmark('书签'),
+  none('无');
+
+  const NovelTapAction(this.label);
+
+  final String label;
+
+  static NovelTapAction byName(String? name, [NovelTapAction fallback = none]) {
+    for (final a in NovelTapAction.values) {
+      if (a.name == name) return a;
+    }
+    return fallback;
+  }
+}
+
+/// 九宫格默认：左右两列翻页、中列呼出菜单。
+const List<NovelTapAction> kDefaultNovelTapGrid = <NovelTapAction>[
+  NovelTapAction.prevPage,
+  NovelTapAction.menu,
+  NovelTapAction.nextPage,
+  NovelTapAction.prevPage,
+  NovelTapAction.menu,
+  NovelTapAction.nextPage,
+  NovelTapAction.prevPage,
+  NovelTapAction.menu,
+  NovelTapAction.nextPage,
+];
+
 class NovelSettings {
   const NovelSettings({
     this.theme = 0,
@@ -223,6 +260,7 @@ class NovelSettings {
     this.showBattery = false,
     this.dayTheme = 0,
     this.nightTheme = 9,
+    this.tapGrid = kDefaultNovelTapGrid,
   });
 
   /// 主题下标，见 [NovelTheme.all]
@@ -261,6 +299,9 @@ class NovelSettings {
 
   /// 夜间按钮切过去用的主题下标（必须落在「夜间」组里）
   final int nightTheme;
+
+  /// 九宫格点击区：9 格从左到右、从上到下，每格一个动作（原型 P9b）。
+  final List<NovelTapAction> tapGrid;
 
   NovelTheme get palette => NovelTheme.at(theme);
 
@@ -305,6 +346,7 @@ class NovelSettings {
     bool? showBattery,
     int? dayTheme,
     int? nightTheme,
+    List<NovelTapAction>? tapGrid,
   }) => NovelSettings(
     theme: theme ?? this.theme,
     fontSize: fontSize ?? this.fontSize,
@@ -320,6 +362,7 @@ class NovelSettings {
     showBattery: showBattery ?? this.showBattery,
     dayTheme: dayTheme ?? this.dayTheme,
     nightTheme: nightTheme ?? this.nightTheme,
+    tapGrid: tapGrid ?? this.tapGrid,
   );
 
   /// 下一次点「夜间」会切到的主题下标。
@@ -363,6 +406,16 @@ class NovelSettings {
   static const _kShowBattery = 'novel.reader.showBattery';
   static const _kDayTheme = 'novel.reader.dayTheme';
   static const _kNighTheme = 'novel.reader.nightTheme';
+  static const _kTapGrid = 'novel.reader.tapGrid';
+
+  static List<NovelTapAction> _parseTapGrid(String? raw) {
+    if (raw == null || raw.isEmpty) return kDefaultNovelTapGrid;
+    final parts = raw.split(',');
+    if (parts.length != 9) return kDefaultNovelTapGrid;
+    return <NovelTapAction>[
+      for (final p in parts) NovelTapAction.byName(p.trim()),
+    ];
+  }
 
   static Future<NovelSettings> load() async {
     final sp = await SharedPreferences.getInstance();
@@ -386,6 +439,7 @@ class NovelSettings {
       showBattery: sp.getBool(_kShowBattery) ?? def.showBattery,
       dayTheme: sp.getInt(_kDayTheme) ?? def.dayTheme,
       nightTheme: sp.getInt(_kNighTheme) ?? def.nightTheme,
+      tapGrid: _parseTapGrid(sp.getString(_kTapGrid)),
     );
   }
 
@@ -405,5 +459,9 @@ class NovelSettings {
     await sp.setBool(_kShowBattery, showBattery);
     await sp.setInt(_kDayTheme, dayTheme);
     await sp.setInt(_kNighTheme, nightTheme);
+    await sp.setString(
+      _kTapGrid,
+      tapGrid.map((a) => a.name).join(','),
+    );
   }
 }

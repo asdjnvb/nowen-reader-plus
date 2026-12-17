@@ -686,27 +686,20 @@ class _PillPickerState extends State<_PillPicker> {
               ),
             ),
             const SizedBox(height: 10),
-            TextField(
+            UiSearchCard(
+              height: 42,
+              fill: c.fill,
+              border: Colors.transparent,
               controller: _controller,
+              hint: widget.hint,
+              textStyle: TextStyle(fontSize: 13, color: c.ink),
+              hintStyle: TextStyle(fontSize: 11, color: c.muted),
               onSubmitted: (value) {
                 final v = value.trim();
                 if (v.isNotEmpty && !_selected.contains(v))
                   setState(() => _selected.add(v));
                 _controller.clear();
               },
-              style: TextStyle(fontSize: 13, color: c.ink),
-              decoration: InputDecoration(
-                hintText: widget.hint,
-                hintStyle: TextStyle(fontSize: 11, color: c.muted),
-                prefixIcon: Icon(Icons.search, size: 18, color: c.muted),
-                filled: true,
-                fillColor: c.fill,
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(12),
-                  borderSide: BorderSide.none,
-                ),
-                isDense: true,
-              ),
             ),
             if (canCreate)
               Align(

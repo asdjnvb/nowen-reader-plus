@@ -8,6 +8,8 @@ import 'package:flutter_tts/flutter_tts.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/api.dart';
+import '../../core/novel_cache.dart';
+import '../../core/progress_sync.dart';
 import '../../core/session_scope.dart';
 import 'novel_doc.dart';
 import 'novel_panels.dart';
@@ -39,6 +41,14 @@ class NovelReaderPage extends StatefulWidget {
   State<NovelReaderPage> createState() => _NovelReaderPageState();
 }
 
+/// 预取缓存的章节正文（不含排版）。
+class _CachedChapter {
+  const _CachedChapter({required this.title, required this.paragraphs});
+
+  final String title;
+  final List<String> paragraphs;
+}
+
 class _NovelReaderPageState extends State<NovelReaderPage>
     with SingleTickerProviderStateMixin {
   ApiClient? _api;
@@ -59,6 +69,32 @@ class _NovelReaderPageState extends State<NovelReaderPage>
   String? _layoutPending;
 
   final Map<String, NovelChapterLayout> _cache = <String, NovelChapterLayout>{};
+
+  /// 相邻章节正文预取，配合 [_cache] 里的预排版，支持跨章跟手翻页。
+  final Map<int, _CachedChapter> _chapterCache = <int, _CachedChapter>{};
+  Timer? _prefetchTimer;
+
+  /// 后台预取范围：下一章多取几章（用户往下读最常见），上一章少一点。
+  static const int _prefetchForward = 3;
+  static const int _prefetchBack = 2;
+  static const int _maxLayoutCache = _prefetchForward + _prefetchBack + 4;
+  static const int _maxChapterCache = _prefetchForward + _prefetchBack + 3;
+
+  /// 跨会话正文缓存的隔离标识 / 目录指纹
+  String _cacheScope = '';
+  String _tocFingerprint = '';
+
+  /// 章节切换令牌：快速连点/预取回来晚了，旧请求的结果直接丢弃
+  int _openToken = 0;
+
+  /// 当前排版用的可视尺寸（跨章取排版缓存时拼 key 用）
+  double _lastW = 0;
+  double _lastH = 0;
+
+  /// 跨章跟手：目标章（相邻章）的排版缓存。null = 没有缓存，不跟手。
+  NovelChapterLayout? _turnCrossLayout;
+  int _turnCrossChapter = -1;
+  int _turnCrossPage = 0;
 
   /// 本章正文插图（url → 已解码位图）。自己解码、自己 dispose，
   /// 不挂在全局 ImageCache 上 —— 那边一淘汰，手里的 ui.Image 再画就崩。
@@ -153,6 +189,19 @@ class _NovelReaderPageState extends State<NovelReaderPage>
       final settings = await NovelSettings.load();
       final toc = await api.pages(widget.comicId);
       if (!mounted) return;
+      // 跨会话缓存：按服务器 + 账号隔离，目录指纹变了整本作废重下
+      final session = SessionScope.of(context);
+      _cacheScope = NovelDiskCache.scopeKey(
+        api.baseUrl,
+        session.user?.username,
+      );
+      _tocFingerprint = NovelDiskCache.tocFingerprint(toc);
+      await NovelDiskCache.instance.prepareBook(
+        _cacheScope,
+        widget.comicId,
+        _tocFingerprint,
+      );
+      if (!mounted) return;
       final chapters = toc.entries.length;
       final start = (widget.startChapter ?? 0).clamp(
         0,
@@ -184,8 +233,109 @@ class _NovelReaderPageState extends State<NovelReaderPage>
   // 章节
   // ---------------------------------------------------------------
 
-  String _keyFor(double w, double h) =>
-      '$_chapter|${_settings.signature}|${w.round()}x${h.round()}';
+  String _keyFor(double w, double h) => _keyForChapter(_chapter, w, h);
+
+  String _keyForChapter(int chapter, double w, double h) =>
+      '$chapter|${_settings.signature}|${w.round()}x${h.round()}';
+
+  int _resolveChapterPage(NovelChapterLayout layout, int? page, double? ratio) {
+    if (layout.pageCount <= 0) return 0;
+    if (page != null) {
+      return page < 0
+          ? layout.pageCount - 1
+          : page.clamp(0, layout.pageCount - 1);
+    }
+    if (ratio != null) {
+      return NovelLayoutEngine.pageForRatio(layout.pageCount, ratio);
+    }
+    return _page.clamp(0, layout.pageCount - 1);
+  }
+
+  /// 用已知尺寸同步拿本章排版：缓存有就复用，没有就当场排。
+  NovelChapterLayout? _layoutForChapter(int chapter, List<String> paragraphs) {
+    if (_lastW <= 0 || _lastH <= 0 || paragraphs.isEmpty) return null;
+    final key = _keyForChapter(chapter, _lastW, _lastH);
+    final cached = _cache[key];
+    if (cached != null) return cached;
+    final laid = NovelLayoutEngine.layout(
+      paragraphs: paragraphs,
+      settings: _settings,
+      maxWidth: _lastW,
+      maxHeight: _lastH,
+      images: _images,
+    );
+    _cache[key] = laid;
+    _trimCache(key);
+    return laid;
+  }
+
+  /// 把一章正文/排版一次性换到屏幕上。有尺寸时同一帧出内容，避免先空白再排版。
+  void _showChapter(
+    int target,
+    String title,
+    List<String> paragraphs, {
+    int? page,
+    double? ratio,
+  }) {
+    final paras = paragraphs.isEmpty
+        ? const <String>['（这一章没有可显示的正文，可能是纯图片章节）']
+        : paragraphs;
+    final prev = _layout;
+    final prevInCache =
+        prev != null && _cache.values.any((l) => identical(l, prev));
+    final laid = _layoutForChapter(target, paras);
+    _layoutPending = null;
+
+    if (laid != null) {
+      final key = _keyForChapter(target, _lastW, _lastH);
+      final pageNo = _resolveChapterPage(laid, page, ratio);
+      setState(() {
+        _chapter = target;
+        _chapterTitle = title;
+        _paragraphs = paras;
+        _layout = laid;
+        _layoutKey = key;
+        _page = pageNo;
+        _chapterLoading = false;
+        _error = null;
+        _bookmarked = false;
+        _menu = false;
+        _hits = const <NovelHit>[];
+        _activeHit = null;
+      });
+      _pendingPage = null;
+      _pendingRatio = null;
+      if (prev != null && !identical(prev, laid) && !prevInCache) {
+        prev.dispose();
+      }
+      if (paragraphs.isNotEmpty) unawaited(_loadImages(paragraphs));
+      _schedulePrefetch();
+      _scheduleProgressSave();
+      if (_settings.autoSeconds > 0) _syncAutoTimer();
+      if (_speaking) unawaited(_restartSpeak());
+      return;
+    }
+
+    // 冷启动还没有可视尺寸：先挂正文，首帧拿到尺寸后自动分页
+    setState(() {
+      _chapter = target;
+      _chapterTitle = title;
+      _paragraphs = paras;
+      _layout = null;
+      _layoutKey = '';
+      _page = 0;
+      _chapterLoading = false;
+      _error = null;
+      _bookmarked = false;
+      _menu = false;
+      _hits = const <NovelHit>[];
+      _activeHit = null;
+    });
+    if (prev != null && !prevInCache) prev.dispose();
+    if (paragraphs.isNotEmpty) unawaited(_loadImages(paragraphs));
+    _syncAutoTimer();
+    if (_speaking) unawaited(_restartSpeak());
+  }
 
   Future<void> _openChapter(
     int index, {
@@ -196,15 +346,34 @@ class _NovelReaderPageState extends State<NovelReaderPage>
     final api = _api;
     if (api == null || _toc.entries.isEmpty) return;
     final target = index.clamp(0, _toc.entries.length - 1);
+    final token = ++_openToken;
 
     _pendingPage = page;
     _pendingRatio = ratio;
     _layoutAnchor = null;
     _saveTimer?.cancel();
     _layoutPending = null;
+    _prefetchTimer?.cancel();
     _turnCtrl.value = 0;
     _dragActive = false;
+    _turnCrossLayout = null;
+    _turnCrossChapter = -1;
+    _turnCrossPage = 0;
 
+    // 章节一换就回写一次，退出时至少记得读到第几章
+    unawaited(_saveProgress(chapterOverride: target, ratioOverride: 0));
+
+    // 内存预取命中：正文 + 排版都在，同一帧直接换章，不经过 loading / 空白页
+    final mem = _chapterCache[target];
+    if (mem != null && mem.paragraphs.isNotEmpty) {
+      _showChapter(target, mem.title, mem.paragraphs, page: page, ratio: ratio);
+      return;
+    }
+
+    // 进入加载态前先记下旧版面归属：孤儿版面要释放，缓存里的由 _cache 管
+    final oldLayout = _layout;
+    final oldInCache =
+        oldLayout != null && _cache.values.any((l) => identical(l, oldLayout));
     setState(() {
       _chapter = target;
       _chapterLoading = true;
@@ -214,36 +383,72 @@ class _NovelReaderPageState extends State<NovelReaderPage>
       _page = 0;
       _bookmarked = false;
       _menu = false;
+      _paragraphs = const <String>[];
+      _chapterTitle = _toc.entries[target].label;
     });
+    if (oldLayout != null && !oldInCache) oldLayout.dispose();
 
-    // 章节一换就回写一次，退出时至少记得读到第几章
-    unawaited(_saveProgress(chapterOverride: target, ratioOverride: 0));
+    // 跨会话磁盘缓存命中：不占网络
+    try {
+      final disk = await NovelDiskCache.instance.readChapter(
+        _cacheScope,
+        widget.comicId,
+        target,
+      );
+      if (!mounted || token != _openToken) return;
+      if (disk != null && disk.paragraphs.isNotEmpty) {
+        final cached = _CachedChapter(
+          title: disk.title.isNotEmpty
+              ? disk.title
+              : _toc.entries[target].label,
+          paragraphs: disk.paragraphs,
+        );
+        _chapterCache[target] = cached;
+        _trimChapterCache();
+        _showChapter(
+          target,
+          cached.title,
+          cached.paragraphs,
+          page: page,
+          ratio: ratio,
+        );
+        return;
+      }
+    } catch (_) {
+      // 磁盘缓存读失败就继续走网络
+    }
 
+    if (!mounted || token != _openToken) return;
     try {
       final content = await api.chapter(widget.comicId, target);
+      if (!mounted || token != _openToken) return;
       final paras = chapterParagraphs(content);
-      if (!mounted) return;
 
       // 封面 / 版权页这类纯图片章节没有正文，自动往后找一章能读的（最多跳 3 章）
       if (paras.isEmpty && skipEmpty < 3 && target < _toc.entries.length - 1) {
-        setState(() => _chapterLoading = true);
         await _openChapter(target + 1, page: 0, skipEmpty: skipEmpty + 1);
         return;
       }
 
-      setState(() {
-        _paragraphs = paras.isEmpty
-            ? <String>['（这一章没有可显示的正文，可能是纯图片章节）']
-            : paras;
-        _chapterTitle = content.title.isNotEmpty
-            ? content.title
-            : _toc.entries[target].label;
-        _chapterLoading = false;
-      });
-      // EPUB 正文插图：先按占位高排版，图下回来再重排一次
-      unawaited(_loadImages(paras));
+      final title = content.title.isNotEmpty
+          ? content.title
+          : _toc.entries[target].label;
+      if (paras.isNotEmpty) {
+        _chapterCache[target] = _CachedChapter(title: title, paragraphs: paras);
+        _trimChapterCache();
+        unawaited(
+          NovelDiskCache.instance.writeChapter(
+            _cacheScope,
+            widget.comicId,
+            target,
+            title,
+            paras,
+          ),
+        );
+      }
+      _showChapter(target, title, paras, page: page, ratio: ratio);
     } on ApiException catch (e) {
-      if (!mounted) return;
+      if (!mounted || token != _openToken) return;
       if (e.isUnauthorized) {
         SessionScope.of(context).handleUnauthorized();
         return;
@@ -253,7 +458,7 @@ class _NovelReaderPageState extends State<NovelReaderPage>
         _error = e.message;
       });
     } catch (_) {
-      if (!mounted) return;
+      if (!mounted || token != _openToken) return;
       setState(() {
         _chapterLoading = false;
         _error = '章节解析失败';
@@ -263,6 +468,8 @@ class _NovelReaderPageState extends State<NovelReaderPage>
 
   void _scheduleLayout(double w, double h) {
     if (_chapterLoading || _paragraphs.isEmpty || w <= 0 || h <= 0) return;
+    _lastW = w;
+    _lastH = h;
     final key = _keyFor(w, h);
     if (_layoutPending == key) return;
     _layoutPending = key;
@@ -271,6 +478,9 @@ class _NovelReaderPageState extends State<NovelReaderPage>
       if (!mounted || _layoutPending != key) return;
       _layoutPending = null;
 
+      final prev = _layout;
+      final prevWasInCache =
+          prev != null && _cache.values.any((l) => identical(l, prev));
       final cached = _cache[key];
       final layout =
           cached ??
@@ -321,6 +531,12 @@ class _NovelReaderPageState extends State<NovelReaderPage>
         _layoutKey = key;
         _page = page;
       });
+      // 兜底用的旧版面已不在缓存里 → 新排版接上后释放
+      if (prev != null && !identical(prev, layout) && !prevWasInCache) {
+        prev.dispose();
+      }
+      // 排版稳定后预取相邻章节，翻到章首/章尾才能跟手跨章
+      _schedulePrefetch();
 
       // 从全书搜索跳过来的：这一章排好版了，把它定位到第一处命中
       final pending = _pendingSearch;
@@ -335,11 +551,167 @@ class _NovelReaderPageState extends State<NovelReaderPage>
   }
 
   void _trimCache(String keep) {
-    if (_cache.length <= 3) return;
+    // 当前章 + 预取范围 + 跨章目标章都要留着
+    const max = _maxLayoutCache;
+    if (_cache.length <= max) return;
     final keys = _cache.keys.where((k) => k != keep).toList(growable: false);
-    for (var i = 0; i < keys.length - 2 && i < keys.length; i++) {
-      _cache.remove(keys[i])?.dispose();
+    for (final k in keys) {
+      if (_cache.length <= max) break;
+      if (_turnCrossChapter >= 0 && k.startsWith('$_turnCrossChapter|')) {
+        continue;
+      }
+      _cache.remove(k)?.dispose();
     }
+  }
+
+  void _trimChapterCache() {
+    const max = _maxChapterCache;
+    if (_chapterCache.length <= max) return;
+    final keys = _chapterCache.keys.toList(growable: false);
+    for (final k in keys) {
+      if (_chapterCache.length <= max) break;
+      if (k == _chapter || k == _turnCrossChapter) continue;
+      _chapterCache.remove(k);
+    }
+  }
+
+  /// 排版稳定后延迟预取相邻章节的正文 + 排版。
+  ///
+  /// 延迟到用户开始读当前页之后再算，避免刚翻页时和动画抢帧。
+  void _schedulePrefetch() {
+    _prefetchTimer?.cancel();
+    _prefetchTimer = Timer(const Duration(milliseconds: 320), () {
+      if (!mounted) return;
+      unawaited(_prefetchNeighbors());
+    });
+  }
+
+  Future<void> _prefetchNeighbors() async {
+    final api = _api;
+    final layout = _layout;
+    if (api == null || layout == null) return;
+    if (_lastW <= 0 || _lastH <= 0) return;
+    final cur = _chapter;
+    final sig = _settings.signature;
+
+    bool stillValid() =>
+        mounted && _chapter == cur && _settings.signature == sig;
+
+    Future<_CachedChapter?> loadContent(int index) async {
+      final mem = _chapterCache[index];
+      if (mem != null) return mem;
+
+      // 先看跨会话磁盘缓存
+      try {
+        final disk = await NovelDiskCache.instance.readChapter(
+          _cacheScope,
+          widget.comicId,
+          index,
+        );
+        if (!stillValid()) return null;
+        if (disk != null && disk.paragraphs.isNotEmpty) {
+          final cached = _CachedChapter(
+            title: disk.title.isNotEmpty
+                ? disk.title
+                : _toc.entries[index].label,
+            paragraphs: disk.paragraphs,
+          );
+          _chapterCache[index] = cached;
+          _trimChapterCache();
+          return cached;
+        }
+      } catch (_) {}
+
+      if (!stillValid()) return null;
+      try {
+        final content = await api.chapter(widget.comicId, index);
+        if (!stillValid()) return null;
+        final paras = chapterParagraphs(content);
+        if (paras.isEmpty) {
+          _chapterCache[index] = const _CachedChapter(
+            title: '',
+            paragraphs: <String>[],
+          );
+          return null;
+        }
+        final title = content.title.isNotEmpty
+            ? content.title
+            : _toc.entries[index].label;
+        final cached = _CachedChapter(title: title, paragraphs: paras);
+        _chapterCache[index] = cached;
+        _trimChapterCache();
+        unawaited(
+          NovelDiskCache.instance.writeChapter(
+            _cacheScope,
+            widget.comicId,
+            index,
+            title,
+            paras,
+          ),
+        );
+        return cached;
+      } catch (_) {
+        return null; // 预取失败不打扰阅读，真正翻章时会再拉
+      }
+    }
+
+    Future<void> one(int index) async {
+      if (index < 0 || index >= _toc.entries.length) return;
+      if (!stillValid()) return;
+      final key = _keyForChapter(index, _lastW, _lastH);
+      if (_cache.containsKey(key)) return;
+
+      final cached = await loadContent(index);
+      if (cached == null || cached.paragraphs.isEmpty) return;
+      if (!stillValid()) return;
+      if (_cache.containsKey(key)) return;
+      final laid = NovelLayoutEngine.layout(
+        paragraphs: cached.paragraphs,
+        settings: _settings,
+        maxWidth: _lastW,
+        maxHeight: _lastH,
+        images: _images,
+      );
+      if (!stillValid()) {
+        laid.dispose();
+        return;
+      }
+      if (_cache.containsKey(key)) {
+        laid.dispose();
+        return;
+      }
+      _cache[key] = laid;
+      _trimCache(_layoutKey);
+    }
+
+    // 由近到远：先下一章、再上一章，然后往后两章 / 往前两章……
+    final order = <int>[];
+    final span = _prefetchForward > _prefetchBack
+        ? _prefetchForward
+        : _prefetchBack;
+    for (var d = 1; d <= span; d++) {
+      if (d <= _prefetchForward) order.add(cur + d);
+      if (d <= _prefetchBack) order.add(cur - d);
+    }
+    await Future.wait(order.map(one));
+  }
+
+  /// 章首 / 章尾继续拖时，要对齐的是哪一章
+  int _crossTargetChapter(int dir, NovelChapterLayout layout) {
+    if (dir > 0 &&
+        _page >= layout.pageCount - 1 &&
+        _chapter < _toc.entries.length - 1) {
+      return _chapter + 1;
+    }
+    if (dir < 0 && _page <= 0 && _chapter > 0) {
+      return _chapter - 1;
+    }
+    return -1;
+  }
+
+  NovelChapterLayout? _crossLayoutFor(int chapter) {
+    if (chapter < 0 || _lastW <= 0 || _lastH <= 0) return null;
+    return _cache[_keyForChapter(chapter, _lastW, _lastH)];
   }
 
   /// 把本章出现的 EPUB 插图下载并解码。
@@ -403,21 +775,43 @@ class _NovelReaderPageState extends State<NovelReaderPage>
       if (inUse.contains(url)) continue;
       _images.remove(url)?.dispose();
     }
-    // 图片尺寸变了 → 之前按占位高排的版全部作废，重排当前章
+    // 图片尺寸变了 → 之前按占位高排的版全部作废，重排当前章。
+    // 当前版面先留着当兜底，等新排版算完再替换，避免先闪一帧空白。
+    final keep = _layout;
     for (final l in _cache.values) {
-      l.dispose();
+      if (!identical(l, keep)) l.dispose();
     }
     _cache.clear();
     setState(() {
-      _layout = null;
       _layoutKey = '';
       _layoutPending = null;
+      _turnCrossLayout = null;
+      _turnCrossChapter = -1;
+      _turnCrossPage = 0;
     });
   }
 
   // ---------------------------------------------------------------
   // 翻页
   // ---------------------------------------------------------------
+
+  /// 九宫格「上一章 / 下一章」：直接跳到相邻章节开头（不依赖当前页码）。
+  void _jumpChapter(int delta) {
+    if (_chapterLoading || _toc.entries.isEmpty) return;
+    final target = _chapter + delta;
+    if (target < 0) {
+      _toast('已经是第一章了');
+      return;
+    }
+    if (target >= _toc.entries.length) {
+      _toast('已经是最后一章了');
+      return;
+    }
+    _layoutAnchor = null;
+    _activeHit = null;
+    _stopSpeak();
+    unawaited(_openChapter(target, page: 0));
+  }
 
   void _turn(int delta) {
     final layout = _layout;
@@ -460,6 +854,11 @@ class _NovelReaderPageState extends State<NovelReaderPage>
 
   /// 真正把页码落到下一屏（动画结束或被点了「无」动效时调用）
   void _commitTurn(int delta) {
+    final cross = _turnCrossLayout;
+    if (cross != null) {
+      _commitCrossChapter(cross);
+      return;
+    }
     final layout = _layout;
     if (layout == null) return;
     final next = (_page + delta).clamp(0, layout.pageCount - 1);
@@ -475,12 +874,51 @@ class _NovelReaderPageState extends State<NovelReaderPage>
     if (_speaking) unawaited(_restartSpeak());
   }
 
+  /// 跨章跟手落定：直接用预取的正文 + 排版切到相邻章，不再等网络。
+  void _commitCrossChapter(NovelChapterLayout layout) {
+    final targetChapter = _turnCrossChapter;
+    final targetPage = _turnCrossPage.clamp(0, layout.pageCount - 1);
+    final cached = _chapterCache[targetChapter];
+    _turnCrossLayout = null;
+    _turnCrossChapter = -1;
+    _turnCrossPage = 0;
+    _dragDx = 0;
+    if (cached == null || cached.paragraphs.isEmpty) {
+      unawaited(_openChapter(targetChapter, page: targetPage));
+      return;
+    }
+    final key = _keyForChapter(targetChapter, _lastW, _lastH);
+    setState(() {
+      _chapter = targetChapter;
+      _chapterTitle = cached.title;
+      _paragraphs = cached.paragraphs;
+      _layout = layout;
+      _layoutKey = key;
+      _page = targetPage;
+      _bookmarked = false;
+      _menu = false;
+      _error = null;
+      _chapterLoading = false;
+      _hits = const <NovelHit>[];
+      _activeHit = null;
+    });
+    _layoutAnchor = null;
+    _scheduleProgressSave();
+    if (_settings.autoSeconds > 0) _syncAutoTimer();
+    if (_speaking) unawaited(_restartSpeak());
+    unawaited(_loadImages(cached.paragraphs));
+    _schedulePrefetch();
+  }
+
   // ---- 拖动翻页（跟手） ----
 
   void _onDragStart(DragStartDetails d) {
     if (_menu || _layout == null) return;
     _dragActive = true;
     _dragDx = 0;
+    _turnCrossLayout = null;
+    _turnCrossChapter = -1;
+    _turnCrossPage = 0;
   }
 
   void _onDragUpdate(DragUpdateDetails d, double width) {
@@ -492,17 +930,39 @@ class _NovelReaderPageState extends State<NovelReaderPage>
     _dragDx += d.delta.dx;
     final dir = _dragDx < 0 ? 1 : -1;
     final target = _page + dir;
-    // 到章首 / 章尾就不跟手了，松手后由 _turn 去加载相邻章
-    if (target < 0 || target >= layout.pageCount) return;
 
-    // 方向锁：只有在回弹到 0 附近时才允许换方向，避免来回抖
-    if (dir != _turnDir) {
-      if (_turnCtrl.value > 0.001) return;
-      setState(() => _turnDir = dir);
+    // 章首 / 章尾：相邻章已预取排版就跟手跨章；没预取到则不跟手，
+    // 松手后由 _onDragEnd → _turn 走原来的加载流程。
+    NovelChapterLayout? crossLayout;
+    var crossChapter = -1;
+    var crossPage = 0;
+    if (target < 0 || target >= layout.pageCount) {
+      final neighbor = _crossTargetChapter(dir, layout);
+      if (neighbor < 0) return;
+      crossLayout = _crossLayoutFor(neighbor);
+      if (crossLayout == null || crossLayout.pageCount == 0) return;
+      crossChapter = neighbor;
+      crossPage = dir < 0 ? crossLayout.pageCount - 1 : 0;
     }
 
+    // 方向锁：只有在回弹到 0 附近时才允许换方向，避免来回抖
+    if (dir != _turnDir && _turnCtrl.value > 0.001) return;
+
+    final changed =
+        dir != _turnDir ||
+        crossLayout != _turnCrossLayout ||
+        crossChapter != _turnCrossChapter ||
+        crossPage != _turnCrossPage;
     _layoutAnchor = null;
     _activeHit = null;
+    if (changed) {
+      setState(() {
+        _turnDir = dir;
+        _turnCrossLayout = crossLayout;
+        _turnCrossChapter = crossChapter;
+        _turnCrossPage = crossPage;
+      });
+    }
     _turnCtrl.value = (_dragDx.abs() / width).clamp(0.0, 1.0);
   }
 
@@ -510,16 +970,36 @@ class _NovelReaderPageState extends State<NovelReaderPage>
     if (!_dragActive) return;
     _dragActive = false;
     if (_settings.effect == NovelPageEffect.none) return;
+    final velocity = (d.primaryVelocity ?? 0).abs();
     if (_turnCtrl.value <= 0.001) {
-      // 只是轻轻划了一下，没拖动页面；当点击处理
+      // 没拖出跟手进度：要么只是轻划，要么在章首/章尾继续滑但相邻章
+      // 还没预取排版。后者和点击一样直接翻章（走加载）。
+      final layout = _layout;
+      if (layout != null && (_dragDx.abs() > 44 || velocity > 380)) {
+        final dir = _dragDx < 0 ? 1 : -1;
+        if (_crossTargetChapter(dir, layout) >= 0) _turn(dir);
+      }
       return;
     }
-    final velocity = (d.primaryVelocity ?? 0).abs();
     if (_turnCtrl.value > 0.28 || velocity > 380) {
-      _turnCtrl.forward();
+      if (_turnCtrl.value >= 0.999) {
+        // 已拖到 100%：控制器已在终点，forward 不会再触发完成回调
+        _commitTurn(_turnDir);
+        _turnCtrl.value = 0;
+      } else {
+        _turnCtrl.forward();
+      }
     } else {
       _turnCtrl.reverse().then((_) {
-        if (mounted) _turnCtrl.value = 0;
+        if (!mounted) return;
+        _turnCtrl.value = 0;
+        if (_turnCrossLayout != null) {
+          setState(() {
+            _turnCrossLayout = null;
+            _turnCrossChapter = -1;
+            _turnCrossPage = 0;
+          });
+        }
       });
     }
   }
@@ -568,17 +1048,23 @@ class _NovelReaderPageState extends State<NovelReaderPage>
     int? chapterOverride,
     double? ratioOverride,
   }) async {
-    final api = _api;
-    if (api == null || _toc.totalPages <= 0) return;
-    if (_saving) return;
+    if (_toc.totalPages <= 0 || _saving) return;
     _saving = true;
     try {
-      await api.saveProgress(
-        widget.comicId,
-        chapterOverride ?? _chapter,
+      // 先写本地队列：离线阅读的进度不会丢，连上书库后自动补传
+      await ProgressSync.instance.record(
+        comicId: widget.comicId,
+        title: _toc.title.isNotEmpty ? _toc.title : widget.title,
+        kind: 'novel',
+        page: chapterOverride ?? _chapter,
         totalPages: _toc.totalPages,
         ratio: ratioOverride ?? _chapterRatio,
       );
+      final api = _api;
+      if (api != null) {
+        // 不 await 网络提交：断网时别让下一次保存卡在超时里
+        unawaited(ProgressSync.instance.syncAll(api));
+      }
     } catch (_) {
       // 进度写失败不该打扰阅读
     } finally {
@@ -616,9 +1102,13 @@ class _NovelReaderPageState extends State<NovelReaderPage>
     }
     setState(() {
       _settings = next;
-      _layout = null;
+      // 旧版面先留着顶到新排版完成，期间不出现空白帧。
+      // 旧排版还挂在旧 signature 的 _cache key 下，新排版算好后自然替换。
       _layoutKey = '';
       _layoutPending = null;
+      _turnCrossLayout = null;
+      _turnCrossChapter = -1;
+      _turnCrossPage = 0;
     });
     _syncAutoTimer();
     await next.save();
@@ -810,18 +1300,44 @@ class _NovelReaderPageState extends State<NovelReaderPage>
   // 交互
   // ---------------------------------------------------------------
 
-  void _handleTap(TapUpDetails d, double w) {
+  void _handleTap(TapUpDetails d, double w, double h) {
     if (_menu) {
       setState(() => _menu = false);
       return;
     }
-    final x = d.localPosition.dx;
-    if (x < w * 0.3) {
-      _turn(-1);
-    } else if (x > w * 0.7) {
-      _turn(1);
-    } else {
-      setState(() => _menu = true);
+    if (w <= 0 || h <= 0) return;
+    // 九宫格点击区（原型 P9b）：按落点算出格子，执行该格配置的动作
+    final col = ((d.localPosition.dx / w) * 3).floor().clamp(0, 2);
+    final row = ((d.localPosition.dy / h) * 3).floor().clamp(0, 2);
+    final grid = _settings.tapGrid;
+    final action = grid[row * 3 + col];
+    switch (action) {
+      case NovelTapAction.prevPage:
+        _turn(-1);
+        break;
+      case NovelTapAction.nextPage:
+        _turn(1);
+        break;
+      case NovelTapAction.prevChapter:
+        _jumpChapter(-1);
+        break;
+      case NovelTapAction.nextChapter:
+        _jumpChapter(1);
+        break;
+      case NovelTapAction.menu:
+        setState(() => _menu = true);
+        break;
+      case NovelTapAction.toc:
+        unawaited(_openToc());
+        break;
+      case NovelTapAction.speak:
+        unawaited(_toggleSpeak());
+        break;
+      case NovelTapAction.bookmark:
+        unawaited(_toggleBookmark());
+        break;
+      case NovelTapAction.none:
+        break;
     }
   }
 
@@ -881,14 +1397,19 @@ class _NovelReaderPageState extends State<NovelReaderPage>
     _saveTimer?.cancel();
     _autoTimer?.cancel();
     _toastTimer?.cancel();
+    _prefetchTimer?.cancel();
     _turnCtrl.dispose();
     _tts?.stop();
     HardwareKeyboard.instance.removeHandler(_onKeyEvent);
     _focus.dispose();
+    final current = _layout;
+    final currentInCache =
+        current != null && _cache.values.any((l) => identical(l, current));
     for (final l in _cache.values) {
       l.dispose();
     }
     _cache.clear();
+    if (current != null && !currentInCache) current.dispose();
     for (final img in _images.values) {
       img.dispose();
     }
@@ -987,7 +1508,9 @@ class _NovelReaderPageState extends State<NovelReaderPage>
     final gestureW = w + hPad * 2;
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
-      onTapUp: _menu ? null : (d) => _handleTap(d, gestureW),
+      onTapUp: _menu
+          ? null
+          : (d) => _handleTap(d, gestureW, _height > 0 ? _height : h),
       onHorizontalDragStart: _menu ? null : _onDragStart,
       onHorizontalDragUpdate: _menu ? null : (d) => _onDragUpdate(d, gestureW),
       onHorizontalDragEnd: _menu ? null : _onDragEnd,
@@ -996,7 +1519,10 @@ class _NovelReaderPageState extends State<NovelReaderPage>
   }
 
   Widget _buildContent(NovelTheme palette, double w, double h) {
-    if (_booting || _chapterLoading) {
+    if (_booting || _chapterLoading || (_layout == null && _error == null)) {
+      if (!_booting && !_chapterLoading && _error == null) {
+        _scheduleLayout(w, h);
+      }
       return Center(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -1011,7 +1537,7 @@ class _NovelReaderPageState extends State<NovelReaderPage>
             ),
             const SizedBox(height: 14),
             Text(
-              _chapterLoading ? '正在解析本章…' : '正在读取目录…',
+              _chapterLoading ? '正在解析本章…' : (_booting ? '正在读取目录…' : '正在排版…'),
               style: TextStyle(fontSize: 11.5, color: palette.sub),
             ),
           ],
@@ -1052,41 +1578,31 @@ class _NovelReaderPageState extends State<NovelReaderPage>
     }
 
     final layout = _layout;
+    if (layout == null) return const SizedBox.expand();
     final fresh =
-        layout != null &&
-        _layoutKey == _keyFor(w, h) &&
-        layout.signature == _settings.signature;
-    if (layout == null || !fresh) {
+        _layoutKey == _keyFor(w, h) && layout.signature == _settings.signature;
+    if (!fresh) {
+      // 字号 / 边距 / 图片加载触发的重排：先用旧版面兜底，新排版好了无缝替换
       _scheduleLayout(w, h);
-      return const SizedBox.expand();
     }
 
-    // 页内翻页交给跟手动画层；这里只负责「换章」时的淡入，
-    // key 用章号，页号变化不会触发整页重建动画。
-    return ClipRect(
-      child: AnimatedSwitcher(
-        duration: const Duration(milliseconds: 200),
-        switchInCurve: Curves.easeOutCubic,
-        switchOutCurve: Curves.easeInCubic,
-        layoutBuilder: (current, previous) => Stack(
-          alignment: Alignment.topLeft,
-          children: <Widget>[...previous, ?current],
-        ),
-        child: KeyedSubtree(
-          key: ValueKey<String>('ch:$_chapter'),
-          child: _buildTurnStack(layout, palette, w),
-        ),
-      ),
-    );
+    // 换章不再做淡入淡出：预取命中直接瞬切，避免闪一下空白
+    return ClipRect(child: _buildTurnStack(layout, palette, w));
   }
 
   /// 一页的绘制层。Stack / Transform 里直接复用，动画期间每帧只换变换，
   /// painter 自身的 shouldRepaint 会挡住无意义的重绘。
-  Widget _pageLayer(NovelChapterLayout layout, int index, NovelTheme palette) {
+  Widget _pageLayer(
+    NovelChapterLayout layout,
+    int index,
+    NovelTheme palette, {
+    List<NovelHit>? hits,
+  }) {
     final page = layout.pages[index.clamp(0, layout.pageCount - 1)];
-    final pageHits = _hits.isEmpty
+    final source = hits ?? _hits;
+    final pageHits = source.isEmpty
         ? const <NovelHit>[]
-        : _hits
+        : source
               .where(
                 (h) => page.slices.any((sl) => sl.paragraph == h.paragraph),
               )
@@ -1141,7 +1657,19 @@ class _NovelReaderPageState extends State<NovelReaderPage>
 
     final target = _page + _turnDir;
     final hasTarget = target >= 0 && target < layout.pageCount;
-    final next = hasTarget ? _pageLayer(layout, target, palette) : null;
+    final cross = _turnCrossLayout;
+    // 目标页在本章就用本章页；越界且相邻章已预取排版就用相邻章的页，
+    // 这样跨章和章内一样跟手（只换 Transform，不重排）。
+    final Widget? next = hasTarget
+        ? _pageLayer(layout, target, palette)
+        : (cross != null && cross.pageCount > 0
+              ? _pageLayer(
+                  cross,
+                  _turnCrossPage.clamp(0, cross.pageCount - 1),
+                  palette,
+                  hits: const <NovelHit>[],
+                )
+              : null);
     final fullW = w + _settings.marginH * 2;
 
     return AnimatedBuilder(

@@ -163,10 +163,11 @@ class _MetadataManagePageState extends State<MetadataManagePage> {
           ],
         ),
         const SizedBox(height: 12),
-        TextField(
+        UiSearchCard(
+          height: 44,
           controller: _search,
-          decoration: appInputDecoration(context, hint: '搜索词条，回车可新建'),
-          textInputAction: TextInputAction.search,
+          hint: '搜索词条，回车可新建',
+          onChanged: (v) => setState(() => _query = v.trim()),
           onSubmitted: (_) => _admin ? _create(prefill: _query) : null,
         ),
         const SizedBox(height: 12),
@@ -695,9 +696,10 @@ class _MetadataManagePageState extends State<MetadataManagePage> {
                         ),
                       ),
                       const SizedBox(height: 10),
-                      TextField(
+                      UiSearchCard(
+                        height: 44,
                         controller: controller,
-                        decoration: appInputDecoration(context, hint: '搜书名'),
+                        hint: '搜书名',
                         onSubmitted: (_) => search(),
                       ),
                       const SizedBox(height: 6),
@@ -912,9 +914,10 @@ class _MetadataManagePageState extends State<MetadataManagePage> {
                 height: 360,
                 child: Column(
                   children: <Widget>[
-                    TextField(
+                    UiSearchCard(
+                      height: 44,
                       controller: controller,
-                      decoration: appInputDecoration(context, hint: '搜索目标词条'),
+                      hint: '搜索目标词条',
                       onChanged: (_) => setState(() {}),
                     ),
                     const SizedBox(height: 8),

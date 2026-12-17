@@ -1,8 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 
 import 'api.dart';
 import 'app_config.dart';
 import 'download_service.dart';
+import 'progress_sync.dart';
 
 enum SessionStatus {
   /// 正在读本地配置 / 正在探测服务器
@@ -78,8 +81,9 @@ class SessionController extends ChangeNotifier {
     }
 
     _set(SessionStatus.booting);
+    ApiClient? client;
     try {
-      final client = await ApiClient.create(
+      client = await ApiClient.create(
         url,
         altBaseUrl: config.altUrl,
         autoFallback: config.autoFallback,
@@ -105,19 +109,46 @@ class SessionController extends ChangeNotifier {
         _set(SessionStatus.needsLogin);
       } else {
         _set(SessionStatus.ready);
+        unawaited(ProgressSync.instance.syncAll(client));
       }
     } on ApiException catch (e) {
-      _api = null;
+      // 连不上书库也保留 client：本地离线书通过 nowenoffline:// 读取，
+      // 不走网络，靠它就能在离线书架里正常打开。
+      _api = client ?? _api;
       _user = null;
       _set(SessionStatus.needsServer, error: e.message);
     }
   }
 
+  /// 离线阅读前确保有一个可用的 ApiClient：即使从未连上过服务器，
+  /// 也建一个只用于本地 URI 的客户端（不会发网络请求）。
+  Future<void> ensureOfflineClient() async {
+    if (_api != null) return;
+    final saved = config.baseUrl;
+    final raw = (saved == null || saved.isEmpty)
+        ? 'http://127.0.0.1:6681'
+        : saved;
+    final url = normalizeBaseUrl(raw);
+    if (url == null) return;
+    try {
+      final client = await ApiClient.create(
+        url,
+        altBaseUrl: config.altUrl,
+        autoFallback: config.autoFallback,
+        trustSelfSigned: config.trustSelfSigned,
+      );
+      _api = client;
+      notifyListeners();
+    } catch (_) {}
+  }
+
   Future<void> login(String username, String password) async {
-    final user = await api.login(username, password);
+    final client = api;
+    final user = await client.login(username, password);
     _user = user;
     await config.saveLastUser(username);
     _set(SessionStatus.ready);
+    unawaited(ProgressSync.instance.syncAll(client));
   }
 
   /// 重新探测一次（用于网页端建完管理员后回来刷新）
@@ -133,6 +164,7 @@ class SessionController extends ChangeNotifier {
         _set(SessionStatus.needsLogin);
       } else {
         _set(SessionStatus.ready);
+        unawaited(ProgressSync.instance.syncAll(client));
       }
     } on ApiException catch (e) {
       _set(SessionStatus.needsServer, error: e.message);

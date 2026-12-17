@@ -12,6 +12,7 @@
 > 2026-12-13 增补六：漫画详情页标题旁「改名」铅笔改为常显（原先桌面端 hover 才出现，容易被当成没有），交互与系列详情页一致（详见「十二.9」）
 > 2026-12-16 深夜 ~ 12-17 增补：系列页收藏/分享按钮最终布局、部署约定收紧（NAS 与 GitHub 都不再自动更新，详见「十六」）
 > 2026-12-17 增补：取消客户端独立压缩开关，网页与客户端统一受 `pageCompressEnabled` 控制（详见「十七」）
+> 2026-12-17 增补二：同步安卓客户端源码（离线书架、进度同步、站点设置/分享管理/缓存管理/自动扫描等新页面）并发布新版 APK 到 GitHub Release（详见「十八」）
 > 基线：上游 `origin/main`（v1.2.6） → 本地 `main`
 > 状态：领先上游 **56 个提交**，尚未推送；当前工作区 **49 个改动文件（+2,780 / −546）+ 23 个新增文件**未提交
 
@@ -622,3 +623,12 @@ ca36706 feat: 在线书源、元数据点击跳转、刮削增强与系列信息
 - **后端**（其他页面先改，`internal/config/config.go`、`internal/handler/images.go`、`internal/handler/settings.go`）：删除 `PageCompressClientEnabled` 字段与两个函数；`parsePageCompressOptions` 不再区分客户端请求，站内阅读统一由 `pageCompressEnabled` 控制，关闭时所有压缩参数返回原图；分享页 token 路由仍走独立的分享画质档位配置（不受该开关影响）；`SiteConfigResponse`/`UpdateSettings` 同步移除该字段的回显与写入。
 - **前端**（本次清理，`frontend/src/components/PageCompressCard.tsx`、`frontend/src/hooks/useSiteSettings.ts`）：删除设置页「允许客户端按需请求压缩」开关 UI 与类型/默认值/读写逻辑（原开关已失效、回显恒为默认 false）；`SiteSettings` 接口与 `defaultSettings`/`fetchSiteSettings` 同步移除该字段。全仓库已无 `pageCompressClientEnabled`/`X-Nowen-Client`/`client=1` 引用。
 - **验证与部署**：`go build ./...`、`go test ./internal/config ./internal/handler ./internal/store`（含分享/设置用例）、`tsc -b`、`npm run build:all` 均通过；本机 5080 重建重启 health 200、前端资源 `index-BDB2hCB2.js`，`GET /api/site-settings` 已无 `pageCompressClientEnabled` 字段。NAS pro 容器（6681）已同步：交叉编译覆盖二进制（52,964,022 字节）、重启、日志确认 `Server started`，二进制核验无旧开关串、保留 `pageCompressEnabled`/系列分享路由。
+
+### 18. 安卓客户端源码同步 + 新版 APK 发布（2026-12-17，用户明确授权）
+
+- **背景**：唯一源工程 `C:/nowen-reader-app` 自 12-11 以来持续迭代，仓库 `app/` 停留在旧快照。本次用户要求「更新 app 源码以及安装包到 GitHub」，全量同步源码到 `app/` 并发布新 APK。
+- **源码同步**：源工程是仓库的超集（74 个 dart 文件 vs 60 个；无仓库独有文件），逐文件复制 `lib/`（含 14 个新文件）、`android/app/src`、Gradle 配置、`pubspec.yaml`/`pubspec.lock`（新增 `sqflite_common_ffi` 依赖）。新增页面：离线书架 `offline_bookshelf_page.dart`、站点设置 `site_settings_page.dart`、分享管理 `share_manage_page.dart`、缓存管理 `cache_manager_page.dart`、自动扫描 `scan_automation_page.dart`，以及 `progress_sync.dart`/`site_branding.dart`/`export_service.dart`/`novel_cache.dart` 等核心类；其余 28 个既有页面同步最新改动。
+- **保留仓库定制文件**：`app/README.md`（含上游关系声明、离线下载说明）、`app/.gitignore`（排除 apk/aab/png/构建产物）、`build.sh`、`android/gradlew`（LF 换行）未用源工程版本覆盖，避免丢失独立派生声明与产物排除规则。构建产物（`.apk`/`.png`/`build/`/`.gradle/`/`.dart_tool/`/`.shots/`）一律不入库。
+- **验证**：`flutter pub get` 成功；`flutter analyze lib` 仅 29 条 info 级 lint 建议（无 error/warning）；APK `m175` 已于 12-17 01:27 构建成功，含 arm64-v8a / armeabi-v7a / x86_64 三种 ABI。
+- **服务端同步**：本次分享页卷卡片布局修复（`app/share/[token]/page.tsx` 角标单行截断、标题定高、按钮贴底）已随本轮部署；NAS pro 容器（6681）已交叉编译覆盖二进制并重启，日志确认 `Server started`、前端资源 `index-ByZBdGPc.js` 生效。
+- **GitHub Release**：新建 tag `app-0.1.0-m175`，上传 `NowenReader-PRO-m175.apk`（最新）、`NowenReader-PRO-m173-x64.apk`（x86 备选，均含三 ABI）+ `SHA256SUMS.txt`，沿用独立派生声明文案；源码提交指向本次同步 commit。

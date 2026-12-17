@@ -6,6 +6,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:sqflite/sqflite.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'api.dart';
@@ -144,6 +145,11 @@ class DownloadService {
     if (_initialized) return;
     _initialized = true;
     _api = api;
+    // Windows/Linux 桌面端 sqflite 没有原生实现，走 FFI（SQLite 动态库）
+    if (Platform.isWindows || Platform.isLinux) {
+      sqfliteFfiInit();
+      databaseFactory = databaseFactoryFfi;
+    }
     final dbPath = await getDatabasesPath();
     _db = await openDatabase(
       '$dbPath${Platform.pathSeparator}nowen_downloads.db',

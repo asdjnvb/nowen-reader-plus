@@ -70,10 +70,16 @@ class ComicRow extends StatelessWidget {
             SizedBox(
               width: 78,
               height: 109,
-              child: CoverImage(
-                url: SessionScope.of(context).api.thumbnailUrl(comic.id),
-                headers: headers,
-                radius: 8,
+              // 系列条目不能拿 `series-xxx` 去拼缩略图，用后端给的 coverUrl
+              // （系列里第一本的封面）；没有才退回单本缩略图地址。
+              child: Builder(
+                builder: (BuildContext context) {
+                  final api = SessionScope.of(context).api;
+                  final url = comic.coverUrl.isNotEmpty
+                      ? api.absolute(comic.coverUrl)
+                      : api.thumbnailUrl(comic.id);
+                  return CoverImage(url: url, headers: headers, radius: 8);
+                },
               ),
             ),
             const SizedBox(width: 12),

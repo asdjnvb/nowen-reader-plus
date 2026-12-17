@@ -7,6 +7,7 @@ import '../../core/api.dart';
 import '../../core/session_scope.dart';
 import '../../core/theme.dart';
 import '../../widgets/cover.dart';
+import '../../widgets/ui.dart';
 
 /// P15 系列列表。
 ///
@@ -169,42 +170,25 @@ class _SeriesListPageState extends State<SeriesListPage> {
         children: <Widget>[
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 6, 16, 10),
-            child: Container(
+            child: UiSearchCard(
               height: 40,
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              decoration: BoxDecoration(
-                color: c.fill,
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: c.outer),
-              ),
-              child: Row(
-                children: <Widget>[
-                  Icon(Icons.search, size: 18, color: c.sub),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: TextField(
-                      controller: _searchCtrl,
-                      onChanged: _onSearchChanged,
-                      textInputAction: TextInputAction.search,
-                      style: TextStyle(fontSize: 14, color: c.ink),
-                      decoration: InputDecoration(
-                        isDense: true,
-                        border: InputBorder.none,
-                        hintText: '搜索系列名',
-                        hintStyle: TextStyle(fontSize: 14, color: c.sub),
-                      ),
-                    ),
-                  ),
-                  if (_searchCtrl.text.isNotEmpty)
-                    GestureDetector(
+              fill: c.fill,
+              border: c.outer,
+              iconColor: c.sub,
+              controller: _searchCtrl,
+              hint: '搜索系列名',
+              textStyle: TextStyle(fontSize: 14, color: c.ink),
+              hintStyle: TextStyle(fontSize: 14, color: c.sub),
+              onChanged: _onSearchChanged,
+              suffix: _searchCtrl.text.isNotEmpty
+                  ? GestureDetector(
                       onTap: () {
                         _searchCtrl.clear();
                         _onSearchChanged('');
                       },
                       child: Icon(Icons.cancel, size: 16, color: c.sub),
-                    ),
-                ],
-              ),
+                    )
+                  : null,
             ),
           ),
           Expanded(child: _buildBody(c)),

@@ -1,8 +1,11 @@
 import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../core/api.dart';
+import '../../core/offline_library.dart';
 import '../../core/session_scope.dart';
 import '../../core/theme.dart';
+import '../../widgets/offline_entry.dart';
 import '../../widgets/ui.dart';
 
 class LoginPage extends StatefulWidget {
@@ -19,6 +22,32 @@ class _LoginPageState extends State<LoginPage> {
   bool _busy = false;
   bool _obscure = true;
   String? _error;
+  int _offlineCount = 0;
+  int _offlineBytes = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadOffline();
+  }
+
+  Future<void> _loadOffline() async {
+    final all = await OfflineLibrary.instance.all();
+    var bytes = 0;
+    for (final m in all) {
+      bytes += m.totalBytes;
+    }
+    if (!mounted) return;
+    setState(() {
+      _offlineCount = all.length;
+      _offlineBytes = bytes;
+    });
+  }
+
+  Future<void> _openOffline() async {
+    await context.push('/offline');
+    if (mounted) await _loadOffline();
+  }
 
   @override
   void didChangeDependencies() {
@@ -118,6 +147,18 @@ class _LoginPageState extends State<LoginPage> {
               ],
               const SizedBox(height: 28),
               PrimaryButton(label: '登录', onPressed: _submit, busy: _busy),
+              const SizedBox(height: 12),
+              OfflineShelfEntryCard(
+                count: _offlineCount,
+                bytes: _offlineBytes,
+                emphasized: _error != null && _offlineCount > 0,
+                onTap: _openOffline,
+              ),
+              const SizedBox(height: 10),
+              Text(
+                '手机和书库不在同一网络、或者服务没开时，可以先读已经下载好的离线书。',
+                style: TextStyle(fontSize: 11.5, color: c.sub, height: 1.5),
+              ),
             ],
           ),
         ),

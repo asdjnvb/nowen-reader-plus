@@ -4,10 +4,13 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/api.dart';
 import '../../core/download_service.dart';
+import '../../core/export_service.dart';
 import '../../core/session_scope.dart';
 import '../../core/theme.dart';
 import '../../widgets/cover.dart';
 import '../../widgets/cover_progress.dart';
+import '../../widgets/more_menu.dart';
+import '../../widgets/share_dialog.dart';
 import '../../widgets/ui.dart';
 
 /// P6 版式的系列详情。
@@ -33,6 +36,10 @@ class _SeriesDetailPageState extends State<SeriesDetailPage> {
   bool _descExpanded = false;
   bool _fav = false;
   bool _favBusy = false;
+  bool _exporting = false;
+
+  /// 右上角「更多」浮窗的锚点（三点按钮）
+  final GlobalKey _moreKey = GlobalKey();
 
   /// 卷列表倒序（点「按卷序」翻转）
   bool _volumeDesc = false;
@@ -130,6 +137,139 @@ class _SeriesDetailPageState extends State<SeriesDetailPage> {
     );
   }
 
+  /// 三点菜单：贴着按钮展开「导出 / 分享 / 刷新」浮窗（不用底部弹窗）
+  Future<void> _showMoreMenu() async {
+    final action = await showMorePopover(context, anchor: _moreKey);
+    if (action == null || !mounted) return;
+    switch (action) {
+      case MoreAction.export:
+        await _exportVolumes();
+      case MoreAction.share:
+        await _openShare();
+      case MoreAction.refresh:
+        await _refreshPage();
+    }
+  }
+
+  /// 刷新：重拉系列详情、卷列表与封面请求头
+  Future<void> _refreshPage() async {
+    await _load();
+    if (!mounted || _detail == null) return;
+    final err = _error;
+    _tip(err != null && err.isNotEmpty ? err : '已刷新');
+  }
+
+  /// 分享整个系列：只读链接，可设有效期与是否允许下载
+  Future<void> _openShare() async {
+    final detail = _detail;
+    if (detail == null) return;
+    final api = SessionScope.of(context).apiOrNull;
+    if (api == null) return;
+    await showShareDialog(
+      context,
+      api: api,
+      seriesId: widget.seriesId,
+      canManage: SessionScope.of(context).user?.isAdmin ?? false,
+      title: detail.series.title,
+    );
+  }
+
+  /// 导出：先勾选具体卷，再逐卷另存原文件
+  Future<void> _exportVolumes() async {
+    if (_exporting) return;
+    final detail = _detail;
+    final api = SessionScope.of(context).apiOrNull;
+    if (detail == null || api == null) return;
+    final picked = await _pickVolumes(
+      title: '导出选中的卷',
+      confirmLabel: '导出',
+      hint: '逐卷导出原文件，保存位置由你选择',
+    );
+    if (picked == null || picked.isEmpty || !mounted) return;
+    final targets = detail.volumes
+        .where((v) => picked.contains(v.comic.id))
+        .toList(growable: false);
+    if (targets.isEmpty) return;
+    setState(() => _exporting = true);
+    _tip('正在准备导出文件…');
+    var done = 0;
+    try {
+      for (final v in targets) {
+        final saved = await ExportService.instance.exportComic(
+          api: api,
+          comicId: v.comic.id,
+          title: v.comic.title,
+          isNovel: v.comic.isNovel,
+        );
+        // 用户取消保存就停下，不再逐卷弹下一个保存框
+        if (saved == null) break;
+        done++;
+      }
+      if (!mounted) return;
+      if (done == 0) {
+        _tip('已取消导出');
+      } else if (done < targets.length) {
+        _tip('已导出 $done / ${targets.length} 卷，其余已取消');
+      } else {
+        _tip('已导出 $done 卷到所选位置');
+      }
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      _tip(done > 0 ? '已导出 $done 卷，后续失败：${e.message}' : e.message);
+    } finally {
+      if (mounted) setState(() => _exporting = false);
+    }
+  }
+
+  /// 打开卷选择对话框，返回勾选的 comicId 集合；取消返回 null。
+  Future<Set<String>?> _pickVolumes({
+    required String title,
+    required String confirmLabel,
+    String? hint,
+    bool forCache = false,
+  }) async {
+    final detail = _detail;
+    if (detail == null || detail.volumes.isEmpty) {
+      _tip('这个系列没有可操作的卷');
+      return null;
+    }
+    final api = SessionScope.of(context).apiOrNull;
+    final svc = DownloadService.instance;
+    final options = <_VolumeOption>[
+      for (final v in detail.volumes)
+        _VolumeOption(
+          id: v.comic.id,
+          name: _volumeName(v),
+          coverUrl: api?.thumbnailUrl(v.comic.id) ?? '',
+          isNovel: v.comic.isNovel,
+          total: v.comic.total,
+          status: forCache ? _cacheStatusOf(svc.taskOf(v.comic.id)) : '',
+        ),
+    ];
+    return showDialog<Set<String>>(
+      context: context,
+      builder: (_) => _VolumePickDialog(
+        title: title,
+        hint: hint,
+        confirmLabel: confirmLabel,
+        options: options,
+        headers: _headers,
+      ),
+    );
+  }
+
+  static String _cacheStatusOf(DownloadTask? t) {
+    if (t == null) return '';
+    return switch (t.status) {
+      DownloadStatus.done => '已缓存',
+      DownloadStatus.downloading => '缓存中',
+      DownloadStatus.queued => '排队中',
+      DownloadStatus.paused => '已暂停',
+      DownloadStatus.failed => '缓存失败',
+      _ => '',
+    };
+  }
+
   Future<void> _onAction(String label) async {
     final detail = _detail;
     if (label == '离线缓存') {
@@ -138,11 +278,23 @@ class _SeriesDetailPageState extends State<SeriesDetailPage> {
         return;
       }
       final api = SessionScope.of(context).apiOrNull;
+      // 不再强制缓存整部：先让用户勾选具体卷，只缓存勾中的
+      final picked = await _pickVolumes(
+        title: '选择要缓存的卷',
+        confirmLabel: '缓存',
+        hint: '只缓存勾选的卷，可稍后再补其它卷',
+        forCache: true,
+      );
+      if (picked == null || picked.isEmpty || !mounted) return;
       var added = 0;
+      var skipped = 0;
       for (final v in detail.volumes) {
+        if (!picked.contains(v.comic.id)) continue;
         final t = DownloadService.instance.taskOf(v.comic.id);
-        if (t != null && (t.status == DownloadStatus.done || t.isActive))
+        if (t != null && (t.status == DownloadStatus.done || t.isActive)) {
+          skipped++;
           continue;
+        }
         await DownloadService.instance.enqueue(
           comicId: v.comic.id,
           title: v.comic.title,
@@ -151,7 +303,12 @@ class _SeriesDetailPageState extends State<SeriesDetailPage> {
         );
         added++;
       }
-      _tip(added == 0 ? '本系列的书已在下载队列或已缓存' : '已把 $added 卷加入下载队列');
+      if (!mounted) return;
+      if (added == 0) {
+        _tip('选中的卷已在下载队列或已缓存');
+      } else {
+        _tip('已把 $added 卷加入下载队列${skipped > 0 ? '（$skipped 卷已缓存）' : ''}');
+      }
       return;
     }
     if (label == '刮削元数据') {
@@ -308,9 +465,10 @@ class _SeriesDetailPageState extends State<SeriesDetailPage> {
                 headers: _headers,
                 progress: series.progress,
                 fav: _fav,
+                moreKey: _moreKey,
                 onBack: () => Navigator.of(context).maybePop(),
                 onFav: _toggleFav,
-                onMore: () => _tip('书签 / 导出 / 标为已读 / 复制链接'),
+                onMore: _showMoreMenu,
               ),
             ),
             SliverToBoxAdapter(
@@ -629,6 +787,7 @@ class _Hero extends StatelessWidget {
     required this.headers,
     required this.progress,
     required this.fav,
+    required this.moreKey,
     required this.onBack,
     required this.onFav,
     required this.onMore,
@@ -640,6 +799,9 @@ class _Hero extends StatelessWidget {
   final Map<String, String> headers;
   final double progress;
   final bool fav;
+
+  /// 右上角三点按钮的锚点，用于定位「更多操作」浮窗
+  final GlobalKey moreKey;
   final VoidCallback onBack;
   final VoidCallback onFav;
   final VoidCallback onMore;
@@ -699,7 +861,11 @@ class _Hero extends StatelessWidget {
                       onTap: onFav,
                     ),
                     const SizedBox(width: 9),
-                    _RoundBtn(icon: Icons.more_horiz_rounded, onTap: onMore),
+                    _RoundBtn(
+                      key: moreKey,
+                      icon: Icons.more_horiz_rounded,
+                      onTap: onMore,
+                    ),
                   ],
                 ),
               ),
@@ -752,6 +918,7 @@ class _Hero extends StatelessWidget {
 
 class _RoundBtn extends StatelessWidget {
   const _RoundBtn({
+    super.key,
     required this.icon,
     required this.onTap,
     this.color = Colors.white,
@@ -1046,6 +1213,250 @@ class _Pill extends StatelessWidget {
       behavior: HitTestBehavior.opaque,
       onTap: onTap,
       child: body,
+    );
+  }
+}
+
+/// 卷选择对话框里的一项（已把封面地址 / 人数算好，避免对话框里再查会话）
+class _VolumeOption {
+  const _VolumeOption({
+    required this.id,
+    required this.name,
+    required this.coverUrl,
+    required this.isNovel,
+    this.total = 0,
+    this.status = '',
+  });
+
+  final String id;
+  final String name;
+  final String coverUrl;
+  final bool isNovel;
+  final int total;
+
+  /// 追加状态（已缓存 / 缓存中…），为空不显示
+  final String status;
+}
+
+/// 系列里挑具体卷的对话框（离线缓存 / 导出共用）。
+///
+/// 默认一个都不勾，避免「点一下就把整部都缓存了」；顶部可一键全选 / 全不选。
+class _VolumePickDialog extends StatefulWidget {
+  const _VolumePickDialog({
+    required this.title,
+    required this.confirmLabel,
+    required this.options,
+    required this.headers,
+    this.hint,
+  });
+
+  final String title;
+  final String? hint;
+  final String confirmLabel;
+  final List<_VolumeOption> options;
+  final Map<String, String> headers;
+
+  @override
+  State<_VolumePickDialog> createState() => _VolumePickDialogState();
+}
+
+class _VolumePickDialogState extends State<_VolumePickDialog> {
+  final Set<String> _picked = <String>{};
+
+  bool get _allPicked =>
+      widget.options.isNotEmpty && _picked.length == widget.options.length;
+
+  void _toggle(String id) {
+    setState(() {
+      if (!_picked.add(id)) _picked.remove(id);
+    });
+  }
+
+  void _toggleAll() {
+    setState(() {
+      if (_allPicked) {
+        _picked.clear();
+      } else {
+        _picked.addAll(widget.options.map((o) => o.id));
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final accent = c.dark ? c.accentLight : c.accent;
+
+    return AlertDialog(
+      titlePadding: const EdgeInsets.fromLTRB(20, 18, 20, 0),
+      contentPadding: const EdgeInsets.fromLTRB(12, 10, 12, 0),
+      actionsPadding: const EdgeInsets.fromLTRB(12, 4, 12, 10),
+      title: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          Text(
+            widget.title,
+            style: TextStyle(
+              fontSize: 16,
+              fontWeight: FontWeight.w600,
+              color: c.ink,
+            ),
+          ),
+          if (widget.hint != null && widget.hint!.isNotEmpty) ...<Widget>[
+            const SizedBox(height: 3),
+            Text(
+              widget.hint!,
+              style: TextStyle(fontSize: 11.5, color: c.sub),
+            ),
+          ],
+        ],
+      ),
+      content: SizedBox(
+        width: 340,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Row(
+              children: <Widget>[
+                TextButton(
+                  style: TextButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    minimumSize: const Size(0, 34),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    foregroundColor: accent,
+                  ),
+                  onPressed: _toggleAll,
+                  child: Text(
+                    _allPicked ? '全不选' : '全选',
+                    style: const TextStyle(fontSize: 12.5),
+                  ),
+                ),
+                const Spacer(),
+                Padding(
+                  padding: const EdgeInsets.only(right: 8),
+                  child: Text(
+                    '已选 ${_picked.length} / ${widget.options.length}',
+                    style: TextStyle(fontSize: 11.5, color: c.sub),
+                  ),
+                ),
+              ],
+            ),
+            Divider(height: 1, thickness: 1, color: c.line),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 340),
+              child: ListView.separated(
+                shrinkWrap: true,
+                padding: const EdgeInsets.symmetric(vertical: 2),
+                itemCount: widget.options.length,
+                separatorBuilder: (_, _) => Divider(
+                  height: 1,
+                  thickness: 0.6,
+                  color: c.line.withValues(alpha: 0.55),
+                ),
+                itemBuilder: (context, index) {
+                  final o = widget.options[index];
+                  final on = _picked.contains(o.id);
+                  final meta = <String>[
+                    o.isNovel ? '小说' : '漫画',
+                    if (o.total > 0) '${o.total} ${o.isNovel ? '章' : '页'}',
+                    if (o.status.isNotEmpty) o.status,
+                  ].join(' · ');
+                  return InkWell(
+                    borderRadius: BorderRadius.circular(8),
+                    onTap: () => _toggle(o.id),
+                    child: Container(
+                      padding: const EdgeInsets.fromLTRB(2, 7, 6, 7),
+                      margin: const EdgeInsets.symmetric(vertical: 1),
+                      decoration: BoxDecoration(
+                        color: on ? c.accentWash : Colors.transparent,
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Row(
+                        children: <Widget>[
+                          Checkbox(
+                            value: on,
+                            onChanged: (_) => _toggle(o.id),
+                            activeColor: accent,
+                            visualDensity: VisualDensity.compact,
+                            materialTapTargetSize:
+                                MaterialTapTargetSize.shrinkWrap,
+                          ),
+                          if (o.coverUrl.isEmpty)
+                            Container(
+                              width: 32,
+                              height: 44,
+                              decoration: BoxDecoration(
+                                color: c.line.withValues(alpha: 0.55),
+                                borderRadius: BorderRadius.circular(6),
+                              ),
+                            )
+                          else
+                            SizedBox(
+                              width: 32,
+                              height: 44,
+                              child: CoverImage(
+                                url: o.coverUrl,
+                                headers: widget.headers,
+                                radius: 6,
+                              ),
+                            ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisSize: MainAxisSize.min,
+                              children: <Widget>[
+                                Text(
+                                  o.name,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    height: 1.25,
+                                    fontWeight: on
+                                        ? FontWeight.w600
+                                        : FontWeight.w500,
+                                    color: on ? accent : c.ink,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  meta,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(fontSize: 11, color: c.sub),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: <Widget>[
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('取消'),
+        ),
+        FilledButton(
+          style: FilledButton.styleFrom(
+            backgroundColor: accent,
+            foregroundColor: Colors.white,
+          ),
+          onPressed: _picked.isEmpty
+              ? null
+              : () => Navigator.of(context).pop(<String>{..._picked}),
+          child: Text('${widget.confirmLabel} (${_picked.length})'),
+        ),
+      ],
     );
   }
 }

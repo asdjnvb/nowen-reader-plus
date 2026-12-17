@@ -86,6 +86,67 @@ Future<T?> showAnchorPopover<T>(
   );
 }
 
+/// 贴着某个已布局区域（[anchor] 全局坐标）弹出的浮动小窗，用于长按菜单等场景。
+///
+/// 跟着被长按的元素走：水平方向和它对齐并夹在屏幕内；下方空间不够时翻到上方。
+Future<T?> showFloatingPopover<T>(
+  BuildContext context, {
+  required Rect anchor,
+  required Widget Function(
+    BuildContext view,
+    void Function(T? value) close,
+    double maxHeight,
+  )
+  builder,
+  double width = 208,
+  double gap = 8,
+  double estimatedHeight = 148,
+}) async {
+  FocusScope.of(context).unfocus();
+
+  final colors = context.colors;
+  final screen = MediaQuery.sizeOf(context);
+  final keyboard = MediaQuery.viewInsetsOf(context).bottom;
+  final usableBottom = screen.height - keyboard;
+
+  final maxWidth = screen.width - 24;
+  final w = width > maxWidth ? maxWidth : width;
+  final left = anchor.left.clamp(12.0, screen.width - w - 12);
+
+  final roomBelow = usableBottom - anchor.bottom - gap - 16;
+  final roomAbove = anchor.top - gap - 16;
+  final top = (roomBelow >= estimatedHeight || roomBelow >= roomAbove)
+      ? anchor.bottom + gap
+      : (anchor.top - gap - estimatedHeight).clamp(16.0, usableBottom - 120);
+  final maxHeight = (usableBottom - top - 12).clamp(120.0, 420.0);
+
+  return showGeneralDialog<T>(
+    context: context,
+    barrierDismissible: true,
+    barrierLabel: '关闭浮窗',
+    barrierColor: colors.dark
+        ? const Color(0x47000000)
+        : const Color(0x14000000),
+    transitionDuration: const Duration(milliseconds: 130),
+    pageBuilder: (view, _, _) => Stack(
+      children: <Widget>[
+        Positioned(
+          left: left,
+          top: top,
+          width: w,
+          child: PopoverCard(
+            child: builder(
+              view,
+              (value) => Navigator.of(view).pop(value),
+              maxHeight,
+            ),
+          ),
+        ),
+      ],
+    ),
+  );
+}
+
 /// 浮层外壳：白卡 + 圆角 + 阴影，带一点「从锚点底下展开」的动画
 class PopoverCard extends StatelessWidget {
   const PopoverCard({super.key, required this.child});

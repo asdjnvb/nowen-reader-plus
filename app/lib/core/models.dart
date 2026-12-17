@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 // 后端 DTO 映射层。
 //
@@ -64,6 +65,8 @@ class LibraryInfo {
     this.lastScanAt,
     this.lastScanAdded = 0,
     this.lastScanTotal = 0,
+    this.skipScrape = false,
+    this.namingRule,
   });
 
   final String id;
@@ -96,6 +99,12 @@ class LibraryInfo {
 
   /// 默认可见性 public / private
   final String defaultAccess;
+
+  /// 书库级「跳过元数据刮削」：批量/自动刮削跳过该库，手动单本不受影响
+  final bool skipScrape;
+
+  /// 书库级「本子名字命名规则」；null = 未配置
+  final LibraryNamingRule? namingRule;
 
   /// 上次扫描时间与结果
   final DateTime? lastScanAt;
@@ -146,6 +155,8 @@ class LibraryInfo {
     DateTime? lastScanAt,
     int? lastScanAdded,
     int? lastScanTotal,
+    bool? skipScrape,
+    LibraryNamingRule? namingRule,
   }) => LibraryInfo(
     id: id,
     name: name ?? this.name,
@@ -166,6 +177,8 @@ class LibraryInfo {
     lastScanAt: lastScanAt ?? this.lastScanAt,
     lastScanAdded: lastScanAdded ?? this.lastScanAdded,
     lastScanTotal: lastScanTotal ?? this.lastScanTotal,
+    skipScrape: skipScrape ?? this.skipScrape,
+    namingRule: namingRule ?? this.namingRule,
   );
 
   factory LibraryInfo.fromJson(Map<String, dynamic> json) => LibraryInfo(
@@ -193,7 +206,42 @@ class LibraryInfo {
     lastScanAt: DateTime.tryParse('${json['lastScanAt'] ?? ''}')?.toLocal(),
     lastScanAdded: _asInt(json['lastScanAdded']) ?? 0,
     lastScanTotal: _asInt(json['lastScanTotal']) ?? 0,
+    skipScrape: json['skipScrape'] == true,
+    namingRule: json['namingRule'] is Map
+        ? LibraryNamingRule.fromJson(json['namingRule'] as Map<String, dynamic>)
+        : null,
   );
+}
+
+/// 书库级「本子名字命名规则」（后端 model.LibraryNamingRule）。
+/// 具体规则集中配置在服务端「自动化扫描规则」，书库这里只保留启用开关与回退正则。
+class LibraryNamingRule {
+  const LibraryNamingRule({
+    this.enabled = false,
+    this.stripPrefixRegex = '',
+    this.stripSuffixRegex = '',
+    this.translateTitle = false,
+  });
+
+  final bool enabled;
+  final String stripPrefixRegex;
+  final String stripSuffixRegex;
+  final bool translateTitle;
+
+  factory LibraryNamingRule.fromJson(Map<String, dynamic> json) =>
+      LibraryNamingRule(
+        enabled: json['enabled'] == true,
+        stripPrefixRegex: '${json['stripPrefixRegex'] ?? ''}',
+        stripSuffixRegex: '${json['stripSuffixRegex'] ?? ''}',
+        translateTitle: json['translateTitle'] == true,
+      );
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+        'enabled': enabled,
+        'stripPrefixRegex': stripPrefixRegex,
+        'stripSuffixRegex': stripSuffixRegex,
+        'translateTitle': translateTitle,
+      };
 }
 
 /// 书库「目录分类」的一个节点（`GET /api/libraries/:id/directories`）。
@@ -1473,7 +1521,7 @@ class ComicFilter {
     this.kind = ComicKind.all,
     this.favoritesOnly = false,
     this.status,
-    this.sort = ComicSort.title,
+    this.sort = ComicSort.addedAt,
     this.tags = const <String>[],
     this.tagNames = const <String>[],
     this.category,
@@ -1489,6 +1537,9 @@ class ComicFilter {
   /// 阅读状态（原型 P3 的「未读 / 在读 / 已读」），null = 不限
   final ReadingStatus? status;
   final ComicSort sort;
+
+  /// 排序是否仍是默认（最近添加）。用于判断「是否额外应用了排序」。
+  bool get isDefaultSort => sort == ComicSort.addedAt;
 
   /// 标签可以多选，后端 `tags=a,b` 是「同时拥有全部所选标签」（AND）语义，
   /// 传重复名字前会去重，所以这里只做简单的名字列表。
@@ -2243,6 +2294,95 @@ class OnlineImportJob {
         targetPath: '${json['targetPath'] ?? ''}',
         message: '${json['message'] ?? ''}',
       );
+}
+
+/// 一条只读分享链接（`GET /api/comics/:id/share` / `GET /api/series/:id/share`）。
+///
+/// `id` 本身就是 URL 里的 token（形如 `sh_...`），分享地址拼成
+/// `{baseUrl}/share/{id}`；系列分享时 [seriesId] 有值，单本分享为空。
+class ComicShare {
+  const ComicShare({
+    required this.id,
+    this.comicId = '',
+    this.seriesId = '',
+    this.targetType = '',
+    this.createdBy = '',
+    this.createdByName = '',
+    this.enabled = true,
+    this.allowDownload = false,
+    this.expiresAt,
+    this.viewCount = 0,
+    this.lastViewedAt,
+    this.createdAt = '',
+    this.comicTitle = '',
+    this.comicAuthor = '',
+    this.comicAvailable = true,
+  });
+
+  final String id;
+  final String comicId;
+  final String seriesId;
+  final String targetType;
+  final String createdBy;
+  final String createdByName;
+  final bool enabled;
+  final bool allowDownload;
+  final String? expiresAt;
+  final int viewCount;
+  final String? lastViewedAt;
+  final String createdAt;
+  final String comicTitle;
+  final String comicAuthor;
+  final bool comicAvailable;
+
+  bool get isExpired {
+    final raw = expiresAt;
+    if (raw == null || raw.isEmpty) return false;
+    final t = DateTime.tryParse(raw);
+    return t != null && !t.toLocal().isAfter(DateTime.now());
+  }
+
+  /// 链接当前是否还能打开
+  bool get usable => enabled && comicAvailable && !isExpired;
+
+  /// 列表展示的状态文案
+  String get stateLabel {
+    if (!comicAvailable) return '内容已删除';
+    if (!enabled) return '已停用';
+    if (isExpired) return '已过期';
+    return '有效';
+  }
+
+  factory ComicShare.fromJson(Map<String, dynamic> json) => ComicShare(
+    id: '${json['id'] ?? ''}',
+    comicId: '${json['comicId'] ?? ''}',
+    seriesId: '${json['seriesId'] ?? ''}',
+    targetType: '${json['targetType'] ?? ''}',
+    createdBy: '${json['createdBy'] ?? ''}',
+    createdByName: '${json['createdByName'] ?? ''}',
+    enabled: json['enabled'] != false,
+    allowDownload: json['allowDownload'] == true,
+    expiresAt: _firstString(json, const ['expiresAt']),
+    viewCount: _asInt(json['viewCount']) ?? 0,
+    lastViewedAt: _firstString(json, const ['lastViewedAt']),
+    createdAt: '${json['createdAt'] ?? ''}',
+    comicTitle: '${json['comicTitle'] ?? ''}',
+    comicAuthor: '${json['comicAuthor'] ?? ''}',
+    comicAvailable: json['comicAvailable'] != false,
+  );
+}
+
+/// 导出流：原始文件地址 + 响应头里解析出的文件名 / 类型。
+class ExportStream {
+  const ExportStream({
+    required this.stream,
+    required this.fileName,
+    required this.mimeType,
+  });
+
+  final Stream<Uint8List> stream;
+  final String fileName;
+  final String mimeType;
 }
 
 String? _firstString(Map<String, dynamic> json, List<String> keys) {

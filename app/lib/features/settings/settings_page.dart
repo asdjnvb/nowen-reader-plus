@@ -1,14 +1,12 @@
-import 'dart:io';
-import 'dart:ui' show FontFeature;
-
 import 'package:flutter/material.dart';
-import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 import 'package:go_router/go_router.dart';
-import 'package:path_provider/path_provider.dart';
 
 import '../../core/api.dart';
+import '../../core/cache_usage.dart';
 import '../../core/models.dart';
 import '../../core/notice_center.dart';
+import '../../core/novel_cache.dart';
+import '../../core/offline_library.dart';
 import '../../core/session_scope.dart';
 import '../../core/theme.dart';
 import '../../core/ui_prefs.dart';
@@ -49,7 +47,12 @@ class _SettingsPageState extends State<SettingsPage> {
 
   /// 封面缓存占用（字节），进页面算一次，清理后重算
   int _cacheBytes = 0;
-  bool _clearing = false;
+
+  /// 小说章节正文磁盘缓存占用
+  int _novelCacheBytes = 0;
+
+  /// 离线书架（本机已缓存的书）
+  int _offlineCount = 0;
 
   /// CachedNetworkImage 的职责只是封面，500MB 足够放下几千张缩略图
   static const int _cacheLimit = 500 * 1024 * 1024;
@@ -70,8 +73,14 @@ class _SettingsPageState extends State<SettingsPage> {
   Future<void> _loadAll() async {
     // 本地缓存占用先算出来，别让整页等网络
     final bytes = await _cacheSize();
+    final novelBytes = await NovelDiskCache.instance.totalBytes();
+    final offline = await OfflineLibrary.instance.all();
     if (!mounted) return;
-    setState(() => _cacheBytes = bytes);
+    setState(() {
+      _cacheBytes = bytes;
+      _novelCacheBytes = novelBytes;
+      _offlineCount = offline.length;
+    });
 
     // 漫画预取配置是本地 SharedPreferences，顺手读出来
     ComicSettings.load().then((v) {
@@ -123,57 +132,19 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   /// CachedNetworkImage 默认把封面放在临时目录的 libCachedImageData 下
-  Future<int> _cacheSize() async {
-    try {
-      final dir = await getTemporaryDirectory();
-      final cacheDir = Directory('${dir.path}/libCachedImageData');
-      if (!await cacheDir.exists()) return 0;
-      var total = 0;
-      await for (final e in cacheDir.list(
-        recursive: true,
-        followLinks: false,
-      )) {
-        if (e is File) {
-          try {
-            total += await e.length();
-          } catch (_) {
-            // 单个文件被删 / 被占用时跳过，不要因为一张图统计失败就整体报错
-          }
-        }
-      }
-      return total;
-    } catch (_) {
-      return 0;
-    }
-  }
+  Future<int> _cacheSize() => coverCacheBytes();
 
-  Future<void> _clearCache() async {
-    if (_clearing) return;
-    final ok = await _confirm(
-      '清理封面缓存',
-      '将删除当前已下载的封面图（约 ${_fmtBytes(_cacheBytes)}）。'
-          '清理后封面会重新从服务器加载，阅读进度和设置都不受影响。',
-    );
-    if (ok != true || !mounted) return;
-
-    setState(() => _clearing = true);
-    final before = _cacheBytes;
-    try {
-      // 只清 decode 缓存，不动 live images，否则屏幕上的封面会瞬间闪成灰块
-      PaintingBinding.instance.imageCache.clear();
-      await DefaultCacheManager().emptyCache();
-    } catch (_) {
-      if (mounted) setState(() => _clearing = false);
-      _toast('清理失败，稍后再试');
-      return;
-    }
-    final after = await _cacheSize();
+  /// 打开缓存管理独立页；返回后重算占用，保证设置行上的数字是准的
+  Future<void> _openCacheManager() async {
+    await context.push('/cache-manager');
+    if (!mounted) return;
+    final bytes = await _cacheSize();
+    final novelBytes = await NovelDiskCache.instance.totalBytes();
     if (!mounted) return;
     setState(() {
-      _clearing = false;
-      _cacheBytes = after;
+      _cacheBytes = bytes;
+      _novelCacheBytes = novelBytes;
     });
-    _toast(before > 0 ? '已清理 ${_fmtBytes(before - after)}' : '封面缓存本来就是空的');
   }
 
   Future<void> _logout() async {
@@ -284,39 +255,20 @@ class _SettingsPageState extends State<SettingsPage> {
                   ),
                 ),
                 const SizedBox(height: 8),
-                stepper(
-                  '翻页预取 · 向后',
-                  '已看过方向保留几页缓存',
-                  back,
-                  0,
-                  4,
-                  (v) async {
-                    setSheet(() => back = v);
-                    await persist();
-                  },
-                ),
-                stepper(
-                  '翻页预取 · 向前',
-                  '即将阅读方向预取几页，翻页不用等',
-                  forward,
-                  1,
-                  10,
-                  (v) async {
-                    setSheet(() => forward = v);
-                    await persist();
-                  },
-                ),
-                stepper(
-                  '下一话预取',
-                  '快读完一话时提前拉下一话的前几页',
-                  volume,
-                  0,
-                  10,
-                  (v) async {
-                    setSheet(() => volume = v);
-                    await persist();
-                  },
-                ),
+                stepper('翻页预取 · 向后', '已看过方向保留几页缓存', back, 0, 4, (v) async {
+                  setSheet(() => back = v);
+                  await persist();
+                }),
+                stepper('翻页预取 · 向前', '即将阅读方向预取几页，翻页不用等', forward, 1, 10, (
+                  v,
+                ) async {
+                  setSheet(() => forward = v);
+                  await persist();
+                }),
+                stepper('下一话预取', '快读完一话时提前拉下一话的前几页', volume, 0, 10, (v) async {
+                  setSheet(() => volume = v);
+                  await persist();
+                }),
                 const SizedBox(height: 4),
                 Text(
                   '仅对系列漫画生效「下一话预取」；预取只走流量缓存，不占下载空间',
@@ -347,16 +299,7 @@ class _SettingsPageState extends State<SettingsPage> {
   /// 未实现的功能统一走这里，说清楚「是没做，不是坏了」
   void _todo(String what) => _toast('$what 还没做');
 
-  String _fmtBytes(int bytes) {
-    if (bytes <= 0) return '0 KB';
-    if (bytes < 1024 * 1024) return '${(bytes / 1024).round()} KB';
-    if (bytes < 1024 * 1024 * 1024) {
-      final mb = bytes / 1024 / 1024;
-      // 500MB 这种整值别写成 500.0 MB
-      return mb >= 100 ? '${mb.round()} MB' : '${mb.toStringAsFixed(1)} MB';
-    }
-    return '${(bytes / 1024 / 1024 / 1024).toStringAsFixed(2)} GB';
-  }
+  String _fmtBytes(int bytes) => formatCacheBytes(bytes);
 
   /// 千分位，账户卡上的藏书数要用
   String _fmtCount(int n) {
@@ -437,6 +380,21 @@ class _SettingsPageState extends State<SettingsPage> {
                 onTap: () => context.push('/collections'),
               ),
               _SetRow(
+                icon: Icons.offline_pin_rounded,
+                tone: _Tone.indigo,
+                dark: dark,
+                label: '离线书架',
+                hint: '已缓存的漫画和小说，断网也能读；连上书库自动同步进度',
+                value: '$_offlineCount 本',
+                onTap: () async {
+                  await context.push('/offline');
+                  if (!mounted) return;
+                  final all = await OfflineLibrary.instance.all();
+                  if (!mounted) return;
+                  setState(() => _offlineCount = all.length);
+                },
+              ),
+              _SetRow(
                 icon: Icons.download_rounded,
                 tone: _Tone.indigo,
                 dark: dark,
@@ -461,6 +419,15 @@ class _SettingsPageState extends State<SettingsPage> {
                 value: '$_libCount 个',
                 onTap: () => context.push('/library-manage'),
               ),
+              if (user?.isAdmin ?? false)
+                _SetRow(
+                  icon: Icons.share_outlined,
+                  tone: _Tone.amber,
+                  dark: dark,
+                  label: '分享管理',
+                  hint: '只读分享链接：启用 / 停用、允许下载、有效期与撤销',
+                  onTap: () => context.push('/share-manage'),
+                ),
               _SetRow(
                 icon: Icons.upload_file_rounded,
                 tone: _Tone.amber,
@@ -573,6 +540,14 @@ class _SettingsPageState extends State<SettingsPage> {
                     '${_comic.volumePrecache > 0 ? ' · 下一话${_comic.volumePrecache}页' : ' · 下一话关'}',
                 onTap: _editComicPrecache,
               ),
+              _SetRow(
+                icon: Icons.auto_mode_outlined,
+                tone: _Tone.amber,
+                dark: dark,
+                label: '扫描自动化',
+                hint: '本子命名规则、书名标签繁简、元数据批量翻译与运行记录',
+                onTap: () => context.push('/scan-automation'),
+              ),
               ValueListenableBuilder<ThemeMode>(
                 valueListenable: config.themeMode,
                 builder: (context, mode, _) => ValueListenableBuilder<String>(
@@ -613,10 +588,14 @@ class _SettingsPageState extends State<SettingsPage> {
                 tone: _Tone.teal,
                 dark: dark,
                 label: '缓存管理',
-                hint: '上限 ${_fmtBytes(_cacheLimit)}，超出自动淘汰最久未看的封面',
-                value: _clearing ? '清理中…' : _fmtBytes(_cacheBytes),
-                onTap: _clearing ? null : _clearCache,
-                bar: _cacheBytes / _cacheLimit,
+                hint:
+                    '封面 ${_fmtBytes(_cacheBytes)}（上限 ${_fmtBytes(_cacheLimit)}）'
+                    ' · 小说 ${_fmtBytes(_novelCacheBytes)}（上限 ${_fmtBytes(NovelDiskCache.maxTotalBytes)}）',
+                value: _fmtBytes(_cacheBytes + _novelCacheBytes),
+                onTap: _openCacheManager,
+                bar:
+                    (_cacheBytes + _novelCacheBytes) /
+                    (_cacheLimit + NovelDiskCache.maxTotalBytes),
               ),
             ],
           ),
@@ -633,6 +612,14 @@ class _SettingsPageState extends State<SettingsPage> {
                 hint: (config.altUrl ?? '').isNotEmpty ? '双地址 · 自动回退' : '单地址',
                 value: _host(config.baseUrl),
                 onTap: () => context.push('/server'),
+              ),
+              _SetRow(
+                icon: Icons.language_rounded,
+                tone: _Tone.slate,
+                dark: dark,
+                label: '站点设置',
+                hint: '站点名称 / 图标、内容识别、阅读与分享画质，手动同步数据到首页',
+                onTap: () => context.push('/site-settings'),
               ),
               _SetRow(
                 icon: Icons.refresh_rounded,
@@ -793,9 +780,7 @@ class _SettingsPageState extends State<SettingsPage> {
                   decoration: BoxDecoration(
                     color: c.accentWash,
                     shape: BoxShape.circle,
-                    border: Border.all(
-                      color: c.accent.withValues(alpha: 0.25),
-                    ),
+                    border: Border.all(color: c.accent.withValues(alpha: 0.25)),
                   ),
                   child: Text(
                     initial,
@@ -1208,11 +1193,7 @@ class _RoundBtn extends StatelessWidget {
           shape: BoxShape.circle,
           border: Border.all(color: enabled ? c.accent : c.line, width: 1),
         ),
-        child: Icon(
-          icon,
-          size: 17,
-          color: enabled ? c.accent : c.muted,
-        ),
+        child: Icon(icon, size: 17, color: enabled ? c.accent : c.muted),
       ),
     );
   }

@@ -378,3 +378,117 @@ class UiSwitch extends StatelessWidget {
     );
   }
 }
+
+/// 全 app 统一搜索框：聚焦时整张卡片描边变 accent（不是只框内层文字）。
+/// 内层 TextField 所有边框关掉，颜色由外层卡片接管。
+class UiSearchCard extends StatefulWidget {
+  const UiSearchCard({
+    super.key,
+    this.controller,
+    this.focusNode,
+    this.hint = '',
+    this.onChanged,
+    this.onSubmitted,
+    this.height = 44,
+    this.fill,
+    this.border,
+    this.accent,
+    this.icon = Icons.search_rounded,
+    this.iconColor,
+    this.textStyle,
+    this.hintStyle,
+    this.suffix,
+    this.radius = 12,
+    this.padding = const EdgeInsets.symmetric(horizontal: 12),
+  });
+
+  final TextEditingController? controller;
+  /// 外部需要控制焦点（如面板打开自动聚焦）时传入；否则组件自建
+  final FocusNode? focusNode;
+  final String hint;
+  final ValueChanged<String>? onChanged;
+  final ValueChanged<String>? onSubmitted;
+  final double height;
+  final Color? fill;
+  final Color? border;
+  final Color? accent;
+  final IconData icon;
+  final Color? iconColor;
+  final TextStyle? textStyle;
+  final TextStyle? hintStyle;
+  final Widget? suffix;
+  final double radius;
+  final EdgeInsets padding;
+
+  @override
+  State<UiSearchCard> createState() => _UiSearchCardState();
+}
+
+class _UiSearchCardState extends State<UiSearchCard> {
+  final FocusNode _ownNode = FocusNode();
+
+  FocusNode get _node => widget.focusNode ?? _ownNode;
+
+  @override
+  void dispose() {
+    _ownNode.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return AnimatedBuilder(
+      animation: _node,
+      builder: (context, _) {
+        final focused = _node.hasFocus;
+        return Container(
+          height: widget.height,
+          padding: widget.padding,
+          decoration: BoxDecoration(
+            color: widget.fill ?? c.card,
+            borderRadius: BorderRadius.circular(widget.radius),
+            border: Border.all(
+              color: focused
+                  ? (widget.accent ?? c.accent)
+                  : (widget.border ?? c.line),
+              width: focused ? 1.5 : 1,
+            ),
+          ),
+          child: Row(
+            children: <Widget>[
+              Icon(
+                widget.icon,
+                size: 17,
+                color: widget.iconColor ?? c.muted,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: TextField(
+                  controller: widget.controller,
+                  focusNode: _node,
+                  onChanged: widget.onChanged,
+                  onSubmitted: widget.onSubmitted,
+                  textInputAction: TextInputAction.search,
+                  style: widget.textStyle ??
+                      TextStyle(fontSize: 13.5, color: c.ink),
+                  decoration: InputDecoration(
+                    isDense: true,
+                    filled: false,
+                    border: InputBorder.none,
+                    enabledBorder: InputBorder.none,
+                    focusedBorder: InputBorder.none,
+                    hintText: widget.hint,
+                    hintStyle: widget.hintStyle ??
+                        TextStyle(fontSize: 13.5, color: c.muted),
+                  ),
+                ),
+              ),
+              if (widget.suffix != null) widget.suffix!,
+            ],
+          ),
+        );
+      },
+    );
+  }
+}

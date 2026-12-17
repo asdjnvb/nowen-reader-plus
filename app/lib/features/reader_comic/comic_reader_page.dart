@@ -8,6 +8,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/api.dart';
 import '../../core/offline_library.dart';
+import '../../core/progress_sync.dart';
 import '../../core/session_scope.dart';
 import '../../core/theme.dart';
 import 'comic_settings.dart';
@@ -109,8 +110,10 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
   Future<void> _bootstrap() async {
     final api = _api;
     if (api == null) return;
-    final settings = await ComicSettings.load();
-    final headers = await api.cookieHeaders();
+    final settingsFuture = ComicSettings.load();
+    final headersFuture = api.cookieHeaders();
+    final settings = await settingsFuture;
+    final headers = await headersFuture;
     if (!mounted) return;
     setState(() {
       _settings = settings;
@@ -120,6 +123,9 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
     await _load();
   }
 
+  /// 当前生效的画质（本地选择的档位）
+  ComicQuality get _quality => _settings.quality;
+
   Future<void> _load() async {
     final api = _api;
     if (api == null) return;
@@ -128,8 +134,16 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
       _error = null;
     });
     try {
-      // 系列导航和页面并行取，失败也不影响阅读
-      final navFuture = api.seriesNavOf(widget.comicId);
+      // 系列导航和页面并行取，失败也不影响阅读；
+      // 本地（离线）书别等网络反查系列，最多等 1.5 秒就按单本模式继续
+      final navFuture = api.isLocal(widget.comicId)
+          ? api
+                .seriesNavOf(widget.comicId)
+                .timeout(
+                  const Duration(milliseconds: 1500),
+                  onTimeout: () => SeriesNav.empty,
+                )
+          : api.seriesNavOf(widget.comicId);
       final pages = await api.pages(widget.comicId);
       final nav = await navFuture;
       if (!mounted) return;
@@ -257,7 +271,7 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
       try {
         final np = await api.pages(next.comic.id);
         if (!mounted || _pages == null) return;
-        final q = _settings.quality;
+        final q = _quality;
         for (var i = 0; i < np.entries.length && i < count; i++) {
           unawaited(
             precacheImage(
@@ -268,6 +282,7 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
                   thresholdKB: q.thresholdKB,
                   maxWidth: q.maxWidth,
                   quality: q.quality,
+                  targetKB: q.targetKB,
                 ),
                 headers: _headers,
               ),
@@ -282,18 +297,23 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
     }());
   }
 
-  String _urlFor(int pageIndex) => _api!.pageUrl(
-    widget.comicId,
-    pageIndex,
-    thresholdKB: _settings.quality.thresholdKB,
-    maxWidth: _settings.quality.maxWidth,
-    quality: _settings.quality.quality,
-  );
+  String _urlFor(int pageIndex) {
+    final q = _quality;
+    return _api!.pageUrl(
+      widget.comicId,
+      pageIndex,
+      thresholdKB: q.thresholdKB,
+      maxWidth: q.maxWidth,
+      quality: q.quality,
+      targetKB: q.targetKB,
+    );
+  }
 
   @override
   void dispose() {
     _saveTimer?.cancel();
     _autoTimer?.cancel();
+    unawaited(_flushProgress());
     _pc?.dispose();
     _stripCtrl.dispose();
     _focus.dispose();
@@ -320,18 +340,25 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
   }
 
   Future<void> _flushProgress() async {
-    final api = _api;
     final pages = _pages;
-    if (api == null || pages == null || _saving) return;
+    if (pages == null || _saving) return;
     _saving = true;
     try {
       final total = pages.entries.length;
-      await api.saveProgress(
-        widget.comicId,
-        _index,
+      // 先写本地队列：离线阅读的进度不会丢，连上书库后自动补传
+      await ProgressSync.instance.record(
+        comicId: widget.comicId,
+        title: pages.title.isNotEmpty ? pages.title : widget.title,
+        kind: 'comic',
+        page: _index,
         totalPages: total,
         ratio: total <= 1 ? 1 : (_index + 1) / total,
       );
+      final api = _api;
+      if (api != null) {
+        // 不 await 网络提交：断网时别让下一次翻页卡在超时里
+        unawaited(ProgressSync.instance.syncAll(api));
+      }
     } catch (_) {
       // 进度保存失败不打断阅读
     } finally {
@@ -1155,12 +1182,13 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
   }
 
   void _openQuality() {
+    const subtitle = '四档预设 · 触发阈值 64KB · 站点关闭压缩时返回原图';
     showModalBottomSheet<void>(
       context: context,
       backgroundColor: Colors.transparent,
       builder: (_) => _Sheet(
         title: '画质档位',
-        subtitle: '必须带 client=1 与显式 cth，否则站点开关关闭时省流会静默失效',
+        subtitle: subtitle,
         child: Column(
           children: <Widget>[
             for (final q in ComicQuality.values)
@@ -1172,7 +1200,7 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
                 child: Container(
                   padding: const EdgeInsets.symmetric(
                     horizontal: 14,
-                    vertical: 13,
+                    vertical: 12,
                   ),
                   decoration: const BoxDecoration(
                     border: Border(
@@ -1195,9 +1223,10 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
                             ),
                             const SizedBox(height: 2),
                             Text(
-                              q.queryLabel,
+                              '${q.desc} · ${q.queryLabel}',
                               style: const TextStyle(
                                 fontSize: 10.5,
+                                height: 1.35,
                                 color: Color(0xFF9AA1AD),
                               ),
                             ),
@@ -1937,11 +1966,7 @@ class _NextVolumePage extends StatelessWidget {
             const SizedBox(height: 12),
             Text(
               '下一话',
-              style: TextStyle(
-                fontSize: 12,
-                color: c.muted,
-                letterSpacing: 2,
-              ),
+              style: TextStyle(fontSize: 12, color: c.muted, letterSpacing: 2),
             ),
             const SizedBox(height: 6),
             Text(

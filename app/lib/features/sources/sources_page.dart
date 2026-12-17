@@ -328,31 +328,12 @@ class _SourcesPageState extends State<SourcesPage> {
                 SliverToBoxAdapter(
                   child: Padding(
                     padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
-                    child: TextField(
+                    child: UiSearchCard(
+                      height: 42,
+                      hint: '搜索书源名称 / 网址 / 分组',
+                      hintStyle: TextStyle(fontSize: 13, color: c.muted),
+                      textStyle: TextStyle(fontSize: 13, color: c.ink),
                       onChanged: (v) => setState(() => _query = v),
-                      decoration: InputDecoration(
-                        hintText: '搜索书源名称 / 网址 / 分组',
-                        hintStyle: TextStyle(fontSize: 13, color: c.muted),
-                        prefixIcon: Icon(
-                          Icons.search,
-                          size: 18,
-                          color: c.muted,
-                        ),
-                        filled: true,
-                        fillColor: c.card,
-                        contentPadding: const EdgeInsets.symmetric(
-                          vertical: 10,
-                        ),
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(12),
-                          borderSide: BorderSide(color: c.line),
-                        ),
-                        enabledBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(12),
-                          borderSide: BorderSide(color: c.line),
-                        ),
-                      ),
-                      style: TextStyle(fontSize: 13, color: c.ink),
                     ),
                   ),
                 ),

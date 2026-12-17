@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -5,6 +8,7 @@ import 'package:go_router/go_router.dart';
 
 import 'core/app_config.dart';
 import 'core/models.dart';
+import 'core/progress_sync.dart';
 import 'core/session.dart';
 import 'core/session_scope.dart';
 import 'core/theme.dart';
@@ -26,17 +30,28 @@ import 'features/library/library_filter_page.dart';
 import 'features/library/library_search_page.dart';
 import 'features/metadata/metadata_manage_page.dart';
 import 'features/notifications/notifications_page.dart';
+import 'features/offline/offline_bookshelf_page.dart';
 import 'features/scrape/scrape_page.dart';
 import 'features/upload/upload_page.dart';
 import 'features/resume/resume_page.dart';
 import 'features/series/series_detail_page.dart';
 import 'features/series/series_page.dart';
 import 'features/settings/appearance_page.dart';
+import 'features/settings/cache_manager_page.dart';
 import 'features/settings/server_settings_page.dart';
+import 'features/settings/scan_automation_page.dart';
+import 'features/settings/share_manage_page.dart';
+import 'features/settings/site_settings_page.dart';
 import 'features/login/login_page.dart';
 import 'features/shell/home_shell.dart';
 import 'features/reader_comic/comic_reader_page.dart';
 import 'features/reader_novel/novel_reader_page.dart';
+
+/// 离线书架与本地阅读路由：连不上书库 / 未登录时也允许进入。
+bool _isOfflineRoute(String location) =>
+    location == '/offline' ||
+    location.startsWith('/read/') ||
+    location.startsWith('/read-novel/');
 
 /// 跳转规则只由会话状态决定，页面自己不操心去哪。
 String? _redirect(
@@ -53,9 +68,14 @@ String? _redirect(
               (launchRoute != null && Uri.parse(launchRoute).path == location)
           ? null
           : '/boot',
-    SessionStatus.needsServer => location == '/connect' ? null : '/connect',
-    SessionStatus.needsSetup => location == '/first-run' ? null : '/first-run',
-    SessionStatus.needsLogin => location == '/login' ? null : '/login',
+    SessionStatus.needsServer =>
+      (location == '/connect' || _isOfflineRoute(location)) ? null : '/connect',
+    SessionStatus.needsSetup =>
+      (location == '/first-run' || _isOfflineRoute(location))
+          ? null
+          : '/first-run',
+    SessionStatus.needsLogin =>
+      (location == '/login' || _isOfflineRoute(location)) ? null : '/login',
     SessionStatus.ready => entryRoutes.contains(location) ? '/library' : null,
   };
 }
@@ -69,9 +89,11 @@ class NowenReaderApp extends StatefulWidget {
   State<NowenReaderApp> createState() => _NowenReaderAppState();
 }
 
-class _NowenReaderAppState extends State<NowenReaderApp> {
+class _NowenReaderAppState extends State<NowenReaderApp>
+    with WidgetsBindingObserver {
   late final SessionController _session;
   late final GoRouter _router;
+  StreamSubscription<List<ConnectivityResult>>? _connSub;
 
   /// 外部唤起的目标路由（没有就是 null）
   String? _launchRoute;
@@ -79,7 +101,9 @@ class _NowenReaderAppState extends State<NowenReaderApp> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _session = SessionController(widget.config);
+    _watchConnectivity();
     // 外部唤起：`am start ... -e route "/read-novel/<id>"` 会把路由塞进
     // initial route，这里认领；没有就走正常的 /boot。
     final raw = WidgetsBinding.instance.platformDispatcher.defaultRouteName;
@@ -101,10 +125,7 @@ class _NowenReaderAppState extends State<NowenReaderApp> {
               HomeShell(initialFilter: state.extra as ComicFilter?),
         ),
         // 搜索（P4）/ 筛选（P3）都是独立页：筛选页把 ComicFilter 作为返回值 pop 回来
-        GoRoute(
-          path: '/recommend',
-          builder: (_, _) => const RecommendPage(),
-        ),
+        GoRoute(path: '/recommend', builder: (_, _) => const RecommendPage()),
         GoRoute(path: '/search', builder: (_, _) => const LibrarySearchPage()),
         GoRoute(path: '/server', builder: (_, _) => const ServerSettingsPage()),
         GoRoute(path: '/appearance', builder: (_, _) => const AppearancePage()),
@@ -174,6 +195,26 @@ class _NowenReaderAppState extends State<NowenReaderApp> {
             );
           },
         ),
+        GoRoute(
+          path: '/scan-automation',
+          builder: (_, _) => const ScanAutomationPage(),
+        ),
+        GoRoute(
+          path: '/cache-manager',
+          builder: (_, _) => const CacheManagerPage(),
+        ),
+        GoRoute(
+          path: '/site-settings',
+          builder: (_, _) => const SiteSettingsPage(),
+        ),
+        GoRoute(
+          path: '/offline',
+          builder: (_, _) => const OfflineBookshelfPage(),
+        ),
+        GoRoute(
+          path: '/share-manage',
+          builder: (_, _) => const ShareManagePage(),
+        ),
         GoRoute(path: '/upload', builder: (_, _) => const UploadPage()),
         // P15 系列：后端按目录自动聚合的「同一部作品的各卷」，不是合集
         GoRoute(path: '/series', builder: (_, _) => const SeriesListPage()),
@@ -240,8 +281,36 @@ class _NowenReaderAppState extends State<NowenReaderApp> {
     _session.bootstrap();
   }
 
+  /// 网络恢复 / App 回到前台时，把离线期间攒下的阅读进度补传到书库
+  void _watchConnectivity() {
+    try {
+      _connSub = Connectivity().onConnectivityChanged.listen((results) {
+        if (results.any((r) => r != ConnectivityResult.none)) {
+          _syncPendingProgress();
+        }
+      });
+    } catch (_) {
+      // 拿不到网络状态插件时靠会话 ready 与手动同步兜底
+    }
+  }
+
+  void _syncPendingProgress() {
+    if (!mounted) return;
+    final api = _session.apiOrNull;
+    if (api == null || _session.status != SessionStatus.ready) return;
+    if (ProgressSync.instance.pendingCount == 0) return;
+    unawaited(ProgressSync.instance.syncAll(api));
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _syncPendingProgress();
+  }
+
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _connSub?.cancel();
     _router.dispose();
     _session.dispose();
     super.dispose();

@@ -774,12 +774,12 @@ function ShareSeriesView({ info }: { info: SharePublicInfo }) {
                       }}
                     />
                   </div>
-                  <span className="absolute left-2 top-2 rounded-md bg-black/60 px-1.5 py-0.5 text-[10px] font-medium text-white backdrop-blur">
+                  <span className="absolute left-2 top-2 block max-w-[calc(100%-1rem)] truncate rounded-md bg-black/60 px-1.5 py-0.5 text-[10px] font-medium text-white backdrop-blur" title={item.displayLabel || `第 ${item.index + 1} 卷`}>
                     {item.displayLabel || `第 ${item.index + 1} 卷`}
                   </span>
                 </button>
                 <div className="flex flex-1 flex-col p-2.5">
-                  <h4 className="line-clamp-2 text-xs font-medium leading-snug text-foreground" title={item.title}>
+                  <h4 className="line-clamp-2 min-h-[2.1rem] text-xs font-medium leading-snug text-foreground" title={item.title}>
                     {item.title}
                   </h4>
                   <p className="mt-1 text-[11px] text-muted">
@@ -789,7 +789,7 @@ function ShareSeriesView({ info }: { info: SharePublicInfo }) {
                         ? `PDF · ${item.pageCount} 页`
                         : `共 ${item.pageCount} 页`}
                   </p>
-                  <div className="mt-2.5 flex items-center gap-1.5">
+                  <div className="mt-auto flex items-center gap-1.5 pt-2.5">
                     <button
                       type="button"
                       onClick={() => setActiveIndex(item.index)}
