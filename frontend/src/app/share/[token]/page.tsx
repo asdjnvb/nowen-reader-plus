@@ -774,7 +774,7 @@ function ShareSeriesView({ info }: { info: SharePublicInfo }) {
                       }}
                     />
                   </div>
-                  <span className="absolute left-2 top-2 block max-w-[calc(100%-1rem)] truncate rounded-md bg-black/60 px-1.5 py-0.5 text-[10px] font-medium text-white backdrop-blur" title={item.displayLabel || `第 ${item.index + 1} 卷`}>
+                  <span className="absolute left-2 top-2 block max-w-[calc(100%-1rem)] break-words rounded-md bg-black/60 px-1.5 py-0.5 text-[10px] font-medium leading-snug text-white backdrop-blur">
                     {item.displayLabel || `第 ${item.index + 1} 卷`}
                   </span>
                 </button>
