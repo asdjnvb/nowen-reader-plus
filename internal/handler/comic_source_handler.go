@@ -196,3 +196,30 @@ func (h *ComicSourceHandler) CancelJob(c *gin.Context) {
 	// 立即返回当前快照（状态可能稍后才变为 cancelled）。
 	c.JSON(http.StatusOK, gin.H{"cancelled": true, "job": service.ComicDownloadJobStatus(c.Param("id"))})
 }
+
+// RetryJob 继续下载失败/已取消的任务（有暂存页时断点续传）：POST /api/comic-sources/jobs/:id/retry
+func (h *ComicSourceHandler) RetryJob(c *gin.Context) {
+	job, err := service.RetryComicDownload(c.Param("id"))
+	if err != nil {
+		status := http.StatusBadRequest
+		if strings.Contains(err.Error(), "不存在") {
+			status = http.StatusNotFound
+		}
+		c.JSON(status, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"job": job})
+}
+
+// DeleteJob 删除任务记录并清理暂存文件（进行中的任务会先取消）：DELETE /api/comic-sources/jobs/:id
+func (h *ComicSourceHandler) DeleteJob(c *gin.Context) {
+	if err := service.DeleteComicDownloadJob(c.Param("id")); err != nil {
+		status := http.StatusBadRequest
+		if strings.Contains(err.Error(), "不存在") {
+			status = http.StatusNotFound
+		}
+		c.JSON(status, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"deleted": true})
+}

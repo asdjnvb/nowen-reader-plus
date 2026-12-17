@@ -1546,7 +1546,9 @@ PUT /api/admin/user-groups/:id/library-access
 | POST | `/api/comic-sources/download` | body `{"source":"bika\|jm","id":"作品ID","libraryId":"书库ID"}`；需对目标书库有 manage 权限 |
 | GET | `/api/comic-sources/jobs?limit=50` | 下载任务列表（内存实时快照覆盖进行中条目） |
 | GET | `/api/comic-sources/jobs/:id` | 单个任务进度 |
-| POST | `/api/comic-sources/jobs/:id/cancel` | 取消排队/运行中的任务 |
+| POST | `/api/comic-sources/jobs/:id/cancel` | 取消排队/运行中的任务（保留已下载进度，可续传） |
+| POST | `/api/comic-sources/jobs/:id/retry` | 继续下载失败/已取消的任务；暂存页存在时断点续传 |
+| DELETE | `/api/comic-sources/jobs/:id` | 删除任务记录并清理暂存文件；进行中的任务会先取消，已写入书库的文件不受影响 |
 
 ### 下载规则
 
@@ -1554,5 +1556,6 @@ PUT /api/admin/user-groups/:id/library-access
 - 命名：单话作品为 `[作者] 书名.cbz`；多话作品拆成多个 CBZ 放进 `[作者] 书名/` 目录（`第01话.cbz`、`第02话.cbz`…），由书库自动识别为系列。
 - 同名目标已存在时直接跳过（`status=skipped`），不发起目录/页图请求。
 - 每话 CBZ 首个条目为 `ComicInfo.xml`（Title / Writer / Publisher / Summary / LanguageISO / Genre / PageCount），入库后再显式补作者/简介/类型标签/元数据来源（`bika_download` / `jm_download`）。
-- staging 建在书库根目录同级（同卷原子 rename），不把半成品写进书库；服务重启时遗留的 `queued/running` 任务会标记为 `failed`。
+- staging 建在书库根目录同级（同卷原子 rename），不把半成品写进书库；失败/取消时**保留暂存目录**（已下载页 `pages/chNNN/0001.jpg…`、已打包话 `out/第NN话.cbz`、目录清单 `manifest.json`），点击「继续下载」或再次发起同一作品/书库下载时自动复用并跳过已完成页/话；成功入库后清空暂存。服务重启时遗留的 `queued/running` 任务会标记为 `failed` 且保留暂存可续传。
+- 禁漫取图按「最近成功图床 → 原地址 → 其它内置图床」分批并发尝试，失败图床短暂后置，避免只试前 4 个域名反复超时。
 - 源站请求全部走站点代理（未配置时按环境变量/直连回退）；源站响应慢，`/api/comic-sources` 前缀已从全局 30s 请求超时中放行，前端搜索超时 120s。

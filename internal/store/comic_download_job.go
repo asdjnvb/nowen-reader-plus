@@ -25,6 +25,7 @@ type ComicDownloadJob struct {
 	DonePages     int    `json:"donePages"`
 	FailedPages   int    `json:"failedPages"`
 	NewComicID    string `json:"newComicId"`
+	StagingPath   string `json:"-"` // 未完成任务的暂存目录（断点续传用，不返回给前端）
 	Message       string `json:"message"`
 	StartedAt     string `json:"startedAt"`
 	UpdatedAt     string `json:"updatedAt"`
@@ -65,9 +66,9 @@ func SaveComicDownloadJob(job ComicDownloadJob) error {
 		INSERT INTO "ComicDownloadJob" (
 			"id", "source", "comicId", "title", "author", "libraryId", "targetPath",
 			"mode", "status", "stage", "totalChapters", "doneChapters", "totalPages",
-			"donePages", "failedPages", "newComicId", "message", "startedAt",
+			"donePages", "failedPages", "newComicId", "stagingPath", "message", "startedAt",
 			"updatedAt", "finishedAt"
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT("id") DO UPDATE SET
 			"source" = excluded."source",
 			"comicId" = excluded."comicId",
@@ -84,13 +85,14 @@ func SaveComicDownloadJob(job ComicDownloadJob) error {
 			"donePages" = excluded."donePages",
 			"failedPages" = excluded."failedPages",
 			"newComicId" = excluded."newComicId",
+			"stagingPath" = excluded."stagingPath",
 			"message" = excluded."message",
 			"startedAt" = excluded."startedAt",
 			"updatedAt" = excluded."updatedAt",
 			"finishedAt" = excluded."finishedAt"
 	`, job.ID, job.Source, job.ComicID, job.Title, job.Author, job.LibraryID, job.TargetPath,
 		job.Mode, job.Status, job.Stage, job.TotalChapters, job.DoneChapters, job.TotalPages,
-		job.DonePages, job.FailedPages, job.NewComicID, job.Message, job.StartedAt,
+		job.DonePages, job.FailedPages, job.NewComicID, job.StagingPath, job.Message, job.StartedAt,
 		job.UpdatedAt, job.FinishedAt)
 	return err
 }
@@ -100,7 +102,7 @@ func scanComicDownloadJob(scan func(dest ...any) error) (*ComicDownloadJob, erro
 	err := scan(
 		&job.ID, &job.Source, &job.ComicID, &job.Title, &job.Author, &job.LibraryID, &job.TargetPath,
 		&job.Mode, &job.Status, &job.Stage, &job.TotalChapters, &job.DoneChapters, &job.TotalPages,
-		&job.DonePages, &job.FailedPages, &job.NewComicID, &job.Message, &job.StartedAt,
+		&job.DonePages, &job.FailedPages, &job.NewComicID, &job.StagingPath, &job.Message, &job.StartedAt,
 		&job.UpdatedAt, &job.FinishedAt,
 	)
 	if err == sql.ErrNoRows {
@@ -114,7 +116,7 @@ func scanComicDownloadJob(scan func(dest ...any) error) (*ComicDownloadJob, erro
 
 const comicDownloadJobColumns = `"id", "source", "comicId", "title", "author", "libraryId", "targetPath",
 	"mode", "status", "stage", "totalChapters", "doneChapters", "totalPages",
-	"donePages", "failedPages", "newComicId", "message", "startedAt", "updatedAt", "finishedAt"`
+	"donePages", "failedPages", "newComicId", "stagingPath", "message", "startedAt", "updatedAt", "finishedAt"`
 
 // GetComicDownloadJob 读取单条任务，不存在返回 nil。
 func GetComicDownloadJob(id string) (*ComicDownloadJob, error) {
@@ -161,6 +163,7 @@ func FindActiveComicDownloadJob(source, comicID string) (*ComicDownloadJob, erro
 }
 
 // MarkInterruptedComicDownloadJobs 把上次进程退出时遗留的进行中任务标记失败。
+// 暂存目录与已下载页会保留，用户可点击「继续下载」续传。
 func MarkInterruptedComicDownloadJobs() error {
 	if db == nil {
 		return errStoreClosed
@@ -169,9 +172,35 @@ func MarkInterruptedComicDownloadJobs() error {
 	_, err := writerDB().Exec(`
 		UPDATE "ComicDownloadJob"
 		SET "status" = 'failed', "stage" = 'finished',
-		    "message" = CASE WHEN "message" = '' THEN '服务重启，任务已中断，请重新下载' ELSE "message" END,
+		    "message" = '服务重启，任务已中断；已保留下载进度，可点击「继续下载」续传',
 		    "finishedAt" = ?, "updatedAt" = ?
 		WHERE "status" IN ('queued', 'running')
 	`, now, now)
 	return err
+}
+
+// DeleteComicDownloadJob 删除一条下载任务记录。
+func DeleteComicDownloadJob(id string) (bool, error) {
+	if db == nil {
+		return false, errStoreClosed
+	}
+	result, err := writerDB().Exec(`DELETE FROM "ComicDownloadJob" WHERE "id" = ?`, id)
+	if err != nil {
+		return false, err
+	}
+	affected, _ := result.RowsAffected()
+	return affected > 0, nil
+}
+
+// FindResumableComicDownloadJob 查找同一作品/书库最近一个带暂存目录的失败或取消任务，
+// 新发起下载时优先复用它从断点继续。
+func FindResumableComicDownloadJob(source, comicID, libraryID string) (*ComicDownloadJob, error) {
+	if db == nil {
+		return nil, errStoreClosed
+	}
+	row := db.QueryRow(`SELECT `+comicDownloadJobColumns+` FROM "ComicDownloadJob"
+		WHERE "source" = ? AND "comicId" = ? AND "libraryId" = ?
+		  AND "status" IN ('failed', 'cancelled') AND "stagingPath" != ''
+		ORDER BY "startedAt" DESC, "rowid" DESC LIMIT 1`, source, comicID, libraryID)
+	return scanComicDownloadJob(row.Scan)
 }

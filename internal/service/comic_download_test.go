@@ -29,6 +29,8 @@ type fakeComicProvider struct {
 
 	manifestCalls int
 	imageCalls    int
+	refCalls      map[string]int
+	failByRef     map[string]int
 	mu            sync.Mutex
 }
 
@@ -53,8 +55,17 @@ func (f *fakeComicProvider) Manifest(ctx context.Context, ref string) (*comicsou
 func (f *fakeComicProvider) Image(ctx context.Context, rawURL, referer string) ([]byte, string, error) {
 	f.mu.Lock()
 	f.imageCalls++
+	if f.refCalls == nil {
+		f.refCalls = make(map[string]int)
+	}
+	f.refCalls[rawURL]++
+	shouldFail := false
+	if f.failByRef != nil && f.failByRef[rawURL] > 0 {
+		f.failByRef[rawURL]--
+		shouldFail = true
+	}
 	f.mu.Unlock()
-	if strings.Contains(rawURL, "fail") {
+	if shouldFail || strings.Contains(rawURL, "fail") {
 		return nil, "", io.ErrUnexpectedEOF
 	}
 	var buf bytes.Buffer
@@ -291,5 +302,167 @@ func assertCBZ(t *testing.T, filePath, wantTitle, wantWriter string, wantPages i
 	}
 	if !strings.Contains(info, "<Writer>"+wantWriter+"</Writer>") {
 		t.Fatalf("ComicInfo missing writer %q: %s", wantWriter, info)
+	}
+}
+
+func (f *fakeComicProvider) refCallCount(ref string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.refCalls[ref]
+}
+
+// TestComicDownloadResumeAfterFailure 验证断点续传：失败后保留已下载页与目录清单，
+// 重新发起/继续任务时跳过已完成页与已完成的话，不重复请求源站。
+func TestComicDownloadResumeAfterFailure(t *testing.T) {
+	setupTestDB(t)
+	if err := store.RunMigrations(); err != nil {
+		t.Fatal(err)
+	}
+	enableAdultSourcesForTest(t)
+
+	root := t.TempDir()
+	lib := &model.Library{
+		Name: "续传测试", Type: "comic", Layout: "standard",
+		RootPath: root, Enabled: true, DefaultAccess: "private",
+	}
+	if err := store.CreateLibrary(lib); err != nil {
+		t.Fatal(err)
+	}
+	provider := &fakeComicProvider{
+		source: comicsource.SourceJM,
+		book: comicsource.Book{
+			ID: "resume-1", Title: "续传 书名", Author: "作者R", Type: "comic", SourceID: comicsource.SourceJM,
+		},
+		chapters: []comicsource.ManifestItem{
+			{Ref: "page-1", Volume: "第 1 话"},
+			{Ref: "page-2", Volume: "第 1 话"},
+			{Ref: "page-3", Volume: "第 2 话"},
+		},
+		failByRef: map[string]int{"page-2": comicDownloadPageAttempts},
+	}
+	withFakeComicProvider(t, provider)
+
+	job, err := StartComicDownload(comicsource.SourceJM, "resume-1", lib.ID)
+	if err != nil {
+		t.Fatalf("StartComicDownload: %v", err)
+	}
+	failed := waitComicDownloadJob(t, job.ID)
+	if failed.Status != store.ComicDownloadStatusFailed {
+		t.Fatalf("expected failed job, got %s (%s)", failed.Status, failed.Message)
+	}
+	if !strings.Contains(failed.Message, "继续下载") || !strings.Contains(failed.Message, "保留") {
+		t.Fatalf("failure message should mention resume: %q", failed.Message)
+	}
+	if failed.StagingPath == "" {
+		t.Fatalf("failed job should keep stagingPath")
+	}
+	if _, err := os.Stat(failed.StagingPath); err != nil {
+		t.Fatalf("staging dir should be kept: %v", err)
+	}
+	pageOne := filepath.Join(failed.StagingPath, "pages", "ch001", "0001.png")
+	if _, err := os.Stat(pageOne); err != nil {
+		t.Fatalf("first downloaded page should be kept: %v", err)
+	}
+	if got := provider.refCallCount("page-1"); got != 1 {
+		t.Fatalf("page-1 should be fetched once before failure, got %d", got)
+	}
+	if got := provider.refCallCount("page-2"); got != comicDownloadPageAttempts {
+		t.Fatalf("page-2 should fail %d attempts, got %d", comicDownloadPageAttempts, got)
+	}
+	if got := provider.refCallCount("page-3"); got != 0 {
+		t.Fatalf("page-3 should not be fetched after chapter failure, got %d", got)
+	}
+
+	// 再次点击「下载到书库」应复用同一任务与暂存目录从断点继续。
+	resumed, err := StartComicDownload(comicsource.SourceJM, "resume-1", lib.ID)
+	if err != nil {
+		t.Fatalf("resume StartComicDownload: %v", err)
+	}
+	if resumed.ID != failed.ID {
+		t.Fatalf("expected reuse of failed job %s, got new %s", failed.ID, resumed.ID)
+	}
+	finished := waitComicDownloadJob(t, resumed.ID)
+	if finished.Status != store.ComicDownloadStatusDone {
+		t.Fatalf("resumed job status = %s, message = %s", finished.Status, finished.Message)
+	}
+	if got := provider.refCallCount("page-1"); got != 1 {
+		t.Fatalf("page-1 should not be re-fetched on resume, got %d", got)
+	}
+	if got := provider.refCallCount("page-2"); got != comicDownloadPageAttempts+1 {
+		t.Fatalf("page-2 should be retried once after resume, got %d", got)
+	}
+	if got := provider.refCallCount("page-3"); got != 1 {
+		t.Fatalf("page-3 should be fetched once, got %d", got)
+	}
+	if provider.manifestCalls != 1 {
+		t.Fatalf("manifest should be cached in staging, got %d calls", provider.manifestCalls)
+	}
+	if finished.StagingPath != "" {
+		t.Fatalf("done job should clear stagingPath, got %q", finished.StagingPath)
+	}
+	if _, err := os.Stat(failed.StagingPath); !os.IsNotExist(err) {
+		t.Fatalf("staging dir should be removed after success, stat err=%v", err)
+	}
+	assertCBZ(t, filepath.Join(root, "[作者R] 续传 书名", "第01话.cbz"), "续传 书名 第01话", "作者R", 2)
+	assertCBZ(t, filepath.Join(root, "[作者R] 续传 书名", "第02话.cbz"), "续传 书名 第02话", "作者R", 1)
+
+	// 删除任务：记录删除，但已写入书库的文件不受影响。
+	if err := DeleteComicDownloadJob(finished.ID); err != nil {
+		t.Fatalf("DeleteComicDownloadJob: %v", err)
+	}
+	if jobRow, _ := store.GetComicDownloadJob(finished.ID); jobRow != nil {
+		t.Fatalf("job row should be deleted")
+	}
+	if _, err := os.Stat(filepath.Join(root, "[作者R] 续传 书名", "第01话.cbz")); err != nil {
+		t.Fatalf("library file should remain after deleting job: %v", err)
+	}
+}
+
+// TestComicDownloadDeleteFailedJobCleansStaging 验证删除失败任务会同时清理暂存目录。
+func TestComicDownloadDeleteFailedJobCleansStaging(t *testing.T) {
+	setupTestDB(t)
+	if err := store.RunMigrations(); err != nil {
+		t.Fatal(err)
+	}
+	enableAdultSourcesForTest(t)
+
+	root := t.TempDir()
+	lib := &model.Library{
+		Name: "删除任务测试", Type: "comic", Layout: "standard",
+		RootPath: root, Enabled: true, DefaultAccess: "private",
+	}
+	if err := store.CreateLibrary(lib); err != nil {
+		t.Fatal(err)
+	}
+	provider := &fakeComicProvider{
+		source: comicsource.SourceBika,
+		book: comicsource.Book{
+			ID: "del-1", Title: "删除 书名", Author: "作者D", Type: "comic", SourceID: comicsource.SourceBika,
+		},
+		chapters:  []comicsource.ManifestItem{{Ref: "page-1", Volume: "第 1 话"}},
+		failByRef: map[string]int{"page-1": comicDownloadPageAttempts},
+	}
+	withFakeComicProvider(t, provider)
+
+	job, err := StartComicDownload(comicsource.SourceBika, "del-1", lib.ID)
+	if err != nil {
+		t.Fatalf("StartComicDownload: %v", err)
+	}
+	failed := waitComicDownloadJob(t, job.ID)
+	if failed.Status != store.ComicDownloadStatusFailed || failed.StagingPath == "" {
+		t.Fatalf("expected failed job with staging, got status=%s staging=%q msg=%s", failed.Status, failed.StagingPath, failed.Message)
+	}
+	staging := failed.StagingPath
+	if err := DeleteComicDownloadJob(failed.ID); err != nil {
+		t.Fatalf("DeleteComicDownloadJob: %v", err)
+	}
+	if row, _ := store.GetComicDownloadJob(failed.ID); row != nil {
+		t.Fatalf("failed job row should be deleted")
+	}
+	if _, err := os.Stat(staging); !os.IsNotExist(err) {
+		t.Fatalf("staging dir should be removed when deleting job, stat err=%v", err)
+	}
+	if entries, _ := os.ReadDir(root); len(entries) != 0 {
+		t.Fatalf("library root should stay empty, got %d entries", len(entries))
 	}
 }

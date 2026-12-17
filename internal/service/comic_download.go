@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -46,6 +47,10 @@ const (
 	comicDownloadPageAttempts    = 3
 	comicDownloadMaxAuthorRunes  = 40
 	comicDownloadMaxTitleRunes   = 80
+
+	comicDownloadStagingPrefix = ".nowen-comic-dl-"
+	comicDownloadStagingMarker = ".nowen-comic-dl.json"
+	comicDownloadManifestFile  = "manifest.json"
 )
 
 type comicDownloadChapter struct {
@@ -60,6 +65,10 @@ type comicDownloadRunner struct {
 	job    store.ComicDownloadJob
 
 	lastPersist time.Time
+	// deleted 表示任务记录已被用户删除：后续进度不再落库，暂存目录在协程退出后清理。
+	deleted        bool
+	cleanupStaging bool
+	done           chan struct{}
 }
 
 var comicDownloads = struct {
@@ -219,7 +228,7 @@ func friendlyComicSourceError(err error) string {
 	case strings.Contains(msg, "登录被拒绝"):
 		return "哔咔账号或密码错误，请到 设置 → 元数据与翻译 → 哔咔 检查"
 	case strings.Contains(lower, "context deadline exceeded"), strings.Contains(lower, "client.timeout"):
-		return "源站响应超时，请稍后重试（如使用代理请确认代理可用）"
+		return "源站/图床响应超时，请稍后重试（如使用代理请确认代理可用）"
 	case strings.Contains(lower, "no such host"), strings.Contains(lower, "connection refused"),
 		strings.Contains(lower, "network is unreachable"):
 		return "源站连接失败，请检查网络或代理配置"
@@ -228,46 +237,101 @@ func friendlyComicSourceError(err error) string {
 	}
 }
 
-// StartComicDownload 校验书库与参数后启动后台下载任务。
-func StartComicDownload(source, comicID, libraryID string) (store.ComicDownloadJob, error) {
+// validateComicDownloadRequest 校验漫画源、作品 ID 与目标书库是否允许写入下载。
+func validateComicDownloadRequest(source, comicID, libraryID string) (string, model.Library, error) {
+	var zero model.Library
 	if !config.IsAdultSourcesEnabled() {
-		return store.ComicDownloadJob{}, errors.New("成人向数据源未开启：请先在 设置 → 元数据与翻译 打开「启用成人向刮削源」")
+		return "", zero, errors.New("成人向数据源未开启：请先在 设置 → 元数据与翻译 打开「启用成人向刮削源」")
 	}
 	src, err := normalizeComicSource(source)
+	if err != nil {
+		return "", zero, err
+	}
+	comicID = strings.TrimSpace(comicID)
+	if comicID == "" {
+		return "", zero, errors.New("缺少漫画 ID")
+	}
+	libraryID = strings.TrimSpace(libraryID)
+	if libraryID == "" {
+		return "", zero, errors.New("请选择目标书库")
+	}
+	libPtr, err := store.GetLibraryByID(libraryID)
+	if err != nil {
+		return "", zero, fmt.Errorf("读取书库失败：%w", err)
+	}
+	if libPtr == nil {
+		return "", zero, errors.New("书库不存在")
+	}
+	lib := *libPtr
+	if !strings.EqualFold(strings.TrimSpace(lib.Type), "comic") {
+		return "", zero, errors.New("只能下载到漫画类型书库（多话作品会按文件夹形成系列）")
+	}
+	if store.NormalizeLibraryLayout(lib.Layout) == "calibre" {
+		return "", zero, errors.New("Calibre 布局书库不支持下载写入，请选择标准布局书库")
+	}
+	if store.IsLibraryLocked(lib.ID) {
+		return "", zero, errors.New("书库已锁定，无法写入新文件")
+	}
+	roots := libraryRootPaths(lib)
+	if len(roots) == 0 {
+		return "", zero, errors.New("书库没有配置根目录")
+	}
+	if info, statErr := os.Stat(roots[0]); statErr != nil || !info.IsDir() {
+		return "", zero, fmt.Errorf("书库目录不可访问：%s", roots[0])
+	}
+	return src, lib, nil
+}
+
+// launchComicDownloadJob 把任务写入队列并启动后台协程（新任务与断点续传共用）。
+func launchComicDownloadJob(job store.ComicDownloadJob, lib model.Library) (store.ComicDownloadJob, error) {
+	comicDownloads.Lock()
+	if existing := comicDownloads.runners[job.ID]; existing != nil {
+		existing.mu.Lock()
+		snapshot := existing.job
+		existing.mu.Unlock()
+		comicDownloads.Unlock()
+		return snapshot, nil
+	}
+	comicDownloads.Unlock()
+
+	now := time.Now().Format(time.RFC3339)
+	job.Status = store.ComicDownloadStatusQueued
+	job.Stage = store.ComicDownloadStageResolving
+	job.Message = "排队中…"
+	job.FinishedAt = ""
+	job.UpdatedAt = now
+	if job.StartedAt == "" {
+		job.StartedAt = now
+	}
+	if err := store.SaveComicDownloadJob(job); err != nil {
+		return store.ComicDownloadJob{}, fmt.Errorf("创建下载任务失败：%w", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	runner := &comicDownloadRunner{cancel: cancel, job: job, done: make(chan struct{})}
+	comicDownloads.Lock()
+	if existing := comicDownloads.runners[job.ID]; existing != nil {
+		existing.mu.Lock()
+		snapshot := existing.job
+		existing.mu.Unlock()
+		comicDownloads.Unlock()
+		cancel()
+		return snapshot, nil
+	}
+	comicDownloads.runners[job.ID] = runner
+	comicDownloads.Unlock()
+
+	go runComicDownload(ctx, cancel, runner, lib, job.Source, job.ComicID)
+	return job, nil
+}
+
+// StartComicDownload 校验书库与参数后启动后台下载任务。
+// 同一作品/书库存在带暂存目录的失败或取消任务时，自动复用它从断点续传。
+func StartComicDownload(source, comicID, libraryID string) (store.ComicDownloadJob, error) {
+	src, lib, err := validateComicDownloadRequest(source, comicID, libraryID)
 	if err != nil {
 		return store.ComicDownloadJob{}, err
 	}
 	comicID = strings.TrimSpace(comicID)
-	if comicID == "" {
-		return store.ComicDownloadJob{}, errors.New("缺少漫画 ID")
-	}
-	libraryID = strings.TrimSpace(libraryID)
-	if libraryID == "" {
-		return store.ComicDownloadJob{}, errors.New("请选择目标书库")
-	}
-	lib, err := store.GetLibraryByID(libraryID)
-	if err != nil {
-		return store.ComicDownloadJob{}, fmt.Errorf("读取书库失败：%w", err)
-	}
-	if lib == nil {
-		return store.ComicDownloadJob{}, errors.New("书库不存在")
-	}
-	if !strings.EqualFold(strings.TrimSpace(lib.Type), "comic") {
-		return store.ComicDownloadJob{}, errors.New("只能下载到漫画类型书库（多话作品会按文件夹形成系列）")
-	}
-	if store.NormalizeLibraryLayout(lib.Layout) == "calibre" {
-		return store.ComicDownloadJob{}, errors.New("Calibre 布局书库不支持下载写入，请选择标准布局书库")
-	}
-	if store.IsLibraryLocked(lib.ID) {
-		return store.ComicDownloadJob{}, errors.New("书库已锁定，无法写入新文件")
-	}
-	roots := libraryRootPaths(*lib)
-	if len(roots) == 0 {
-		return store.ComicDownloadJob{}, errors.New("书库没有配置根目录")
-	}
-	if info, statErr := os.Stat(roots[0]); statErr != nil || !info.IsDir() {
-		return store.ComicDownloadJob{}, fmt.Errorf("书库目录不可访问：%s", roots[0])
-	}
 
 	// 同一作品已有进行中的任务时直接返回该任务（幂等），避免重复排队。
 	comicDownloads.Lock()
@@ -287,6 +351,13 @@ func StartComicDownload(source, comicID, libraryID string) (store.ComicDownloadJ
 		return *existing, nil
 	}
 
+	// 断点续传：优先复用同一书库下上次失败/取消任务的暂存目录。
+	if resumable, _ := store.FindResumableComicDownloadJob(src, comicID, lib.ID); resumable != nil {
+		if validComicDownloadStaging(resumable.StagingPath, src, comicID, lib.ID) {
+			return launchComicDownloadJob(*resumable, lib)
+		}
+	}
+
 	now := time.Now().Format(time.RFC3339)
 	job := store.ComicDownloadJob{
 		ID:        newComicDownloadJobID(),
@@ -298,17 +369,93 @@ func StartComicDownload(source, comicID, libraryID string) (store.ComicDownloadJ
 		StartedAt: now,
 		UpdatedAt: now,
 	}
-	if err := store.SaveComicDownloadJob(job); err != nil {
-		return store.ComicDownloadJob{}, fmt.Errorf("创建下载任务失败：%w", err)
+	return launchComicDownloadJob(job, lib)
+}
+
+// RetryComicDownload 继续下载失败或已取消的任务；暂存目录存在时从断点续传。
+func RetryComicDownload(id string) (store.ComicDownloadJob, error) {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return store.ComicDownloadJob{}, errors.New("任务不存在")
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	runner := &comicDownloadRunner{cancel: cancel, job: job}
 	comicDownloads.Lock()
-	comicDownloads.runners[job.ID] = runner
+	if runner := comicDownloads.runners[id]; runner != nil {
+		runner.mu.Lock()
+		snapshot := runner.job
+		runner.mu.Unlock()
+		comicDownloads.Unlock()
+		return snapshot, nil
+	}
 	comicDownloads.Unlock()
 
-	go runComicDownload(ctx, cancel, runner, *lib, src, comicID)
-	return job, nil
+	job, err := store.GetComicDownloadJob(id)
+	if err != nil {
+		return store.ComicDownloadJob{}, fmt.Errorf("读取下载任务失败：%w", err)
+	}
+	if job == nil {
+		return store.ComicDownloadJob{}, errors.New("任务不存在")
+	}
+	if job.Status != store.ComicDownloadStatusFailed && job.Status != store.ComicDownloadStatusCancelled {
+		return store.ComicDownloadJob{}, errors.New("只有失败或已取消的任务可以继续下载")
+	}
+	src, lib, err := validateComicDownloadRequest(job.Source, job.ComicID, job.LibraryID)
+	if err != nil {
+		return store.ComicDownloadJob{}, err
+	}
+	job.Source = src
+	return launchComicDownloadJob(*job, lib)
+}
+
+// DeleteComicDownloadJob 删除任务记录；进行中的任务会先取消，随后清理暂存目录。
+// 已经写入书库的文件不会被删除。
+func DeleteComicDownloadJob(id string) error {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return errors.New("任务不存在")
+	}
+	comicDownloads.Lock()
+	runner := comicDownloads.runners[id]
+	comicDownloads.Unlock()
+	if runner != nil {
+		runner.mu.Lock()
+		if runner.deleted {
+			runner.mu.Unlock()
+			return nil
+		}
+		runner.deleted = true
+		runner.cleanupStaging = true
+		job := runner.job
+		done := runner.done
+		runner.mu.Unlock()
+		if _, err := store.DeleteComicDownloadJob(id); err != nil {
+			return fmt.Errorf("删除下载任务失败：%w", err)
+		}
+		runner.cancel()
+		comicDownloads.Lock()
+		if comicDownloads.runners[id] == runner {
+			delete(comicDownloads.runners, id)
+		}
+		comicDownloads.Unlock()
+		go func() {
+			if done != nil {
+				<-done
+			}
+			safeRemoveComicDownloadStaging(job.StagingPath)
+		}()
+		return nil
+	}
+	job, err := store.GetComicDownloadJob(id)
+	if err != nil {
+		return fmt.Errorf("读取下载任务失败：%w", err)
+	}
+	if job == nil {
+		return errors.New("任务不存在")
+	}
+	if _, err := store.DeleteComicDownloadJob(id); err != nil {
+		return fmt.Errorf("删除下载任务失败：%w", err)
+	}
+	safeRemoveComicDownloadStaging(job.StagingPath)
+	return nil
 }
 
 func newComicDownloadJobID() string {
@@ -376,11 +523,12 @@ func (r *comicDownloadRunner) update(persist bool, mutate func(job *store.ComicD
 	now := time.Now()
 	r.job.UpdatedAt = now.Format(time.RFC3339)
 	job := r.job
-	if persist {
+	save := persist && !r.deleted
+	if save {
 		r.lastPersist = now
 	}
 	r.mu.Unlock()
-	if persist {
+	if save {
 		_ = store.SaveComicDownloadJob(job)
 	}
 	return job
@@ -392,7 +540,7 @@ func (r *comicDownloadRunner) setPageProgress(done, failed int) {
 	r.job.DonePages = done
 	r.job.FailedPages = failed
 	r.job.UpdatedAt = time.Now().Format(time.RFC3339)
-	shouldPersist := time.Since(r.lastPersist) >= 700*time.Millisecond
+	shouldPersist := !r.deleted && time.Since(r.lastPersist) >= 700*time.Millisecond
 	var snapshot store.ComicDownloadJob
 	if shouldPersist {
 		r.lastPersist = time.Now()
@@ -424,7 +572,7 @@ func (r *comicDownloadRunner) finishIfCancelled(ctx context.Context) bool {
 	if ctx.Err() == nil {
 		return false
 	}
-	r.finish(store.ComicDownloadStatusCancelled, store.ComicDownloadStageFinished, "已取消")
+	r.finish(store.ComicDownloadStatusCancelled, store.ComicDownloadStageFinished, "已取消，已保留下载进度，可继续下载")
 	return true
 }
 
@@ -436,15 +584,21 @@ func (r *comicDownloadRunner) fail(ctx context.Context, stage, message string) {
 }
 
 // runComicDownload 是后台任务主体：解析元数据 → 拉页清单 → 下载 → 打包 → 原子落盘 → 扫描入库 → 元数据落库。
+// 失败/取消时保留 staging（已下载页与已打包话），重试时从断点继续。
 func runComicDownload(ctx context.Context, cancel context.CancelFunc, runner *comicDownloadRunner, lib model.Library, source, comicID string) {
 	defer cancel()
+	defer func() {
+		if runner.done != nil {
+			close(runner.done)
+		}
+	}()
 
 	// 串行执行：等前一个任务结束（或本任务被取消）。
 	select {
 	case comicDownloadSerialize <- struct{}{}:
 		defer func() { <-comicDownloadSerialize }()
 	case <-ctx.Done():
-		runner.finish(store.ComicDownloadStatusCancelled, store.ComicDownloadStageFinished, "已取消")
+		runner.finish(store.ComicDownloadStatusCancelled, store.ComicDownloadStageFinished, "已取消，已保留下载进度，可继续下载")
 		return
 	}
 
@@ -477,6 +631,7 @@ func runComicDownload(ctx context.Context, cancel context.CancelFunc, runner *co
 	if displayAuthor == "" {
 		displayAuthor = "未知作者"
 	}
+	_ = displayAuthor
 	safeAuthor := truncateRunes(sanitizeComicNamePart(authorRaw), comicDownloadMaxAuthorRunes)
 	if safeAuthor == "" {
 		safeAuthor = "未知作者"
@@ -496,12 +651,15 @@ func runComicDownload(ctx context.Context, cancel context.CancelFunc, runner *co
 		job.Author = authorRaw
 	})
 
-	// 提前判断同名目标：已存在则跳过，不再浪费几十秒拉目录。
+	// 提前判断同名目标：已存在则跳过，不再浪费几十秒拉目录/原暂存目录。
+	oldStaging := strings.TrimSpace(runner.snapshot().StagingPath)
 	if _, statErr := os.Stat(singleTarget); statErr == nil {
 		runner.update(true, func(job *store.ComicDownloadJob) {
 			job.TargetPath = filepath.ToSlash(baseName + ".cbz")
 			job.Mode = comicDownloadSingle
+			job.StagingPath = ""
 		})
+		safeRemoveComicDownloadStaging(oldStaging)
 		runner.finish(store.ComicDownloadStatusSkipped, store.ComicDownloadStageFinished, "目标已存在，已跳过")
 		return
 	}
@@ -509,16 +667,71 @@ func runComicDownload(ctx context.Context, cancel context.CancelFunc, runner *co
 		runner.update(true, func(job *store.ComicDownloadJob) {
 			job.TargetPath = baseName
 			job.Mode = comicDownloadSeries
+			job.StagingPath = ""
 		})
+		safeRemoveComicDownloadStaging(oldStaging)
 		runner.finish(store.ComicDownloadStatusSkipped, store.ComicDownloadStageFinished, "目标已存在，已跳过")
 		return
 	}
 
-	// 拉取页清单（可能要几十秒）。
-	manifest, err := provider.Manifest(ctx, comicID)
-	if err != nil {
-		runner.fail(ctx, store.ComicDownloadStageResolving, "读取目录失败："+friendlyComicSourceError(err))
+	// 暂存目录：优先复用同一任务遗留的 staging（断点续传），否则新建。
+	// 放在书库根目录的同级（同卷便于原子 rename，且不在书库内不会被扫描到半成品）。
+	reuseStaging := false
+	staging := ""
+	if oldStaging != "" && validComicDownloadStaging(oldStaging, source, comicID, lib.ID) {
+		staging = oldStaging
+		reuseStaging = true
+	} else {
+		safeRemoveComicDownloadStaging(oldStaging)
+		staging, err = makeComicDownloadStaging(root)
+		if err != nil {
+			runner.fail(ctx, store.ComicDownloadStageDownloading, "创建临时目录失败："+err.Error())
+			return
+		}
+		if err := writeComicDownloadStagingMarker(staging, source, comicID, lib.ID); err != nil {
+			_ = os.RemoveAll(staging)
+			runner.fail(ctx, store.ComicDownloadStageDownloading, "创建临时目录失败："+err.Error())
+			return
+		}
+		runner.update(true, func(job *store.ComicDownloadJob) { job.StagingPath = staging })
+	}
+	keepStaging := true
+	defer func() {
+		runner.mu.Lock()
+		cleanup := !keepStaging || runner.deleted || runner.cleanupStaging
+		runner.mu.Unlock()
+		if cleanup {
+			_ = os.RemoveAll(staging)
+		}
+	}()
+
+	outDir := filepath.Join(staging, "out")
+	if err := os.MkdirAll(outDir, 0o755); err != nil {
+		runner.fail(ctx, store.ComicDownloadStageDownloading, "创建临时目录失败："+err.Error())
 		return
+	}
+
+	// 拉取页清单（可能要几十秒）；续传时优先复用暂存目录内已落盘的清单。
+	manifestPath := filepath.Join(staging, comicDownloadManifestFile)
+	var manifest *comicsource.Manifest
+	if data, readErr := os.ReadFile(manifestPath); readErr == nil {
+		var cached comicsource.Manifest
+		if json.Unmarshal(data, &cached) == nil && len(cached.Items) > 0 {
+			manifest = &cached
+		}
+	}
+	if manifest == nil {
+		if reuseStaging {
+			runner.update(true, func(job *store.ComicDownloadJob) { job.Message = "继续下载：正在读取目录…" })
+		}
+		manifest, err = provider.Manifest(ctx, comicID)
+		if err != nil {
+			runner.fail(ctx, store.ComicDownloadStageResolving, "读取目录失败："+friendlyComicSourceError(err))
+			return
+		}
+		if data, mErr := json.Marshal(manifest); mErr == nil {
+			_ = os.WriteFile(manifestPath, data, 0o644)
+		}
 	}
 	chapters := groupManifestChapters(manifest)
 	if len(chapters) == 0 {
@@ -537,36 +750,58 @@ func runComicDownload(ctx context.Context, cancel context.CancelFunc, runner *co
 	if mode == comicDownloadSeries {
 		targetRel = baseName
 	}
+	width := chapterNumberWidth(len(chapters))
+	chapterFiles := make([]string, len(chapters))
+	packedChapters := 0
+	existingPagesTotal := 0
+	for i, ch := range chapters {
+		name := fmt.Sprintf("第%0*d话.cbz", width, i+1)
+		chapterFiles[i] = name
+		outPath := filepath.Join(outDir, name)
+		if chapterCBZComplete(outPath, len(ch.Items)) {
+			packedChapters++
+			existingPagesTotal += len(ch.Items)
+			_ = os.RemoveAll(filepath.Join(staging, "pages", fmt.Sprintf("ch%03d", i+1)))
+			continue
+		}
+		_ = os.Remove(outPath)
+		existingPagesTotal += countExistingChapterPages(filepath.Join(staging, "pages", fmt.Sprintf("ch%03d", i+1)), len(ch.Items))
+	}
+	resumed := reuseStaging && (packedChapters > 0 || existingPagesTotal > 0)
+	startMessage := fmt.Sprintf("开始下载，共 %d 话 / %d 页", len(chapters), totalPages)
+	if resumed {
+		startMessage = fmt.Sprintf("继续下载：已完成 %d/%d 话 · %d/%d 页", packedChapters, len(chapters), existingPagesTotal, totalPages)
+	}
 	runner.update(true, func(job *store.ComicDownloadJob) {
 		job.Mode = mode
 		job.TargetPath = filepath.ToSlash(targetRel)
 		job.TotalChapters = len(chapters)
 		job.TotalPages = totalPages
+		job.DoneChapters = packedChapters
+		job.DonePages = existingPagesTotal
+		job.FailedPages = 0
 		job.Stage = store.ComicDownloadStageDownloading
-		job.Message = fmt.Sprintf("开始下载，共 %d 话 / %d 页", len(chapters), totalPages)
+		job.Message = startMessage
 	})
 
-	// staging 目录放在书库根目录的同级（同在书库卷上，最终 rename 是原子的；
-	// 且不在书库内，不会被文件监听/扫描扫到半成品）。
-	staging, err := makeComicDownloadStaging(root)
-	if err != nil {
-		runner.fail(ctx, store.ComicDownloadStageDownloading, "创建临时目录失败："+err.Error())
-		return
-	}
-	defer os.RemoveAll(staging)
-	outDir := filepath.Join(staging, "out")
-	if err := os.MkdirAll(outDir, 0o755); err != nil {
-		runner.fail(ctx, store.ComicDownloadStageDownloading, "创建临时目录失败："+err.Error())
-		return
-	}
-
-	width := chapterNumberWidth(len(chapters))
 	genre := joinBookGenres(book)
-	chapterFiles := make([]string, len(chapters)) // 相对 target 目录/根的文件名
 	donePages := 0
+	doneChapters := 0
 	for i, ch := range chapters {
 		if runner.finishIfCancelled(ctx) {
 			return
+		}
+		chapterFileName := chapterFiles[i]
+		outPath := filepath.Join(outDir, chapterFileName)
+		if chapterCBZComplete(outPath, len(ch.Items)) {
+			donePages += len(ch.Items)
+			doneChapters = i + 1
+			runner.update(true, func(job *store.ComicDownloadJob) {
+				job.DoneChapters = doneChapters
+				job.DonePages = donePages
+				job.Message = fmt.Sprintf("第 %d/%d 话已打包，跳过", i+1, len(chapters))
+			})
+			continue
 		}
 		runner.update(true, func(job *store.ComicDownloadJob) {
 			job.Stage = store.ComicDownloadStageDownloading
@@ -577,6 +812,13 @@ func runComicDownload(ctx context.Context, cancel context.CancelFunc, runner *co
 			runner.fail(ctx, store.ComicDownloadStageDownloading, err.Error())
 			return
 		}
+		_ = removePartFiles(pageDir)
+		existing := countExistingChapterPages(pageDir, len(ch.Items))
+		if existing > 0 {
+			runner.update(true, func(job *store.ComicDownloadJob) {
+				job.Message = fmt.Sprintf("继续下载 第 %d/%d 话（已有 %d/%d 页，跳过已下载）", i+1, len(chapters), existing, len(ch.Items))
+			})
+		}
 		var chDone int64
 		err := downloadChapterPages(ctx, provider, ch, pageDir, func(failed int64) {
 			runner.setPageProgress(donePages+int(atomic.LoadInt64(&chDone)), int(failed))
@@ -586,13 +828,15 @@ func runComicDownload(ctx context.Context, cancel context.CancelFunc, runner *co
 				return
 			}
 			runner.fail(ctx, store.ComicDownloadStageDownloading,
-				fmt.Sprintf("第 %d 话下载失败：%s", i+1, friendlyComicSourceError(err)))
+				fmt.Sprintf("第 %d 话下载失败：%s（已保留下载进度，可点击「继续下载」续传）", i+1, friendlyComicSourceError(err)))
 			return
 		}
 		donePages += len(ch.Items)
+		doneChapters = i + 1
 		runner.update(true, func(job *store.ComicDownloadJob) {
-			job.DoneChapters = i + 1
+			job.DoneChapters = doneChapters
 			job.DonePages = donePages
+			job.FailedPages = 0
 		})
 		if runner.finishIfCancelled(ctx) {
 			return
@@ -602,13 +846,10 @@ func runComicDownload(ctx context.Context, cancel context.CancelFunc, runner *co
 			job.Stage = store.ComicDownloadStagePacking
 			job.Message = fmt.Sprintf("正在打包 第 %d/%d 话", i+1, len(chapters))
 		})
-		chapterFileName := fmt.Sprintf("第%0*d话.cbz", width, i+1)
 		chapterTitle := titleRaw
 		if mode == comicDownloadSeries {
 			chapterTitle = fmt.Sprintf("%s 第%0*d话", titleRaw, width, i+1)
 		}
-		chapterFiles[i] = chapterFileName
-		outPath := filepath.Join(outDir, chapterFileName)
 		meta := nowenarchive.ComicInfoWrite{
 			Title:       chapterTitle,
 			Writer:      authorRaw,
@@ -619,7 +860,7 @@ func runComicDownload(ctx context.Context, cancel context.CancelFunc, runner *co
 			PageCount:   len(ch.Items),
 		}
 		if err := buildChapterCBZ(outPath, pageDir, meta); err != nil {
-			runner.fail(ctx, store.ComicDownloadStagePacking, "打包失败："+err.Error())
+			runner.fail(ctx, store.ComicDownloadStagePacking, "打包失败："+err.Error()+"（已保留下载进度，可继续下载）")
 			return
 		}
 		_ = os.RemoveAll(pageDir)
@@ -634,6 +875,9 @@ func runComicDownload(ctx context.Context, cancel context.CancelFunc, runner *co
 		job.Message = "正在写入书库…"
 	})
 	if _, statErr := os.Stat(filepath.Join(root, targetRel)); statErr == nil {
+		runner.update(true, func(job *store.ComicDownloadJob) { job.StagingPath = "" })
+		keepStaging = false
+		_ = os.RemoveAll(staging)
 		runner.finish(store.ComicDownloadStatusSkipped, store.ComicDownloadStageFinished, "目标已存在，已跳过")
 		return
 	}
@@ -644,7 +888,7 @@ func runComicDownload(ctx context.Context, cancel context.CancelFunc, runner *co
 		moveErr = moveFileIntoPlace(filepath.Join(outDir, chapterFiles[0]), singleTarget)
 	}
 	if moveErr != nil {
-		runner.fail(ctx, store.ComicDownloadStageWriting, "写入书库失败："+moveErr.Error())
+		runner.fail(ctx, store.ComicDownloadStageWriting, "写入书库失败："+moveErr.Error()+"（暂存文件已保留，可继续下载）")
 		return
 	}
 	if runner.finishIfCancelled(ctx) {
@@ -688,7 +932,6 @@ func runComicDownload(ctx context.Context, cancel context.CancelFunc, runner *co
 		applyComicDownloadMetadata(comicIDLocal, comicTitle, mutation)
 		createdIDs = append(createdIDs, comicIDLocal)
 	}
-	_ = chapterFiles
 	message := fmt.Sprintf("已下载 %d 话 / %d 页", len(chapters), totalPages)
 	if mode == comicDownloadSingle {
 		message = fmt.Sprintf("已下载 %d 页", totalPages)
@@ -703,7 +946,10 @@ func runComicDownload(ctx context.Context, cancel context.CancelFunc, runner *co
 		job.NewComicID = strings.Join(createdIDs, ",")
 		job.DonePages = totalPages
 		job.DoneChapters = len(chapters)
+		job.StagingPath = ""
 	})
+	keepStaging = false
+	_ = os.RemoveAll(staging)
 	runner.finish(store.ComicDownloadStatusDone, store.ComicDownloadStageFinished, message)
 }
 
@@ -825,11 +1071,172 @@ func makeComicDownloadStaging(root string) (string, error) {
 	cleanRoot := filepath.Clean(root)
 	parent := filepath.Dir(cleanRoot)
 	if parent != "" && parent != cleanRoot {
-		if dir, err := os.MkdirTemp(parent, ".nowen-comic-dl-*"); err == nil {
+		if dir, err := os.MkdirTemp(parent, comicDownloadStagingPrefix+"*"); err == nil {
 			return dir, nil
 		}
 	}
-	return os.MkdirTemp("", "nowen-comic-dl-*")
+	return os.MkdirTemp("", comicDownloadStagingPrefix+"*")
+}
+
+type comicDownloadStagingMeta struct {
+	Source    string `json:"source"`
+	ComicID   string `json:"comicId"`
+	LibraryID string `json:"libraryId"`
+}
+
+// writeComicDownloadStagingMarker 写入暂存目录归属标记，续传前据此校验同一作品/书库。
+func writeComicDownloadStagingMarker(dir, source, comicID, libraryID string) error {
+	data, err := json.Marshal(comicDownloadStagingMeta{Source: source, ComicID: comicID, LibraryID: libraryID})
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(dir, comicDownloadStagingMarker), data, 0o644)
+}
+
+// validComicDownloadStaging 判断暂存目录是否属于该作品且仍在磁盘上。
+func validComicDownloadStaging(dir, source, comicID, libraryID string) bool {
+	dir = strings.TrimSpace(dir)
+	if dir == "" {
+		return false
+	}
+	clean := filepath.Clean(dir)
+	if !strings.HasPrefix(filepath.Base(clean), comicDownloadStagingPrefix) {
+		return false
+	}
+	info, err := os.Stat(clean)
+	if err != nil || !info.IsDir() {
+		return false
+	}
+	data, err := os.ReadFile(filepath.Join(clean, comicDownloadStagingMarker))
+	if err != nil {
+		return false
+	}
+	var marker comicDownloadStagingMeta
+	if json.Unmarshal(data, &marker) != nil {
+		return false
+	}
+	return marker.Source == source && marker.ComicID == comicID && marker.LibraryID == libraryID
+}
+
+// safeRemoveComicDownloadStaging 只清理本模块创建的暂存目录，绝不删除任意路径。
+func safeRemoveComicDownloadStaging(dir string) {
+	dir = strings.TrimSpace(dir)
+	if dir == "" {
+		return
+	}
+	clean := filepath.Clean(dir)
+	if !strings.HasPrefix(filepath.Base(clean), comicDownloadStagingPrefix) {
+		return
+	}
+	_ = os.RemoveAll(clean)
+}
+
+// chapterCBZComplete 校验已打包的话文件是否完整（zip 可读、含 ComicInfo.xml 且页数匹配）。
+func chapterCBZComplete(path string, wantPages int) bool {
+	info, err := os.Stat(path)
+	if err != nil || info.IsDir() || info.Size() == 0 {
+		return false
+	}
+	reader, err := zip.OpenReader(path)
+	if err != nil {
+		return false
+	}
+	defer reader.Close()
+	hasInfo := false
+	pages := 0
+	for _, f := range reader.File {
+		name := strings.ToLower(f.Name)
+		if name == "comicinfo.xml" {
+			hasInfo = true
+			continue
+		}
+		switch {
+		case strings.HasSuffix(name, ".jpg"), strings.HasSuffix(name, ".jpeg"),
+			strings.HasSuffix(name, ".png"), strings.HasSuffix(name, ".webp"),
+			strings.HasSuffix(name, ".gif"):
+			pages++
+		}
+	}
+	return hasInfo && pages == wantPages
+}
+
+// existingChapterPages 扫描话目录内已完整落盘的图片（按 0001.jpg 这类序号前缀识别）。
+func existingChapterPages(pageDir string, pageCount int) map[int]bool {
+	out := make(map[int]bool)
+	entries, err := os.ReadDir(pageDir)
+	if err != nil {
+		return out
+	}
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		name := entry.Name()
+		if strings.HasPrefix(name, ".") || strings.HasSuffix(name, ".part") {
+			continue
+		}
+		dot := strings.IndexByte(name, '.')
+		if dot <= 0 {
+			continue
+		}
+		idx, convErr := strconv.Atoi(name[:dot])
+		if convErr != nil || idx < 1 || idx > pageCount || out[idx-1] {
+			continue
+		}
+		info, infoErr := entry.Info()
+		if infoErr != nil || info.Size() == 0 {
+			continue
+		}
+		if !fileLooksLikeImage(filepath.Join(pageDir, name)) {
+			continue
+		}
+		out[idx-1] = true
+	}
+	return out
+}
+
+func countExistingChapterPages(pageDir string, pageCount int) int {
+	return len(existingChapterPages(pageDir, pageCount))
+}
+
+func fileLooksLikeImage(path string) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	buf := make([]byte, 12)
+	n, _ := io.ReadFull(f, buf)
+	if n <= 0 {
+		return false
+	}
+	buf = buf[:n]
+	if n >= 3 && buf[0] == 0xFF && buf[1] == 0xD8 && buf[2] == 0xFF {
+		return true
+	}
+	if n >= 8 && bytes.Equal(buf[:8], []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'}) {
+		return true
+	}
+	if n >= 12 && string(buf[:4]) == "RIFF" && string(buf[8:12]) == "WEBP" {
+		return true
+	}
+	if n >= 6 && (string(buf[:6]) == "GIF87a" || string(buf[:6]) == "GIF89a") {
+		return true
+	}
+	return false
+}
+
+func removePartFiles(pageDir string) error {
+	entries, err := os.ReadDir(pageDir)
+	if err != nil {
+		return nil
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() && strings.HasSuffix(entry.Name(), ".part") {
+			_ = os.Remove(filepath.Join(pageDir, entry.Name()))
+		}
+	}
+	return nil
 }
 
 // syncLibraryAfterComicDownload 触发书库增量扫描；后台扫描占用时短暂重试。
@@ -896,6 +1303,7 @@ func imageExtFromBytes(data []byte, mediaType string) string {
 }
 
 // downloadChapterPages 并发下载一话的所有页到 pageDir，逐页重试 N 次。
+// 已完整落盘的页会被跳过（断点续传）；新页先写 .part 再 rename，避免半截文件被当成已完成。
 func downloadChapterPages(
 	ctx context.Context,
 	provider comicsource.Provider,
@@ -910,6 +1318,13 @@ func downloadChapterPages(
 	pageCount := len(chapter.Items)
 	if pageCount == 0 {
 		return errors.New("该话没有页")
+	}
+	existing := existingChapterPages(pageDir, pageCount)
+	if len(existing) > 0 {
+		atomic.AddInt64(doneCounter, int64(len(existing)))
+		if onProgress != nil {
+			onProgress(0)
+		}
 	}
 	jobs := make(chan int)
 	var wg sync.WaitGroup
@@ -937,6 +1352,9 @@ func downloadChapterPages(
 			for pageIndex := range jobs {
 				if chapterCtx.Err() != nil {
 					return
+				}
+				if existing[pageIndex] {
+					continue
 				}
 				item := chapter.Items[pageIndex]
 				var data []byte
@@ -967,8 +1385,15 @@ func downloadChapterPages(
 				}
 				ext := imageExtFromBytes(data, mediaType)
 				name := fmt.Sprintf("%04d%s", pageIndex+1, ext)
-				if err := os.WriteFile(filepath.Join(pageDir, name), data, 0o644); err != nil {
+				target := filepath.Join(pageDir, name)
+				tmp := target + ".part"
+				if err := os.WriteFile(tmp, data, 0o644); err != nil {
 					setErr(fmt.Errorf("第 %d 页写入临时文件失败：%w", pageIndex+1, err))
+					return
+				}
+				if err := os.Rename(tmp, target); err != nil {
+					_ = os.Remove(tmp)
+					setErr(fmt.Errorf("第 %d 页落盘失败：%w", pageIndex+1, err))
 					return
 				}
 				atomic.AddInt64(doneCounter, 1)
@@ -979,6 +1404,9 @@ func downloadChapterPages(
 		}()
 	}
 	for i := 0; i < pageCount; i++ {
+		if existing[i] {
+			continue
+		}
 		select {
 		case <-chapterCtx.Done():
 			close(jobs)

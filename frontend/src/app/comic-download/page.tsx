@@ -12,6 +12,7 @@ import {
   Loader2,
   RefreshCw,
   Search,
+  Trash2,
   X,
 } from "lucide-react";
 
@@ -21,8 +22,10 @@ import { apiPath } from "@/lib/base-path";
 import { fetchLibraries, type Library } from "@/api/libraries";
 import {
   cancelComicDownload,
+  deleteComicDownload,
   downloadComic,
   fetchComicDownloadJobs,
+  retryComicDownload,
   searchComicSources,
   type ComicDownloadJob,
   type ComicSourceItem,
@@ -90,6 +93,8 @@ export default function ComicDownloadPage() {
   const [jobs, setJobs] = useState<ComicDownloadJob[]>([]);
   const [jobsLoading, setJobsLoading] = useState(true);
   const [cancellingId, setCancellingId] = useState("");
+  const [retryingId, setRetryingId] = useState("");
+  const [deletingId, setDeletingId] = useState("");
 
   const searchAbortRef = useRef<AbortController | null>(null);
   const activeJobIds = useMemo(
@@ -235,13 +240,37 @@ export default function ComicDownloadPage() {
   };
 
   const handleRetryJob = async (job: ComicDownloadJob) => {
+    setRetryingId(job.id);
     try {
-      const { job: next } = await downloadComic(job.source, job.comicId, job.libraryId);
-      toast.success("已重新创建下载任务");
+      const { job: next } = await retryComicDownload(job.id);
+      toast.success(next.donePages > 0 ? "已继续下载（从断点续传）" : "已重新开始下载");
       setJobs((prev) => [next, ...prev.filter((item) => item.id !== next.id)]);
       void loadJobs(true);
     } catch (err) {
-      toast.error((err as { message?: string })?.message || "重新下载失败");
+      toast.error((err as { message?: string })?.message || "继续下载失败");
+    } finally {
+      setRetryingId("");
+    }
+  };
+
+  const handleDeleteJob = async (job: ComicDownloadJob) => {
+    const active = isActiveJob(job);
+    const confirmed = window.confirm(
+      active
+        ? `任务「${job.title || job.comicId}」仍在下载中，删除会先取消任务并清理未完成的临时文件。\n已写入书库的文件不受影响，确定删除？`
+        : `确定删除任务「${job.title || job.comicId}」？\n会同时清理该任务未完成的临时缓存；已写入书库的漫画不受影响。`,
+    );
+    if (!confirmed) return;
+    setDeletingId(job.id);
+    try {
+      await deleteComicDownload(job.id);
+      setJobs((prev) => prev.filter((item) => item.id !== job.id));
+      toast.success("已删除下载任务");
+      void loadJobs(true);
+    } catch (err) {
+      toast.error((err as { message?: string })?.message || "删除任务失败");
+    } finally {
+      setDeletingId("");
     }
   };
 
@@ -527,13 +556,33 @@ export default function ComicDownloadPage() {
                           {(job.status === "failed" || job.status === "cancelled") && (
                             <button
                               type="button"
+                              disabled={retryingId === job.id}
                               onClick={() => void handleRetryJob(job)}
-                              className="inline-flex min-h-8 items-center gap-1 rounded-lg border border-border px-2.5 text-xs text-foreground transition-colors hover:bg-card-hover"
+                              className="inline-flex min-h-8 items-center gap-1 rounded-lg border border-border px-2.5 text-xs text-foreground transition-colors hover:bg-card-hover disabled:opacity-50"
                             >
-                              <RefreshCw className="h-3.5 w-3.5" />
-                              重新下载
+                              {retryingId === job.id ? (
+                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                              ) : (
+                                <RefreshCw className="h-3.5 w-3.5" />
+                              )}
+                              {job.donePages > 0 ? "继续下载" : "重新下载"}
                             </button>
                           )}
+                          <button
+                            type="button"
+                            disabled={deletingId === job.id}
+                            onClick={() => void handleDeleteJob(job)}
+                            title="删除任务（清理未完成的临时缓存）"
+                            aria-label={`删除任务 ${job.title || job.comicId}`}
+                            className="inline-flex min-h-8 items-center gap-1 rounded-lg border border-border px-2.5 text-xs text-muted transition-colors hover:border-red-500/40 hover:text-red-500 disabled:opacity-50"
+                          >
+                            {deletingId === job.id ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            ) : (
+                              <Trash2 className="h-3.5 w-3.5" />
+                            )}
+                            删除
+                          </button>
                         </div>
                       </div>
                       {(active || job.status === "done") && total > 0 && (

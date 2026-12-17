@@ -63,9 +63,14 @@ const (
 
 	jmProbeBatch   = 4 // 每批并发探测几个域名
 	jmChapterFetch = 8 // 展开目录时并发拉几话的页图清单
-	jmMaxChapters  = 400
-	jmMaxPages     = 6000
-	jmDefaultLimit = 200
+
+	jmImageBadTTL      = 2 * time.Minute
+	jmImageAttemptTTL  = 20 * time.Second
+	jmImageTotalBudget = 50 * time.Second
+	jmImageBatchSize   = 3
+	jmMaxChapters      = 400
+	jmMaxPages         = 6000
+	jmDefaultLimit     = 200
 )
 
 // 内置 API 域名（顺序即优先级，失败自动换下一个）。
@@ -107,6 +112,10 @@ var (
 	jmCurHost   string
 	jmDeadHosts = map[string]time.Time{}
 	jmSeenImage = map[string]bool{}
+
+	// 图床健康记忆：最近成功过的图床优先，短时间失败的图床后置，避免每页都白等坏线路。
+	jmImageGoodOrder []string
+	jmImageDeadUntil = map[string]time.Time{}
 )
 
 // DefaultBaseURLJM 返回禁漫默认 API 基址，供实例创建时兜底。
@@ -1072,61 +1081,225 @@ func (p *jmProvider) Image(ctx context.Context, rawURL, referer string) ([]byte,
 	return buffer.Bytes(), "image/jpeg", nil
 }
 
-// fetchImageBytes 取图床字节；给出的域名不可用时，用同一路径换其它图床再试。
+// fetchImageBytes 取图床字节：按「最近成功图床 → 原地址 → 其它内置图床」分批并发尝试，
+// 失败图床会短暂后置，避免像之前那样只试前 4 个域名、遇到坏线路每页白等 35s×3。
 func (p *jmProvider) fetchImageBytes(ctx context.Context, target string, headers map[string]string) ([]byte, string, error) {
-	candidates := []string{target}
-	if parsed, err := url.Parse(target); err == nil {
-		for _, host := range jmImageHosts() {
-			replaced := *parsed
-			replaced.Scheme = "https"
-			if strings.HasPrefix(host, "http://") {
-				replaced.Scheme = "http"
-			}
-			replaced.Host = strings.TrimPrefix(strings.TrimPrefix(host, "http://"), "https://")
-			candidate := replaced.String()
-			if candidate == target {
-				continue
-			}
-			candidates = append(candidates, candidate)
-			if len(candidates) >= 4 {
-				break
-			}
-		}
+	candidates := jmImageCandidateURLs(target)
+	if len(candidates) == 0 {
+		return nil, "", errors.New("jm: 图片获取失败")
 	}
-	var lastErr error
-	// 图床是同一份文件的多域名镜像，串行试会很慢（每个都可能是几十秒的握手），
-	// 因此并发打，首个成功即返回。
-	downloadCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	type imageOutcome struct {
+	budget, cancelBudget := context.WithTimeout(ctx, jmImageTotalBudget)
+	defer cancelBudget()
+
+	type outcome struct {
 		data      []byte
 		mediaType string
 		host      string
 		err       error
 	}
-	ch := make(chan imageOutcome, len(candidates))
-	for _, candidate := range candidates {
-		go func(raw string) {
-			data, mediaType, err := FetchWithOptions(downloadCtx, raw, headers["Referer"], jmImageMaxBytes, headers, RequestOptions{Timeout: jmTimeout})
-			if err == nil && len(data) == 0 {
-				err = errors.New("jm: 图片为空")
-			}
-			ch <- imageOutcome{data: data, mediaType: mediaType, host: raw, err: err}
-		}(candidate)
-	}
-	for range candidates {
-		result := <-ch
-		if result.err == nil {
-			cancel()
-			p.rememberImageHost(result.host)
-			return result.data, result.mediaType, nil
+	var lastErr error
+	tried := 0
+	for start := 0; start < len(candidates); start += jmImageBatchSize {
+		if budget.Err() != nil {
+			break
 		}
-		lastErr = result.err
+		end := start + jmImageBatchSize
+		if end > len(candidates) {
+			end = len(candidates)
+		}
+		batch := candidates[start:end]
+		batchCtx, cancelBatch := context.WithTimeout(budget, jmImageAttemptTTL)
+		ch := make(chan outcome, len(batch))
+		for _, raw := range batch {
+			host := ""
+			if parsed, parseErr := url.Parse(raw); parseErr == nil {
+				host = strings.ToLower(parsed.Hostname())
+			}
+			go func(rawURL, host string) {
+				data, mediaType, err := FetchWithOptions(batchCtx, rawURL, headers["Referer"], jmImageMaxBytes, headers, RequestOptions{Timeout: jmImageAttemptTTL})
+				if err == nil && len(data) == 0 {
+					err = errors.New("jm: 图片为空")
+				}
+				ch <- outcome{data: data, mediaType: mediaType, host: host, err: err}
+			}(raw, host)
+		}
+		for range batch {
+			result := <-ch
+			tried++
+			if result.err == nil {
+				jmRememberImageHost(result.host)
+				cancelBatch()
+				return result.data, result.mediaType, nil
+			}
+			jmMarkDeadImageHost(result.host)
+			lastErr = result.err
+		}
+		cancelBatch()
+	}
+	if lastErr == nil {
+		lastErr = budget.Err()
 	}
 	if lastErr == nil {
 		lastErr = errors.New("jm: 图片获取失败")
 	}
-	return nil, "", lastErr
+	return nil, "", fmt.Errorf("jm: 图片下载失败（已尝试 %d 个图床线路）: %w", tried, lastErr)
+}
+
+// jmImageCandidateURLs 生成按优先级排列的图床候选：最近成功的图床优先，其次是原地址，
+// 最后是其它内置图床；近期失败过的图床放进兜底组，只有可用组全部失败才会尝试。
+func jmImageCandidateURLs(target string) []string {
+	parsed, err := url.Parse(strings.TrimSpace(target))
+	if err != nil || parsed.Hostname() == "" {
+		return []string{target}
+	}
+	suffix := parsed.EscapedPath()
+	if parsed.RawQuery != "" {
+		suffix += "?" + parsed.RawQuery
+	}
+	targetHost := strings.ToLower(parsed.Hostname())
+
+	jmStateMu.Lock()
+	goods := append([]string(nil), jmImageGoodOrder...)
+	now := time.Now()
+	dead := make(map[string]bool, len(jmImageDeadUntil))
+	for host, until := range jmImageDeadUntil {
+		if until.After(now) {
+			dead[host] = true
+		} else {
+			delete(jmImageDeadUntil, host)
+		}
+	}
+	jmStateMu.Unlock()
+
+	type candidate struct {
+		url  string
+		host string
+	}
+	primary := make([]candidate, 0, len(jmImageGoodOrder)+len(jmImageDomains)+1)
+	fallback := make([]candidate, 0, len(jmImageDomains)+1)
+	seenPrimary := make(map[string]bool)
+	seenFallback := make(map[string]bool)
+
+	add := func(rawURL, host string, deadFallback bool) {
+		host = strings.ToLower(strings.TrimSpace(host))
+		if host == "" {
+			return
+		}
+		if seenPrimary[host] {
+			return
+		}
+		if dead[host] && !deadFallback {
+			if !seenFallback[host] {
+				seenFallback[host] = true
+				fallback = append(fallback, candidate{url: rawURL, host: host})
+			}
+			return
+		}
+		seenPrimary[host] = true
+		primary = append(primary, candidate{url: rawURL, host: host})
+	}
+
+	// 最近成功的图床优先（即使它不在内置列表，也可复用同一路径）。
+	for _, host := range goods {
+		add("https://"+host+suffix, host, false)
+	}
+	// 原始地址本身（保留 scheme/port/query）。
+	if !seenPrimary[targetHost] && !dead[targetHost] {
+		add(target, targetHost, false)
+	} else if dead[targetHost] && !seenFallback[targetHost] {
+		seenFallback[targetHost] = true
+		fallback = append(fallback, candidate{url: target, host: targetHost})
+	}
+	// 内置/配置图床列表。
+	for _, raw := range jmImageHosts() {
+		base := normalizeJMHost(raw)
+		parsedHost, parseErr := url.Parse(base)
+		if parseErr != nil || parsedHost.Hostname() == "" {
+			continue
+		}
+		host := strings.ToLower(parsedHost.Hostname())
+		if seenPrimary[host] {
+			continue
+		}
+		if !dead[host] {
+			add(strings.TrimRight(base, "/")+suffix, host, false)
+			continue
+		}
+		if !seenFallback[host] {
+			seenFallback[host] = true
+			fallback = append(fallback, candidate{url: strings.TrimRight(base, "/") + suffix, host: host})
+		}
+	}
+
+	out := make([]string, 0, len(primary)+len(fallback))
+	for _, c := range primary {
+		out = append(out, c.url)
+	}
+	for _, c := range fallback {
+		out = append(out, c.url)
+	}
+	if len(out) == 0 {
+		out = append(out, target)
+	}
+	return out
+}
+
+// jmRememberImageHost 记录可用图床：后续页优先走它，并把对应主机加入白名单。
+func jmRememberImageHost(rawHost string) {
+	host := strings.ToLower(strings.TrimSpace(rawHost))
+	if host == "" {
+		return
+	}
+	if parsed, err := url.Parse(host); err == nil && parsed.Hostname() != "" {
+		host = strings.ToLower(parsed.Hostname())
+	}
+	jmStateMu.Lock()
+	defer jmStateMu.Unlock()
+	jmSeenImage[host] = true
+	delete(jmImageDeadUntil, host)
+	next := make([]string, 0, len(jmImageGoodOrder)+1)
+	next = append(next, host)
+	for _, existing := range jmImageGoodOrder {
+		if existing != host {
+			next = append(next, existing)
+		}
+	}
+	if len(next) > 8 {
+		next = next[:8]
+	}
+	jmImageGoodOrder = next
+}
+
+// jmMarkDeadImageHost 把一个刚失败的图床短暂后置，避免后续页重复踩坑。
+func jmMarkDeadImageHost(rawHost string) {
+	host := strings.ToLower(strings.TrimSpace(rawHost))
+	if host == "" {
+		return
+	}
+	if parsed, err := url.Parse(host); err == nil && parsed.Hostname() != "" {
+		host = strings.ToLower(parsed.Hostname())
+	}
+	jmStateMu.Lock()
+	jmImageDeadUntil[host] = time.Now().Add(jmImageBadTTL)
+	jmStateMu.Unlock()
+}
+
+// jmPreferredImageBase 返回当前优先使用的图床基址（最近成功 > /setting 返回 > 内置第一项）。
+func jmPreferredImageBase() string {
+	hosts := jmImageHosts()
+	if config.GetJMImageOverride() == "" {
+		jmStateMu.Lock()
+		if len(jmImageGoodOrder) > 0 {
+			good := jmImageGoodOrder[0]
+			jmStateMu.Unlock()
+			return "https://" + good
+		}
+		jmStateMu.Unlock()
+	}
+	if len(hosts) > 0 {
+		return hosts[0]
+	}
+	return "https://cdn-msp.jmdanjonproxy.vip"
 }
 
 // ValidateImageHost 只放行禁漫图床路径，避免图片代理被当成开放代理。
@@ -1157,13 +1330,9 @@ func (p *jmProvider) ValidateImageHost(rawURL string) bool {
 }
 
 func (p *jmProvider) rememberImageHost(rawURL string) {
-	parsed, err := url.Parse(rawURL)
-	if err != nil || parsed.Hostname() == "" {
-		return
+	if parsed, err := url.Parse(rawURL); err == nil && parsed.Hostname() != "" {
+		jmRememberImageHost(parsed.Hostname())
 	}
-	jmStateMu.Lock()
-	jmSeenImage[strings.ToLower(parsed.Hostname())] = true
-	jmStateMu.Unlock()
 }
 
 // scrambleID 取章节的混淆阈值，按章节缓存。
@@ -1397,11 +1566,7 @@ func jmParsePagePath(path string) (chapterID, fileName string, ok bool) {
 }
 
 func jmPageURL(chapterID, fileName string) string {
-	hosts := jmImageHosts()
-	base := "https://cdn-msp.jmdanjonproxy.vip"
-	if len(hosts) > 0 {
-		base = hosts[0]
-	}
+	base := jmPreferredImageBase()
 	base = strings.TrimRight(base, "/")
 	base = strings.TrimPrefix(strings.TrimPrefix(base, "http://"), "https://")
 	return "https://" + base + "/media/photos/" + chapterID + "/" + fileName
@@ -1412,11 +1577,7 @@ func jmCoverURL(albumID string) string {
 	if id == "" {
 		return ""
 	}
-	hosts := jmImageHosts()
-	base := "https://cdn-msp.jmdanjonproxy.vip"
-	if len(hosts) > 0 {
-		base = hosts[0]
-	}
+	base := jmPreferredImageBase()
 	base = strings.TrimRight(base, "/")
 	base = strings.TrimPrefix(strings.TrimPrefix(base, "http://"), "https://")
 	return "https://" + base + "/media/albums/" + id + ".jpg"

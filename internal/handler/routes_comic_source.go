@@ -19,5 +19,7 @@ func registerComicSourceRoutes(api *gin.RouterGroup) {
 		group.GET("/jobs", handler.Jobs)
 		group.GET("/jobs/:id", handler.Job)
 		group.POST("/jobs/:id/cancel", handler.CancelJob)
+		group.POST("/jobs/:id/retry", handler.RetryJob)
+		group.DELETE("/jobs/:id", handler.DeleteJob)
 	}
 }

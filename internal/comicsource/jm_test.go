@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"image"
 	"image/color"
+	"strings"
 	"testing"
+	"time"
 )
 
 func TestJMNormalizeIDForPIDSearch(t *testing.T) {
@@ -65,5 +67,56 @@ func TestJMRawTextJoinsAuthorArray(t *testing.T) {
 	}
 	if got := jmRawTextList(json.RawMessage(`["A"," ","B"]`)); len(got) != 2 || got[0] != "A" || got[1] != "B" {
 		t.Fatalf("jmRawTextList(array) = %#v", got)
+	}
+}
+
+func TestJMImageCandidateOrderPrefersHealthyHosts(t *testing.T) {
+	jmStateMu.Lock()
+	oldGood := append([]string(nil), jmImageGoodOrder...)
+	oldDead := make(map[string]time.Time, len(jmImageDeadUntil))
+	for k, v := range jmImageDeadUntil {
+		oldDead[k] = v
+	}
+	oldSeen := make(map[string]bool, len(jmSeenImage))
+	for k, v := range jmSeenImage {
+		oldSeen[k] = v
+	}
+	jmImageGoodOrder = nil
+	jmImageDeadUntil = map[string]time.Time{}
+	jmSeenImage = map[string]bool{}
+	jmStateMu.Unlock()
+	t.Cleanup(func() {
+		jmStateMu.Lock()
+		jmImageGoodOrder = oldGood
+		jmImageDeadUntil = oldDead
+		jmSeenImage = oldSeen
+		jmStateMu.Unlock()
+	})
+
+	jmRememberImageHost("cdn-msp3.jmapinodeudzn.net")
+	jmMarkDeadImageHost("cdn-msp.jmdanjonproxy.vip")
+	target := "https://cdn-msp.jmdanjonproxy.vip/media/photos/123/00001.webp"
+	candidates := jmImageCandidateURLs(target)
+	if len(candidates) < 3 {
+		t.Fatalf("expected multiple candidates, got %v", candidates)
+	}
+	wantFirst := "https://cdn-msp3.jmapinodeudzn.net/media/photos/123/00001.webp"
+	if candidates[0] != wantFirst {
+		t.Fatalf("first candidate = %q, want healthy host %q", candidates[0], wantFirst)
+	}
+	// 死亡主机应被后置，不能出现在健康候选之前。
+	deadIndex := -1
+	for i, raw := range candidates {
+		if strings.Contains(raw, "cdn-msp.jmdanjonproxy.vip") {
+			deadIndex = i
+		}
+	}
+	if deadIndex >= 0 && deadIndex < len(candidates)-1 {
+		// 允许在兜底组最前面，但必须在其它健康内置图床之后。
+		for i := 1; i < deadIndex; i++ {
+			if strings.Contains(candidates[i], "jmdanjonproxy.vip") {
+				t.Fatalf("dead host appeared before healthy candidate: %v", candidates)
+			}
+		}
 	}
 }

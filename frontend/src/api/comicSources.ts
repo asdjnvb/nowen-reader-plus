@@ -81,3 +81,17 @@ export async function cancelComicDownload(jobId: string): Promise<{ cancelled: b
     `/api/comic-sources/jobs/${encodeURIComponent(jobId)}/cancel`,
   );
 }
+
+/** 继续下载失败/已取消的任务（服务端有暂存页时断点续传）。 */
+export async function retryComicDownload(jobId: string): Promise<{ job: ComicDownloadJob }> {
+  return apiClient.post<{ job: ComicDownloadJob }>(
+    `/api/comic-sources/jobs/${encodeURIComponent(jobId)}/retry`,
+  );
+}
+
+/** 删除任务记录并清理暂存文件；不会删除已写入书库的漫画。 */
+export async function deleteComicDownload(jobId: string): Promise<{ deleted: boolean }> {
+  return apiClient.delete<{ deleted: boolean }>(
+    `/api/comic-sources/jobs/${encodeURIComponent(jobId)}`,
+  );
+}
