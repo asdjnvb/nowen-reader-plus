@@ -251,7 +251,7 @@ func bikaCall(ctx context.Context, host, method, path string, body []byte, token
 		reader = bytes.NewReader(body)
 	}
 	target := strings.TrimRight(host, "/") + "/" + path
-	if err := checkPublicHost(target, netproxy.UsesProxy(netproxy.ScopeSource, hostOf(target))); err != nil {
+	if err := checkPublicHost(target, netproxy.UsesProxy(netproxy.ScopeMetadata, hostOf(target))); err != nil {
 		return 0, nil, err
 	}
 	req, err := http.NewRequestWithContext(ctx, method, target, reader)
@@ -261,7 +261,7 @@ func bikaCall(ctx context.Context, host, method, path string, body []byte, token
 	for name, value := range bikaHeaders(path, method, token) {
 		req.Header.Set(name, value)
 	}
-	client := &http.Client{Timeout: bikaHostTimeout(host), Transport: netproxy.Transport(netproxy.ScopeSource)}
+	client := &http.Client{Timeout: bikaHostTimeout(host), Transport: netproxy.Transport(netproxy.ScopeMetadata)}
 	resp, err := client.Do(req)
 	if err != nil {
 		return 0, nil, err
@@ -766,7 +766,10 @@ func (p *bikaProvider) Content(ctx context.Context, bookRef, itemRef string) (*C
 // 因此候选顺序为「解包后的镜像 → 直接镜像 → 原始地址」，并给图片单独的
 // 长超时与一轮重试：首轮超时往往已经把回源打热，第二轮能秒回。
 func (p *bikaProvider) Image(ctx context.Context, rawURL, referer string) ([]byte, string, error) {
-	target := strings.TrimSpace(rawURL)
+	target, err := resolveBikaImageTarget(rawURL)
+	if err != nil {
+		return nil, "", err
+	}
 	if target == "" {
 		return nil, "", errors.New("bika: 图片地址为空")
 	}
@@ -948,6 +951,20 @@ func (p *bikaProvider) imageURL(image bikaImage) string {
 // ============================================================
 
 const bikaRefPrefix = "bika:"
+
+// resolveBikaImageTarget 同时兼容 Manifest 的不透明页引用（bika:<base64(url)>）
+// 与封面/调试直接传入的原始 URL；下载器传的是 ManifestItem.Ref。
+func resolveBikaImageTarget(raw string) (string, error) {
+	target := strings.TrimSpace(raw)
+	if strings.HasPrefix(target, bikaRefPrefix) {
+		decoded, err := decodeBikaPageRef(target)
+		if err != nil {
+			return "", err
+		}
+		return strings.TrimSpace(decoded), nil
+	}
+	return target, nil
+}
 
 func encodeBikaPageRef(imageURL string) string {
 	return bikaRefPrefix + base64.RawURLEncoding.EncodeToString([]byte(imageURL))

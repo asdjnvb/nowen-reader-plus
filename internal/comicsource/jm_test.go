@@ -1,6 +1,7 @@
 package comicsource
 
 import (
+	"encoding/json"
 	"image"
 	"image/color"
 	"testing"
@@ -52,5 +53,17 @@ func TestJMDescrambleTerminalSegmentsRestore(t *testing.T) {
 				t.Fatalf("pixel (%d,%d) not restored: got %v want %v", x, y, twice.At(x, y), src.At(x, y))
 			}
 		}
+	}
+}
+
+func TestJMRawTextJoinsAuthorArray(t *testing.T) {
+	if got := jmRawText(json.RawMessage(`["作者A","作者B"]`)); got != "作者A, 作者B" {
+		t.Fatalf("jmRawText(array) = %q", got)
+	}
+	if got := jmRawText(json.RawMessage(`"单作者"`)); got != "单作者" {
+		t.Fatalf("jmRawText(string) = %q", got)
+	}
+	if got := jmRawTextList(json.RawMessage(`["A"," ","B"]`)); len(got) != 2 || got[0] != "A" || got[1] != "B" {
+		t.Fatalf("jmRawTextList(array) = %#v", got)
 	}
 }

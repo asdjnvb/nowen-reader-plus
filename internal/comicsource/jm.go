@@ -206,7 +206,7 @@ func jmDecrypt(ts, encoded string) ([]byte, error) {
 
 func jmTransport() *http.Transport {
 	return &http.Transport{
-		Proxy: netproxy.ProxyFunc(netproxy.ScopeSource),
+		Proxy: netproxy.ProxyFunc(netproxy.ScopeMetadata),
 		DialContext: (&net.Dialer{
 			Timeout:   jmDialTimeout,
 			KeepAlive: 30 * time.Second,
@@ -222,7 +222,7 @@ func jmDo(ctx context.Context, host, path string, params url.Values, ts, cookie 
 	if len(params) > 0 {
 		target += "?" + params.Encode()
 	}
-	if err := checkPublicHost(target, netproxy.UsesProxy(netproxy.ScopeSource, hostOf(target))); err != nil {
+	if err := checkPublicHost(target, netproxy.UsesProxy(netproxy.ScopeMetadata, hostOf(target))); err != nil {
 		return 0, nil, nil, err
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
@@ -688,6 +688,16 @@ func jmRawText(raw json.RawMessage) string {
 	if err := json.Unmarshal(raw, &text); err == nil {
 		return strings.TrimSpace(text)
 	}
+	var list []string
+	if err := json.Unmarshal(raw, &list); err == nil {
+		parts := make([]string, 0, len(list))
+		for _, item := range list {
+			if trimmed := strings.TrimSpace(item); trimmed != "" {
+				parts = append(parts, trimmed)
+			}
+		}
+		return strings.Join(parts, ", ")
+	}
 	var number json.Number
 	if err := json.Unmarshal(raw, &number); err == nil {
 		return number.String()
@@ -701,7 +711,13 @@ func jmRawTextList(raw json.RawMessage) []string {
 	}
 	var list []string
 	if err := json.Unmarshal(raw, &list); err == nil {
-		return list
+		out := make([]string, 0, len(list))
+		for _, item := range list {
+			if trimmed := strings.TrimSpace(item); trimmed != "" {
+				out = append(out, trimmed)
+			}
+		}
+		return out
 	}
 	if text := jmRawText(raw); text != "" {
 		return []string{text}
@@ -774,10 +790,14 @@ func (p *jmProvider) Search(ctx context.Context, query string, page int) ([]Book
 		if id == "" || title == "" {
 			continue
 		}
+		author := strings.Join(jmRawTextList(item.Author), ", ")
+		if author == "" {
+			author = jmRawText(item.Author)
+		}
 		book := Book{
 			ID:          id,
 			Title:       title,
-			Author:      jmRawText(item.Author),
+			Author:      author,
 			Description: strings.TrimSpace(item.Description),
 			CoverURL:    jmCoverURL(id),
 			Type:        "comic",
@@ -804,6 +824,9 @@ func (p *jmProvider) Detail(ctx context.Context, ref string) (*Book, error) {
 		return nil, err
 	}
 	author := strings.Join(jmRawTextList(album.Authors), ", ")
+	if author == "" {
+		author = strings.Join(jmRawTextList(album.Author), ", ")
+	}
 	if author == "" {
 		author = jmRawText(album.Author)
 	}
@@ -998,7 +1021,10 @@ func (p *jmProvider) Content(ctx context.Context, bookRef, itemRef string) (*Con
 // 直接给前端会看到错位的画面，因此这里解码 → 重排 → 重新编码为 JPEG。
 // 封面（/media/albums/xxx.jpg）不参与混淆，原样返回。
 func (p *jmProvider) Image(ctx context.Context, rawURL, referer string) ([]byte, string, error) {
-	target := strings.TrimSpace(rawURL)
+	target, err := resolveJMImageTarget(rawURL)
+	if err != nil {
+		return nil, "", err
+	}
 	if target == "" {
 		return nil, "", errors.New("jm: 图片地址为空")
 	}
@@ -1320,6 +1346,20 @@ func jmImageNeedsDescramble(data []byte) bool {
 // ============================================================
 
 const jmRefPrefix = "jm:"
+
+// resolveJMImageTarget 同时兼容 Manifest 的不透明页引用（jm:<base64(url)>）
+// 与封面/调试直接传入的原始 URL；下载器传的是 ManifestItem.Ref。
+func resolveJMImageTarget(raw string) (string, error) {
+	target := strings.TrimSpace(raw)
+	if strings.HasPrefix(target, jmRefPrefix) {
+		decoded, err := decodeJMPageRef(target)
+		if err != nil {
+			return "", err
+		}
+		return strings.TrimSpace(decoded), nil
+	}
+	return target, nil
+}
 
 func encodeJMPageRef(imageURL string) string {
 	return jmRefPrefix + base64.RawURLEncoding.EncodeToString([]byte(imageURL))
