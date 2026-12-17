@@ -3,7 +3,7 @@
 import { useEffect, useState, useRef, useCallback } from "react";
 import Link from "next/link";
 import { useLocation } from "react-router-dom";
-import { LayoutDashboard, BookMarked, Settings, Layers, Tag, Heart, Globe2, Compass } from "lucide-react";
+import { LayoutDashboard, BookMarked, Settings, Layers, Tag, Heart, Globe2, Compass, Download } from "lucide-react";
 import { useTranslation, useLocale } from "@/lib/i18n";
 import { useAuth } from "@/lib/auth-context";
 
@@ -63,6 +63,12 @@ export default function MobileBottomNav() {
       icon: Globe2,
       label: "书源",
       active: pathname === "/sources",
+    },
+    {
+      href: "/comic-download",
+      icon: Download,
+      label: "漫画下载",
+      active: pathname === "/comic-download",
     },
     {
       href: "/discover",

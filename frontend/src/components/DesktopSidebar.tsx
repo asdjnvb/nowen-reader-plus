@@ -13,6 +13,7 @@ import {
   Globe,
   Globe2,
   Wrench,
+  Download,
 } from "lucide-react";
 import { useAuth } from "@/lib/auth-context";
 import { useSiteSettings } from "@/hooks/useSiteSettings";
@@ -54,6 +55,7 @@ export default function DesktopSidebar() {
     { href: "/favorites", icon: Heart, label: "收藏" },
     { href: "/collections", icon: Layers, label: "合集", adminOnly: true },
     { href: "/sources", icon: Globe2, label: "在线书源" },
+    { href: "/comic-download", icon: Download, label: "漫画下载" },
     { href: "/recommendations", icon: Globe, label: "推荐" },
     // 阅读历史与阅读统计已合并为一个入口，页面内用标签切换
     { href: "/history", icon: Clock, label: "阅读记录" },

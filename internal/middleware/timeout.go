@@ -51,6 +51,7 @@ func isLongRunningPath(path string) bool {
 		"/api/comics/batch",
 		"/api/metadata/batch",
 		"/api/metadata/scan",
+		"/api/comic-sources",
 	}
 	for _, prefix := range longRunningPrefixes {
 		if len(path) >= len(prefix) && path[:len(prefix)] == prefix {

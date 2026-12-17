@@ -1532,3 +1532,27 @@ PUT /api/admin/user-groups/:id/library-access
 ```
 
 拒绝条件（返回 400 与中文原因）：Calibre 布局书库、书库已锁定、书库目录不可访问、非法 virtualId、不支持的格式。`Library` 校验失败返回 404/403。
+
+
+## ⬇️ 内置漫画源下载（哔咔 / 禁漫，feat/comic-download）
+
+与 `/api/sources`（Legado 在线书源）完全独立的搜索与下载接口；不共享书源搜索框、不新增书源实例、不支持在线阅读。全部接口要求登录（Cookie `nowen_session`），并复用「元数据与翻译」里的刮削代理配置（`netproxy.ScopeMetadata`）。
+
+| 方法 | 路径 | 说明 |
+|:---|:---|:---|
+| GET | `/api/comic-sources/search?q=&source=all\|bika\|jm&page=1` | 独立搜索；`source=all` 并行搜哔咔与禁漫，`errors` 按源返回失败原因；禁漫支持直接输入 PID（`123456` / `JM123456` / `#123456` / album 链接） |
+| GET | `/api/comic-sources/detail?source=&id=` | 单本详情（含作者/简介/分类/标签/话数/页数） |
+| GET | `/api/comic-sources/image?ref=<base64url>` | 代取封面/页图（经代理、主机白名单与 SSRF 校验）；搜索结果里的 `cover` 已拼好该地址 |
+| POST | `/api/comic-sources/download` | body `{"source":"bika\|jm","id":"作品ID","libraryId":"书库ID"}`；需对目标书库有 manage 权限 |
+| GET | `/api/comic-sources/jobs?limit=50` | 下载任务列表（内存实时快照覆盖进行中条目） |
+| GET | `/api/comic-sources/jobs/:id` | 单个任务进度 |
+| POST | `/api/comic-sources/jobs/:id/cancel` | 取消排队/运行中的任务 |
+
+### 下载规则
+
+- 仅允许 **漫画类型、标准布局、未锁定、已启用** 的书库；下载前校验书库目录可访问。
+- 命名：单话作品为 `[作者] 书名.cbz`；多话作品拆成多个 CBZ 放进 `[作者] 书名/` 目录（`第01话.cbz`、`第02话.cbz`…），由书库自动识别为系列。
+- 同名目标已存在时直接跳过（`status=skipped`），不发起目录/页图请求。
+- 每话 CBZ 首个条目为 `ComicInfo.xml`（Title / Writer / Publisher / Summary / LanguageISO / Genre / PageCount），入库后再显式补作者/简介/类型标签/元数据来源（`bika_download` / `jm_download`）。
+- staging 建在书库根目录同级（同卷原子 rename），不把半成品写进书库；服务重启时遗留的 `queued/running` 任务会标记为 `failed`。
+- 源站请求全部走站点代理（未配置时按环境变量/直连回退）；源站响应慢，`/api/comic-sources` 前缀已从全局 30s 请求超时中放行，前端搜索超时 120s。
