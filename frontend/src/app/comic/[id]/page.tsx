@@ -17,6 +17,7 @@ import {
   removeComicCategory,
   clearAllComicCategories,
   updateComicMetadata,
+  renameComicFile,
   ApiCategory,
 } from "@/hooks/useComics";
 import type { ComicMetadataUpdate } from "@/hooks/useComics";
@@ -93,6 +94,20 @@ import {
   saveAlternativesCache,
   shouldEnrichChapters,
 } from "@/lib/source-alternatives-cache";
+
+// 把相对路径拆成 目录 / 文件名主体 / 扩展名；图片文件夹漫画以 "/" 结尾，整体作为文件夹名。
+function splitComicFileName(relPath: string) {
+  const rel = (relPath || "").replace(/\\/g, "/");
+  const isFolder = rel.endsWith("/");
+  const clean = rel.replace(/\/+$/, "");
+  const slash = clean.lastIndexOf("/");
+  const dir = slash >= 0 ? clean.slice(0, slash) : "";
+  const base = slash >= 0 ? clean.slice(slash + 1) : clean;
+  const dot = isFolder ? -1 : base.lastIndexOf(".");
+  const stem = dot > 0 ? base.slice(0, dot) : base;
+  const ext = dot > 0 ? base.slice(dot) : "";
+  return { rel, isFolder, dir, base, stem, ext };
+}
 
 export default function ComicDetailPage() {
   const params = useParams();
@@ -415,6 +430,8 @@ export default function ComicDetailPage() {
   const [metaForm, setMetaForm] = useState<ComicMetadataUpdate>({});
   const [metaSaving, setMetaSaving] = useState(false);
   const [writeBackToFile, setWriteBackToFile] = useState(false);
+  // 元数据编辑表单里的「文件名」（文件漫画只编辑主体名、扩展名固定；图片文件夹漫画编辑整个文件夹名）
+  const [metaFileName, setMetaFileName] = useState("");
 
   // Auto-init categories on first load
   useEffect(() => {
@@ -466,6 +483,7 @@ export default function ComicDetailPage() {
         language: comic.language || "",
         genre: comic.genre || "",
       });
+      setMetaFileName(splitComicFileName(comic.relativePath || comic.filename || "").stem);
       setGenreDraft("");
       setEditingMetadata(true);
     }
@@ -503,8 +521,23 @@ export default function ComicDetailPage() {
     return name.endsWith(".zip") || name.endsWith(".cbz") || name.endsWith(".epub");
   }, [comic?.filename]);
 
-  // 保存元数据（未回车提交的类型草稿会一并保存）
+  // 当前磁盘文件信息（用于元数据表单里的「文件名」编辑）
+  const fileInfo = useMemo(
+    () => splitComicFileName(comic?.relativePath || comic?.filename || ""),
+    [comic?.relativePath, comic?.filename]
+  );
+
+  // 保存元数据（未回车提交的类型草稿会一并保存）；文件名有改动时同时改名文件
   const handleSaveMetadata = useCallback(async () => {
+    // 文件名校验（在线书源没有本地文件，不参与改名）
+    const trimmedName = metaFileName.trim();
+    if (!isOnline && trimmedName === "") {
+      toast.error("文件名不能为空");
+      return;
+    }
+    const nextFileName = fileInfo.isFolder ? trimmedName : `${trimmedName}${fileInfo.ext}`;
+    const renameRequested = !isOnline && nextFileName !== fileInfo.base;
+
     let form = metaForm;
     const pending = genreDraft.split(/[,，]/).map((g) => g.trim()).filter(Boolean);
     if (pending.length > 0) {
@@ -519,28 +552,53 @@ export default function ComicDetailPage() {
     setMetaSaving(true);
     try {
       const ok = await updateComicMetadata(comicId, form);
-      if (ok) {
-        if (writeBackToFile && canWriteBack) {
-          try {
-            const res = await fetch(apiPath(`/api/comics/${comicId}/metadata/write-back`), { method: "POST" });
-            const data = await res.json().catch(() => ({}));
-            if (res.ok) {
-              toast.success(`已写入原文件${data?.file ? `：${data.file}` : ""}`);
-            } else {
-              toast.error(data?.error || "写入原文件失败");
-            }
-          } catch {
-            toast.error("写入原文件失败");
-          }
+      if (!ok) return;
+
+      // 修改文件名：只改文件名（不改目录），改名后漫画 ID 会变化
+      let currentId = comicId;
+      let renamedTo = "";
+      if (renameRequested) {
+        try {
+          const renamed = await renameComicFile(comicId, nextFileName);
+          currentId = renamed.id || comicId;
+          renamedTo = renamed.filename || nextFileName;
+          invalidateComicsCache();
+        } catch (e: unknown) {
+          toast.error((e as { message?: string })?.message || "修改文件名失败");
+          refetch();
+          return;
         }
-        setWriteBackToFile(false);
+      }
+
+      if (writeBackToFile && canWriteBack) {
+        try {
+          const res = await fetch(apiPath(`/api/comics/${currentId}/metadata/write-back`), { method: "POST" });
+          const data = await res.json().catch(() => ({}));
+          if (res.ok) {
+            toast.success(`已写入原文件${data?.file ? `：${data.file}` : ""}`);
+          } else {
+            toast.error(data?.error || "写入原文件失败");
+          }
+        } catch {
+          toast.error("写入原文件失败");
+        }
+      }
+      setWriteBackToFile(false);
+      setEditingMetadata(false);
+      if (renamedTo) {
+        toast.success(`已重命名为 ${renamedTo.replace(/\/+$/, "").split("/").pop()}`);
+        if (currentId !== comicId) {
+          router.replace(`/comic/${encodeURIComponent(currentId)}`);
+        } else {
+          refetch();
+        }
+      } else {
         refetch();
-        setEditingMetadata(false);
       }
     } finally {
       setMetaSaving(false);
     }
-  }, [canWriteBack, comicId, genreDraft, genreTokens, metaForm, refetch, toast, writeBackToFile]);
+  }, [canWriteBack, comicId, fileInfo, genreDraft, genreTokens, isOnline, metaFileName, metaForm, refetch, router, toast, writeBackToFile]);
 
   const handleToggleFavorite = useCallback(async () => {
     try {
@@ -1482,6 +1540,34 @@ export default function ComicDetailPage() {
                     <label className="mb-1 block text-xs text-muted">{t.metadata?.description || "Description"}</label>
                     <textarea value={metaForm.description || ""} onChange={(e) => setMetaForm({ ...metaForm, description: e.target.value })} rows={4} className="w-full resize-none rounded-lg bg-background px-3 py-1.5 text-sm text-foreground outline-none ring-1 ring-border/60 focus:ring-accent/50" />
                   </div>
+                  {/* 修改文件名：只改磁盘文件名（不改目录），随「保存」一起生效 */}
+                  {!isOnline && (
+                    <div className="rounded-lg border border-border/40 bg-background/40 px-3 py-2.5">
+                      <label htmlFor="meta-file-name" className="mb-2 block text-[11px] font-medium uppercase tracking-wider text-muted">文件名</label>
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          id="meta-file-name"
+                          type="text"
+                          value={metaFileName}
+                          onChange={(e) => setMetaFileName(e.target.value)}
+                          onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); handleSaveMetadata(); } }}
+                          disabled={metaSaving}
+                          spellCheck={false}
+                          className="min-w-0 flex-1 rounded-lg bg-background px-3 py-1.5 text-sm text-foreground outline-none ring-1 ring-border/60 focus:ring-accent/50 disabled:opacity-50"
+                        />
+                        {!fileInfo.isFolder && fileInfo.ext && (
+                          <span className="shrink-0 rounded bg-card px-2 py-1.5 text-xs text-muted ring-1 ring-border/40">{fileInfo.ext}</span>
+                        )}
+                      </div>
+                      {fileInfo.dir && (
+                        <p className="mt-1.5 truncate text-[11px] text-muted/70" title={fileInfo.rel}>所在目录：{fileInfo.dir}/</p>
+                      )}
+                      <p className="mt-1 text-[11px] text-muted/70">
+                        {fileInfo.isFolder ? "将重命名图片文件夹（目录位置不变）。" : "仅修改磁盘文件名，不改目录，扩展名保持不变。"}
+                        改名后原记录保留（阅读进度、书签、标签、分享均不丢失）。
+                      </p>
+                    </div>
+                  )}
                   {/* 只读：文件与系统信息，仅在编辑态展示，只读页面不变 */}
                   <div className="rounded-lg border border-border/40 bg-background/40 px-3 py-2.5">
                     <p className="mb-2 text-[11px] font-medium uppercase tracking-wider text-muted">文件信息</p>

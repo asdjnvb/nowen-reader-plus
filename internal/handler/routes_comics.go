@@ -95,6 +95,8 @@ func registerComicRoutes(api *gin.RouterGroup) {
 		comicByIDWrite.PUT("/metadata", comic.UpdateMetadata)
 		// 把元数据反向写入原文件（zip/cbz 的 ComicInfo.xml、epub 的 OPF）
 		comicByIDWrite.POST("/metadata/write-back", comic.WriteMetadataBack)
+		// 修改磁盘文件名（仅文件名，不含目录；迁移数据库身份，保留进度/书签/分享等）
+		comicByIDWrite.POST("/rename-file", comic.RenameFile)
 		comicByIDWrite.PUT("/chapter-rule", chapterRules.SetComicRule)
 
 		// Edition group binding & splitting

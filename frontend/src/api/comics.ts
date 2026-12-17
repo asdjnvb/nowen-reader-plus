@@ -387,6 +387,28 @@ export async function updateComicMetadata(
   }
 }
 
+export interface RenameComicFileResult {
+  success?: boolean;
+  /** 改名后的新漫画 ID（ID 由相对路径推导，改名后会变化） */
+  id: string;
+  oldId: string;
+  filename: string;
+  relativePath: string;
+  isFolder: boolean;
+}
+
+/**
+ * 修改本地文件的文件名（仅文件名，不含目录；文件须保留原扩展名）。
+ * 改名后漫画 ID 会变化，阅读进度/书签/标签/分享等全部保留。
+ * 失败时抛出 ApiError（含 status / message），由调用方提示。
+ */
+export async function renameComicFile(
+  comicId: string,
+  filename: string
+): Promise<RenameComicFileResult> {
+  return apiClient.post<RenameComicFileResult>(`/api/comics/${comicId}/rename-file`, { filename });
+}
+
 /**
  * 设置漫画/小说的阅读状态
  * @param status - "want" | "reading" | "finished" | "shelved" | "" (清除状态)

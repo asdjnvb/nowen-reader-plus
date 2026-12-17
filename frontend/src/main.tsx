@@ -70,7 +70,8 @@ function SiteTitle() {
       "/scraper": t.scraper?.title || (isEn ? "Scraper" : "元数据刮削"),
       "/tag-manager": t.tagManager?.title || (isEn ? "Tag Manager" : "标签与分类管理"),
       "/logs": t.errorLogs.title,
-      "/comic-download": isEn ? "Comic Download" : "漫画下载",
+      "/sources": isEn ? "Sources" : "书源",
+      "/comic-download": isEn ? "Sources" : "书源",
     };
     const section = routeTitles[pathname];
     document.title = section ? `${section} · ${siteName}` : siteName;

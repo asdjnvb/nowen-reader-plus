@@ -10,6 +10,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Compass,
+  Download,
   Globe2,
   Layers,
   Loader2,
@@ -429,8 +430,23 @@ export default function OnlineSourcesPage() {
 
   return (
     <>
-      <PageHeader title="在线书源" description="一个关键词搜遍所有书源，同一部作品自动合并，可直接换源阅读" />
+      <PageHeader title="书源" description="一个关键词搜遍所有书源，同一部作品自动合并，可直接换源阅读" />
       <PageContent>
+        <div className="mb-5 flex gap-1 rounded-xl border border-border bg-card/60 p-1">
+          <Link
+            href="/sources"
+            aria-current="page"
+            className="inline-flex flex-1 items-center justify-center gap-2 rounded-lg bg-accent px-4 py-2 text-sm text-accent-foreground"
+          >
+            <Globe2 className="h-4 w-4" /> 在线书源
+          </Link>
+          <Link
+            href="/comic-download"
+            className="inline-flex flex-1 items-center justify-center gap-2 rounded-lg px-4 py-2 text-sm text-muted transition hover:text-foreground"
+          >
+            <Download className="h-4 w-4" /> 漫画下载
+          </Link>
+        </div>
         <div className="mb-5 flex flex-wrap items-center gap-3 rounded-xl border border-border bg-card/60 px-4 py-3">
           <span className="text-sm text-muted">
             已启用 <span className="font-semibold text-foreground">{instances.length}</span> 个书源 · 书库中的在线书共{" "}

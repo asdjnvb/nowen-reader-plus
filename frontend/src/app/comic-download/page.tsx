@@ -1,11 +1,13 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import Link from "next/link";
 import {
   AlertTriangle,
   Ban,
   CheckCircle2,
   Download,
+  Globe2,
   FolderOpen,
   Image as ImageIcon,
   Layers,
@@ -279,8 +281,8 @@ export default function ComicDownloadPage() {
   return (
     <>
       <PageHeader
-        title="漫画下载"
-        description="从哔咔 / 禁漫搜索整本漫画并下载到本地书库；独立于在线书源，不共用搜索框"
+        title="书源"
+        description="从哔咔 / 禁漫搜索整本漫画并下载到本地书库"
         icon={Download}
         actions={
           <button
@@ -297,6 +299,21 @@ export default function ComicDownloadPage() {
         }
       />
       <PageContent width="wide">
+        <div className="mb-5 flex gap-1 rounded-xl border border-border bg-card/60 p-1">
+          <Link
+            href="/sources"
+            className="inline-flex flex-1 items-center justify-center gap-2 rounded-lg px-4 py-2 text-sm text-muted transition hover:text-foreground"
+          >
+            <Globe2 className="h-4 w-4" /> 在线书源
+          </Link>
+          <Link
+            href="/comic-download"
+            aria-current="page"
+            className="inline-flex flex-1 items-center justify-center gap-2 rounded-lg bg-accent px-4 py-2 text-sm text-accent-foreground"
+          >
+            <Download className="h-4 w-4" /> 漫画下载
+          </Link>
+        </div>
         <div className="space-y-5">
           {/* 独立搜索框（不与在线书源搜索/聚合混用） */}
           <section className="rounded-xl border border-border bg-card p-4 shadow-[var(--card-shadow)]">
