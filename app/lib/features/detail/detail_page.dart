@@ -11,6 +11,7 @@ import '../../core/session_scope.dart';
 import '../../core/theme.dart';
 import '../../widgets/cover_progress.dart';
 import '../../widgets/more_menu.dart';
+import '../../widgets/move_to_library_dialog.dart';
 import '../../widgets/share_dialog.dart';
 import '../../widgets/ui.dart';
 import 'taxonomy_picker.dart';
@@ -579,8 +580,65 @@ class _DetailPageState extends State<DetailPage> {
         await _exportOriginal();
       case MoreAction.share:
         await _openShare();
+      case MoreAction.moveToLibrary:
+        await _moveToLibrary();
       case MoreAction.refresh:
         await _refreshPage();
+    }
+  }
+
+  /// 转移书库（单本）：拉可写书库、排除源库，确认后转移并跳到新 ID。
+  Future<void> _moveToLibrary() async {
+    final api = _api;
+    if (api == null) return;
+    if (_detail?.canManage != true) {
+      _toast('你没有这本书的管理权限');
+      return;
+    }
+    final brief = _detail?.brief ?? _brief;
+    if (brief == null || brief.isOnline) {
+      _toast('在线书籍不能转移到书库');
+      return;
+    }
+    List<LibraryInfo> libs;
+    try {
+      libs = await api.libraries();
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      _toast('读取书库失败：${e.message}');
+      return;
+    }
+    if (!mounted) return;
+    // 排除源书库、锁定/停用、无管理权限的库
+    final targets = <LibraryRef>[
+      for (final l in libs)
+        if (l.id != brief.libraryId && l.canManage && !l.locked && l.enabled)
+          LibraryRef(id: l.id, name: l.name, typeLabel: l.typeLabel),
+    ];
+    if (targets.isEmpty) {
+      _toast('没有可转移到的书库');
+      return;
+    }
+    final choice = await showMoveToLibraryDialog(
+      context,
+      title: '转移书库',
+      libraries: targets,
+      count: 1,
+    );
+    if (choice == null || !mounted) return;
+    try {
+      final result = await api.moveComicToLibrary(
+        widget.comicId,
+        choice.libraryId,
+        conflictStrategy: choice.conflictStrategy,
+      );
+      if (!mounted) return;
+      _toast('已转移到「${choice.libraryName}」');
+      // ID 变了，跳到新 ID 的详情页，避免旧 ID 已失效
+      context.go('/comic/${Uri.encodeComponent(result.id)}');
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      _toast(e.isUnauthorized ? '登录已过期，请重新登录' : '转移失败：${e.message}');
     }
   }
 

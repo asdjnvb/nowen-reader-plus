@@ -12,6 +12,7 @@ import '../../core/ui_prefs.dart';
 import '../../widgets/comic_row.dart';
 import '../../widgets/comic_tile.dart';
 import '../../widgets/popover.dart';
+import 'comic_download_view.dart';
 import 'online_search_view.dart';
 import '../../widgets/ui.dart';
 
@@ -45,6 +46,12 @@ class _LibrarySearchPageState extends State<LibrarySearchPage> {
   /// 原型 P4 / P5 的「本地 / 在线」分段。在线走 [OnlineSearchView]，它自己
   /// 管流式搜索的全部状态，搜索框在父页、通过 key 调它的 `search()`。
   bool _online = false;
+
+  /// 第三个分段：内置漫画源（哔咔 / 禁漫）搜索下载，与在线书源无关。
+  bool _download = false;
+  final GlobalKey<ComicDownloadViewState> _downloadView =
+      GlobalKey<ComicDownloadViewState>();
+
   final GlobalKey<OnlineSearchViewState> _onlineView =
       GlobalKey<OnlineSearchViewState>();
 
@@ -210,6 +217,11 @@ class _LibrarySearchPageState extends State<LibrarySearchPage> {
     setState(() => _query = q);
     if (q.isNotEmpty) _remember(q);
     _focus.unfocus();
+    if (_download) {
+      // 漫画源是「按下才搜」：源站慢，且禁漫 PID / 链接不适合边打字边搜
+      _downloadView.currentState?.search(q);
+      return;
+    }
     _reload();
   }
 
@@ -445,9 +457,11 @@ class _LibrarySearchPageState extends State<LibrarySearchPage> {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
-    // 在线书库总开关关掉时，搜索页只留本地：分段条整条不画
+    // 在线书库总开关只管 Legado 在线书源；漫画下载是独立接口，不受它影响
     final onlineOn = UiPrefs.onlineEnabled.value;
-    final showOnline = onlineOn && _online;
+    final showOnline = onlineOn && _online && !_download;
+    final showDownload = _download;
+    final showSegments = onlineOn || showDownload;
     return Scaffold(
       appBar: AppBar(
         titleSpacing: 16,
@@ -470,16 +484,20 @@ class _LibrarySearchPageState extends State<LibrarySearchPage> {
       ),
       body: Column(
         children: <Widget>[
-          if (onlineOn)
+          if (showSegments)
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-              child: _segmented(c),
+              child: _segmented(c, onlineOn),
             ),
           Padding(
-            padding: EdgeInsets.fromLTRB(16, onlineOn ? 12 : 8, 16, 0),
-            child: showOnline ? _onlineSearchCard(c) : _searchCard(c),
+            padding: EdgeInsets.fromLTRB(16, showSegments ? 12 : 8, 16, 0),
+            child: showDownload
+                ? _comicDownloadSearchCard(c)
+                : showOnline
+                ? _onlineSearchCard(c)
+                : _searchCard(c),
           ),
-          if (!showOnline) ...<Widget>[
+          if (!showOnline && !showDownload) ...<Widget>[
             _filterPills(c),
             if (_loading && _items.isNotEmpty)
               LinearProgressIndicator(
@@ -489,7 +507,15 @@ class _LibrarySearchPageState extends State<LibrarySearchPage> {
               ),
           ],
           Expanded(
-            child: showOnline
+            child: showDownload
+                ? ComicDownloadView(
+                    key: _downloadView,
+                    onQueryPicked: (word) {
+                      _ctrl.text = word;
+                      setState(() {});
+                    },
+                  )
+                : showOnline
                 ? OnlineSearchView(
                     key: _onlineView,
                     onQueryPicked: (word) {
@@ -504,8 +530,20 @@ class _LibrarySearchPageState extends State<LibrarySearchPage> {
     );
   }
 
-  // 本地 / 在线分段（原型 `.seg`）
-  Widget _segmented(AppColors c) {
+  void _switchTab(int tab) {
+    if (tab == 0 && !_online && !_download) return;
+    if (tab == 1 && _online && !_download) return;
+    if (tab == 2 && _download) return;
+    _focus.unfocus();
+    _debounce?.cancel();
+    setState(() {
+      _online = tab == 1;
+      _download = tab == 2;
+    });
+  }
+
+  // 本地 / 在线 / 漫画下载分段（原型 `.seg`）
+  Widget _segmented(AppColors c, bool onlineOn) {
     return Container(
       height: 38,
       padding: const EdgeInsets.all(3),
@@ -515,31 +553,27 @@ class _LibrarySearchPageState extends State<LibrarySearchPage> {
       ),
       child: Row(
         children: <Widget>[
-          _segTab(c, '本地', !_online),
-          _segTab(c, '在线', _online),
+          _segTab(c, '本地', !_online && !_download, () => _switchTab(0)),
+          if (onlineOn)
+            _segTab(c, '在线', _online && !_download, () => _switchTab(1)),
+          _segTab(c, '漫画下载', _download, () => _switchTab(2)),
         ],
       ),
     );
   }
 
-  Widget _segTab(AppColors c, String label, bool active) {
+  Widget _segTab(AppColors c, String label, bool active, VoidCallback onTap) {
     return Expanded(
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
-        onTap: () {
-          if (active) return;
-          _focus.unfocus();
-          setState(() => _online = !_online);
-        },
+        onTap: onTap,
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 150),
           alignment: Alignment.center,
           decoration: BoxDecoration(
             color: active ? c.card : Colors.transparent,
             borderRadius: BorderRadius.circular(8),
-            border: Border.all(
-              color: active ? c.line : Colors.transparent,
-            ),
+            border: Border.all(color: active ? c.line : Colors.transparent),
             boxShadow: active
                 ? <BoxShadow>[
                     BoxShadow(
@@ -571,72 +605,72 @@ class _LibrarySearchPageState extends State<LibrarySearchPage> {
       builder: (context, _) {
         final focused = _focus.hasFocus;
         return Container(
-      height: 44,
-      padding: const EdgeInsets.symmetric(horizontal: 12),
-      decoration: BoxDecoration(
-        color: c.card,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(
-          color: focused ? c.accent : c.line,
-          width: focused ? 1.5 : 1,
-        ),
-        boxShadow: c.cardShadow,
-      ),
-      child: Row(
-        children: <Widget>[
-          Icon(Icons.search, size: 17, color: c.muted),
-          const SizedBox(width: 8),
-          Expanded(
-            child: TextField(
-              controller: _ctrl,
-              focusNode: _focus,
-              onChanged: _onQueryChanged,
-              onSubmitted: _submit,
-              textInputAction: TextInputAction.search,
-              style: TextStyle(fontSize: 13.5, color: c.ink),
-              decoration: InputDecoration(
-                isDense: true,
-                filled: false,
-                border: InputBorder.none,
-                enabledBorder: InputBorder.none,
-                focusedBorder: InputBorder.none,
-                hintText: '在本地书库搜索：书名 / 作者 / 标签',
-                hintStyle: TextStyle(fontSize: 13.5, color: c.muted),
-              ),
+          height: 44,
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          decoration: BoxDecoration(
+            color: c.card,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(
+              color: focused ? c.accent : c.line,
+              width: focused ? 1.5 : 1,
             ),
+            boxShadow: c.cardShadow,
           ),
-          if (_query.isNotEmpty)
-            GestureDetector(
-              onTap: () {
-                _ctrl.clear();
-                _submit('');
-              },
-              child: Padding(
-                padding: const EdgeInsets.only(left: 8),
-                child: Icon(Icons.cancel, size: 16, color: c.muted),
+          child: Row(
+            children: <Widget>[
+              Icon(Icons.search, size: 17, color: c.muted),
+              const SizedBox(width: 8),
+              Expanded(
+                child: TextField(
+                  controller: _ctrl,
+                  focusNode: _focus,
+                  onChanged: _onQueryChanged,
+                  onSubmitted: _submit,
+                  textInputAction: TextInputAction.search,
+                  style: TextStyle(fontSize: 13.5, color: c.ink),
+                  decoration: InputDecoration(
+                    isDense: true,
+                    filled: false,
+                    border: InputBorder.none,
+                    enabledBorder: InputBorder.none,
+                    focusedBorder: InputBorder.none,
+                    hintText: '在本地书库搜索：书名 / 作者 / 标签',
+                    hintStyle: TextStyle(fontSize: 13.5, color: c.muted),
+                  ),
+                ),
               ),
-            ),
-          const SizedBox(width: 8),
-          // 打字是防抖自动搜的，但习惯「按一下再搜」的人需要一个明确的落点
-          GestureDetector(
-            onTap: () => _submit(_ctrl.text),
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 140),
-              width: 30,
-              height: 30,
-              decoration: BoxDecoration(
-                color: _query.isEmpty ? c.fill : c.accent,
-                borderRadius: BorderRadius.circular(8),
+              if (_query.isNotEmpty)
+                GestureDetector(
+                  onTap: () {
+                    _ctrl.clear();
+                    _submit('');
+                  },
+                  child: Padding(
+                    padding: const EdgeInsets.only(left: 8),
+                    child: Icon(Icons.cancel, size: 16, color: c.muted),
+                  ),
+                ),
+              const SizedBox(width: 8),
+              // 打字是防抖自动搜的，但习惯「按一下再搜」的人需要一个明确的落点
+              GestureDetector(
+                onTap: () => _submit(_ctrl.text),
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 140),
+                  width: 30,
+                  height: 30,
+                  decoration: BoxDecoration(
+                    color: _query.isEmpty ? c.fill : c.accent,
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Icon(
+                    Icons.search_rounded,
+                    size: 17,
+                    color: _query.isEmpty ? c.muted : const Color(0xFFFFFFFF),
+                  ),
+                ),
               ),
-              child: Icon(
-                Icons.search_rounded,
-                size: 17,
-                color: _query.isEmpty ? c.muted : const Color(0xFFFFFFFF),
-              ),
-            ),
+            ],
           ),
-        ],
-      ),
         );
       },
     );
@@ -651,73 +685,155 @@ class _LibrarySearchPageState extends State<LibrarySearchPage> {
       builder: (context, _) {
         final focused = _focus.hasFocus;
         return Container(
-      height: 44,
-      padding: const EdgeInsets.symmetric(horizontal: 12),
-      decoration: BoxDecoration(
-        color: c.dark ? c.fill : c.accentWash.withValues(alpha: 0.55),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(
-          color: focused ? c.accent : c.accent.withValues(alpha: 0.28),
-          width: focused ? 1.5 : 1,
-        ),
-      ),
-      child: Row(
-        children: <Widget>[
-          Icon(Icons.cloud_outlined, size: 17, color: c.accent),
-          const SizedBox(width: 8),
-          Expanded(
-            child: TextField(
-              controller: _ctrl,
-              focusNode: _focus,
-              // 在线是「按下才搜」：跨源搜索要问几十个站，边打字边搜等于
-              // 把每个中间态都发一遍，源站会被打挂。
-              onChanged: (_) => setState(() {}),
-              onSubmitted: _submitOnline,
-              textInputAction: TextInputAction.search,
-              style: TextStyle(fontSize: 13.5, color: c.ink),
-              decoration: InputDecoration(
-                isDense: true,
-                border: InputBorder.none,
-                filled: false,
-                enabledBorder: InputBorder.none,
-                focusedBorder: InputBorder.none,
-                hintText: '搜索在线书源，如：书名 / 作者',
-                hintStyle: TextStyle(fontSize: 13.5, color: c.muted),
-              ),
+          height: 44,
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          decoration: BoxDecoration(
+            color: c.dark ? c.fill : c.accentWash.withValues(alpha: 0.55),
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(
+              color: focused ? c.accent : c.accent.withValues(alpha: 0.28),
+              width: focused ? 1.5 : 1,
             ),
           ),
-          if (hasText)
-            GestureDetector(
-              onTap: () {
-                _ctrl.clear();
-                _onlineView.currentState?.clear();
-                setState(() {});
-              },
-              child: Padding(
-                padding: const EdgeInsets.only(left: 8),
-                child: Icon(Icons.cancel, size: 16, color: c.muted),
+          child: Row(
+            children: <Widget>[
+              Icon(Icons.cloud_outlined, size: 17, color: c.accent),
+              const SizedBox(width: 8),
+              Expanded(
+                child: TextField(
+                  controller: _ctrl,
+                  focusNode: _focus,
+                  // 在线是「按下才搜」：跨源搜索要问几十个站，边打字边搜等于
+                  // 把每个中间态都发一遍，源站会被打挂。
+                  onChanged: (_) => setState(() {}),
+                  onSubmitted: _submitOnline,
+                  textInputAction: TextInputAction.search,
+                  style: TextStyle(fontSize: 13.5, color: c.ink),
+                  decoration: InputDecoration(
+                    isDense: true,
+                    border: InputBorder.none,
+                    filled: false,
+                    enabledBorder: InputBorder.none,
+                    focusedBorder: InputBorder.none,
+                    hintText: '搜索在线书源，如：书名 / 作者',
+                    hintStyle: TextStyle(fontSize: 13.5, color: c.muted),
+                  ),
+                ),
               ),
+              if (hasText)
+                GestureDetector(
+                  onTap: () {
+                    _ctrl.clear();
+                    _onlineView.currentState?.clear();
+                    setState(() {});
+                  },
+                  child: Padding(
+                    padding: const EdgeInsets.only(left: 8),
+                    child: Icon(Icons.cancel, size: 16, color: c.muted),
+                  ),
+                ),
+              const SizedBox(width: 8),
+              GestureDetector(
+                onTap: () => _submitOnline(_ctrl.text),
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 140),
+                  width: 30,
+                  height: 30,
+                  decoration: BoxDecoration(
+                    color: hasText ? c.accent : c.card,
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Icon(
+                    Icons.search_rounded,
+                    size: 17,
+                    color: hasText ? const Color(0xFFFFFFFF) : c.muted,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  /// 漫画源搜索框：与在线书源共用输入焦点，但按下才搜（源站慢）。
+  Widget _comicDownloadSearchCard(AppColors c) {
+    final hasText = _ctrl.text.trim().isNotEmpty;
+    return AnimatedBuilder(
+      animation: _focus,
+      builder: (context, _) {
+        final focused = _focus.hasFocus;
+        return Container(
+          height: 44,
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          decoration: BoxDecoration(
+            color: c.dark ? c.fill : c.accentWash.withValues(alpha: 0.55),
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(
+              color: focused ? c.accent : c.accent.withValues(alpha: 0.28),
+              width: focused ? 1.5 : 1,
             ),
-          const SizedBox(width: 8),
-          GestureDetector(
-            onTap: () => _submitOnline(_ctrl.text),
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 140),
-              width: 30,
-              height: 30,
-              decoration: BoxDecoration(
-                color: hasText ? c.accent : c.card,
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: Icon(
-                Icons.search_rounded,
+          ),
+          child: Row(
+            children: <Widget>[
+              Icon(
+                Icons.download_for_offline_outlined,
                 size: 17,
-                color: hasText ? const Color(0xFFFFFFFF) : c.muted,
+                color: c.accent,
               ),
-            ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: TextField(
+                  controller: _ctrl,
+                  focusNode: _focus,
+                  onChanged: (_) => setState(() {}),
+                  onSubmitted: _submit,
+                  textInputAction: TextInputAction.search,
+                  style: TextStyle(fontSize: 13.5, color: c.ink),
+                  decoration: InputDecoration(
+                    isDense: true,
+                    border: InputBorder.none,
+                    filled: false,
+                    enabledBorder: InputBorder.none,
+                    focusedBorder: InputBorder.none,
+                    hintText: '搜索哔咔 / 禁漫漫画，禁漫可输入 PID',
+                    hintStyle: TextStyle(fontSize: 13.5, color: c.muted),
+                  ),
+                ),
+              ),
+              if (hasText)
+                GestureDetector(
+                  onTap: () {
+                    _ctrl.clear();
+                    _downloadView.currentState?.clear();
+                    setState(() {});
+                  },
+                  child: Padding(
+                    padding: const EdgeInsets.only(left: 8),
+                    child: Icon(Icons.cancel, size: 16, color: c.muted),
+                  ),
+                ),
+              const SizedBox(width: 8),
+              GestureDetector(
+                onTap: () => _submit(_ctrl.text),
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 140),
+                  width: 30,
+                  height: 30,
+                  decoration: BoxDecoration(
+                    color: hasText ? c.accent : c.card,
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Icon(
+                    Icons.search_rounded,
+                    size: 17,
+                    color: hasText ? const Color(0xFFFFFFFF) : c.muted,
+                  ),
+                ),
+              ),
+            ],
           ),
-        ],
-      ),
         );
       },
     );

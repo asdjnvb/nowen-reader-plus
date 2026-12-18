@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
-# 构建 NowenReader Plus 安卓客户端的 APK。
+# 构建 NowenReader PRO 安卓客户端的 APK。
 #
-# 关键：PUB_CACHE 必须指到纯英文目录，否则 jni 包里的 CMake 构建会因为
-# 用户名含中文（C:\Users\<中文>\...）而失败（ninja: chdir ... No such file or directory）。
+# 产物按语义版本命名：NowenReader-PRO-v{版本}-{build号}{ABI后缀}.apk
+# 版本号唯一真源是 pubspec.yaml 的 version（如 1.0.0+1）：
+#   - 主版本 1.0.0 由人工维护（大版本手动改）
+#   - build 号 +1 每次出包自动递增
+# 出包时会同步重写 lib/core/app_version.dart，让 app 内显示的版本与包一致。
 #
 # 用法：
 #   ./build.sh            真机（默认，android-arm64）
@@ -15,14 +18,69 @@
 #   FLUTTER     flutter 可执行文件
 set -euo pipefail
 
-export JAVA_HOME="${JAVA_HOME:-C:/android-dev/jdk-17.0.21.1+2}"
+export JAVA_HOME="${JAVA_HOME:-C:/Users/89743/AppData/Local/Programs/Microsoft/jdk-17.0.10.7-hotspot}"
 export PATH="$JAVA_HOME/bin:$PATH"
-export PUB_CACHE="${PUB_CACHE:-C:/pub-cache}"
-FLUTTER="${FLUTTER:-flutter}"
+# CMake/ninja（jni 等插件）无法处理中文路径，pub 缓存必须放在纯英文路径
+# 依赖缓存目录已改名为英文 DepsCache（原中文名会让 CMake/ninja 崩溃）
+export PUB_CACHE="${PUB_CACHE:-D:/nowen/nowen-tools/DepsCache/PubCache}"
+
+FLUTTER="${FLUTTER:-C:/Users/89743/WorkBuddy/2026-11-27-17-59-04/toolchain/flutter/bin/flutter}"
 
 cd "$(dirname "$0")"
 
-"$FLUTTER" pub get
+# ── 读取并递增版本 ────────────────────────────────────────────────
+# pubspec 里 version 形如 1.0.0+3：+ 前是语义版本，+ 后是 build 号。
+raw_version="$(grep -E '^version:' pubspec.yaml | head -1 | sed -E 's/^version:[[:space:]]*//')"
+semver="${raw_version%%+*}"
+build_no="${raw_version##*+}"
+if [ -z "$build_no" ] || [ "$build_no" = "$raw_version" ]; then
+  build_no=0
+fi
+
+# 本次出包 = 当前 build 号；出包完成后把 pubspec 的 build 号 +1，供下一次出包。
+# 显示和文件名统一用 v{语义版本}-{build号}，不带括号。
+ver_tag="v${semver}-${build_no}"
+ver_about="版本 ${ver_tag}"
+
+# 写回 app 内版本常量（唯一真源仍是 pubspec）。
+cat > lib/core/app_version.dart <<EOF
+/// 应用版本信息。
+///
+/// 本文件由 build.sh 在出包时根据 pubspec.yaml 的 version 自动生成，
+/// 请勿手改。版本号唯一真源是 pubspec.yaml。
+class AppVersion {
+  /// 语义版本，如 1.0.0
+  static const String version = '${semver}';
+
+  /// 构建号，每次出包自动 +1
+  static const int build = ${build_no};
+
+  /// 显示版本标签，如 ${ver_tag}
+  static const String label = '${ver_tag}';
+
+  /// 完整版本（同标签），如 ${ver_tag}
+  static const String full = '${ver_tag}';
+
+  /// 关于页文案，如 ${ver_about}
+  static const String about = '${ver_about}';
+}
+EOF
+
+# 网络不稳时可用 PUB_OFFLINE=1 走本地缓存，避免 pub get 卡在握手重试上
+if [ "${PUB_OFFLINE:-0}" = "1" ]; then
+  "$FLUTTER" pub get --offline
+else
+  "$FLUTTER" pub get
+fi
+
+# pub get 会把 android/local.properties 的 sdk.dir 探测成 WinGet 的 platform-tools
+# （不含 platforms/android-36 与 NDK），导致 assembleRelease 报 license 未接受。
+# 这里强制回写到带 android-36 + NDK 28.2 的完整 SDK。
+ANDROID_SDK_FULL="C:/Users/89743/WorkBuddy/2026-11-27-17-59-04/toolchain/android-sdk"
+if [ -d "$ANDROID_SDK_FULL/platforms/android-36" ]; then
+  # Java properties 要求路径里的反斜杠写成双份，用正斜杠形式最省事（Gradle 也认）
+  sed -i -E "s#^sdk\.dir=.*#sdk.dir=${ANDROID_SDK_FULL}#" android/local.properties
+fi
 
 # abi 会写进产物文件名：只编 x64 的包绝不能再装到真机上，
 # 否则 libflutter.so 缺失 → 点开就闪退。
@@ -41,22 +99,17 @@ case "${1:-}" in
     ;;
 esac
 
-# 产物按 m{N} 递增归档，N = 已有最大版本号 + 1
-next=1
-for f in ./NowenReader-PRO-m*.apk; do
-  [ -e "$f" ] || continue
-  n=$(basename "$f" | sed -E 's/^NowenReader-PRO-m([0-9]+)(-[a-z0-9]+)?\.apk$/\1/')
-  case "$n" in
-    ''|*[!0-9]*) continue ;;
-  esac
-  [ "$n" -ge "$next" ] && next=$((n + 1))
-done
-
 suffix=""
 [ -n "$abi" ] && suffix="-$abi"
-out="./NowenReader-PRO-m${next}${suffix}.apk"
+out="./NowenReader-PRO-${ver_tag}${suffix}.apk"
 cp build/app/outputs/flutter-apk/app-release.apk "$out"
-echo "OK -> $(pwd)/$out"
+
+# 出包成功后递增 build 号，为下一次出包做准备。
+next_build=$((build_no + 1))
+sed -i -E "s/^version:.*/version: ${semver}+${next_build}/" pubspec.yaml
+
+echo "OK -> $(pwd)/$out  (${ver_tag})"
+echo "下次出包版本: ${semver}+${next_build}"
 case "$abi" in
   x64) echo "警告：这是模拟器包（仅 x86_64），装到手机上会闪退。真机请用 ./build.sh" ;;
   all) echo "通用包：真机 + 模拟器都能装（体积约 2 倍）" ;;

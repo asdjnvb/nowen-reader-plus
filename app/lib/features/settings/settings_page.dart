@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/api.dart';
+import '../../core/app_version.dart';
 import '../../core/cache_usage.dart';
 import '../../core/models.dart';
 import '../../core/notice_center.dart';
@@ -626,8 +627,8 @@ class _SettingsPageState extends State<SettingsPage> {
                 tone: _Tone.slate,
                 dark: dark,
                 label: '检查更新',
-                value: 'v0.1.0',
-                onTap: () => _toast('已是最新版本 v0.1.0'),
+                value: AppVersion.label,
+                onTap: () => _toast('已是最新版本 ${AppVersion.label}'),
               ),
               _SetRow(
                 icon: Icons.settings_backup_restore_rounded,
@@ -643,7 +644,7 @@ class _SettingsPageState extends State<SettingsPage> {
                 tone: _Tone.slate,
                 dark: dark,
                 label: '关于',
-                value: 'v0.1.0 (1)',
+                value: AppVersion.full,
                 onTap: _showAbout,
               ),
             ],
@@ -676,7 +677,7 @@ class _SettingsPageState extends State<SettingsPage> {
             padding: const EdgeInsets.only(top: 12),
             child: Center(
               child: Text(
-                'NowenReader PRO for Android · v0.1.0 (1)',
+                'NowenReader PRO for Android · ${AppVersion.full}',
                 style: TextStyle(fontSize: 10.5, color: c.muted),
               ),
             ),
@@ -707,7 +708,7 @@ class _SettingsPageState extends State<SettingsPage> {
             ),
             const SizedBox(height: 6),
             Text(
-              '版本 v0.1.0 (build 1)\nFlutter 原生安卓客户端，对接自建 NowenReader 服务端。',
+              '${AppVersion.about}\nFlutter 原生安卓客户端，对接自建 NowenReader 服务端。',
               style: TextStyle(fontSize: 12.5, height: 1.6, color: c.sub),
             ),
           ],

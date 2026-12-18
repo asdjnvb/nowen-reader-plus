@@ -33,6 +33,13 @@ class _MetadataEditPageState extends State<MetadataEditPage> {
   final _year = TextEditingController();
   final _description = TextEditingController();
 
+  /// 磁盘文件名（图片文件夹漫画是整个文件夹名）。改名由后端做身份迁移，
+  /// 进度 / 书签 / 标签 / 分享都会保留，但漫画 ID 会变。
+  final _filename = TextEditingController();
+  String _originalFilename = '';
+  String _extension = '';
+  bool _isFolder = false;
+
   /// 当前分类 / 标签（可增删），初始从详情载入。
   List<String> _categories = <String>[];
   List<String> _tags = <String>[];
@@ -61,6 +68,7 @@ class _MetadataEditPageState extends State<MetadataEditPage> {
     _publisher.dispose();
     _year.dispose();
     _description.dispose();
+    _filename.dispose();
     super.dispose();
   }
 
@@ -84,6 +92,17 @@ class _MetadataEditPageState extends State<MetadataEditPage> {
       _publisher.text = detail.publisher ?? '';
       _year.text = detail.year?.toString() ?? '';
       _description.text = detail.description;
+
+      // 详情接口的 relativePath 就是相对书库根的路径；末尾带 / 表示图片文件夹漫画。
+      final rel = detail.brief.relativePath.trim();
+      final parts = rel.split('/').where((s) => s.isNotEmpty).toList();
+      final full = parts.isEmpty ? '' : parts.last;
+      _isFolder = rel.endsWith('/');
+      final dot = _isFolder ? -1 : full.lastIndexOf('.');
+      _extension = dot > 0 ? full.substring(dot) : '';
+      _originalFilename = dot > 0 ? full.substring(0, dot) : full;
+      _filename.text = _originalFilename;
+
       _categories = List<String>.from(detail.categories);
       _tags = List<String>.from(detail.brief.tags);
       _initialCategories = List<String>.from(_categories);
@@ -117,10 +136,38 @@ class _MetadataEditPageState extends State<MetadataEditPage> {
       _flash('书名不能为空');
       return;
     }
+
+    // 文件名：文件漫画只改主体名、扩展名自动带上；文件夹漫画改整个目录名。
+    // 在线书源的虚拟 ID 没有磁盘文件，直接跳过。
+    String? renameTo;
+    if (!(_detail?.brief.isOnline ?? true) && _originalFilename.isNotEmpty) {
+      var name = _filename.text.trim();
+      if (!_isFolder &&
+          _extension.isNotEmpty &&
+          name.toLowerCase().endsWith(_extension.toLowerCase())) {
+        name = name.substring(0, name.length - _extension.length);
+      }
+      if (name != _originalFilename) {
+        if (name.isEmpty ||
+            name.contains('/') ||
+            name.contains('\\') ||
+            name.contains(RegExp(r'[<>:"|?*]'))) {
+          _flash('文件名不能为空，也不能包含 / \\ < > : " | ? *');
+          return;
+        }
+        if (name.endsWith(' ') || name.endsWith('.') || name.length > 200) {
+          _flash('文件名不能以空格或点结尾，且不能超过 200 字符');
+          return;
+        }
+        renameTo = _isFolder ? name : '$name$_extension';
+      }
+    }
+
     setState(() => _saving = true);
     final api = _api;
     var changed = 0;
     var writeBackError = '';
+    String? renamedId;
     try {
       // 1) 字段级 diff：只提交变化的字段
       final d = _detail!;
@@ -179,7 +226,20 @@ class _MetadataEditPageState extends State<MetadataEditPage> {
         }
       }
 
+      // 5) 磁盘改名：放在最后，前面的元数据写成功才动文件。
+      // 服务端事务会迁移旧 ID 上的进度/书签/标签等，返回的新 ID 要用来跳页。
+      if (renameTo != null) {
+        final renamed = await api.renameComicFile(widget.comicId, renameTo);
+        renamedId = renamed.id;
+        changed++;
+      }
+
       if (mounted) {
+        if (renamedId != null && renamedId.isNotEmpty) {
+          _flash('已重命名为 ${_filename.text}');
+          context.go('/comic/$renamedId');
+          return;
+        }
         _flash(
           changed == 0
               ? '没有改动'
@@ -296,6 +356,27 @@ class _MetadataEditPageState extends State<MetadataEditPage> {
                   _field('原作', _publisher, c, hint: '出版方 / 原作名'),
                   _field('年份', _year, c, hint: '如 2024', numeric: true),
                 ], c),
+                if (!(_detail?.brief.isOnline ?? true) &&
+                    _originalFilename.isNotEmpty) ...<Widget>[
+                  const SizedBox(height: 18),
+                  _section('文件名', c),
+                  _card(<Widget>[
+                    _field('文件名', _filename, c),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(58, 2, 0, 8),
+                      child: Text(
+                        _isFolder
+                            ? '图片文件夹漫画：改的是整个文件夹名'
+                            : '扩展名 $_extension 保持不变；改名后阅读进度、书签、标签都会跟随迁移。',
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          height: 1.5,
+                          color: c.muted,
+                        ),
+                      ),
+                    ),
+                  ], c),
+                ],
                 const SizedBox(height: 18),
                 _section(
                   '分类',

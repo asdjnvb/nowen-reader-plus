@@ -13,8 +13,10 @@ import '../../core/theme.dart';
 import '../../widgets/comic_row.dart';
 import '../../widgets/comic_tile.dart';
 import '../../widgets/cover.dart';
+import '../../widgets/directory_picker_dialog.dart';
 import '../../widgets/cover_progress.dart';
 import '../../widgets/library_strip.dart';
+import '../../widgets/move_to_library_dialog.dart';
 import '../../widgets/popover.dart';
 import '../../widgets/ui.dart';
 
@@ -337,6 +339,65 @@ class _LibraryPageState extends State<LibraryPage> {
     } on ApiException catch (e) {
       if (!mounted) return;
       _toast(e.message);
+    }
+  }
+
+  /// 批量转移书库：拉可写书库，排除选中项所在的源库，确认后整批转移。
+  Future<void> _moveSelectedToLibrary() async {
+    final api = SessionScope.of(context).apiOrNull;
+    if (api == null || _selected.isEmpty) return;
+    final ids = _selected.toList(growable: false);
+    // 在线书不能转移
+    if (ids.any((id) => id.startsWith('online:'))) {
+      _toast('在线书籍不能转移到书库');
+      return;
+    }
+    // 选中项所在的源库集合（用 ComicBrief.libraryId，列表接口同样带）
+    final sourceIds = <String>{
+      for (final item in _items)
+        if (_selected.contains(item.id) && item.libraryId.isNotEmpty)
+          item.libraryId,
+    };
+    List<LibraryInfo> libs;
+    try {
+      libs = await api.libraries();
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      _toast('读取书库失败：${e.message}');
+      return;
+    }
+    if (!mounted) return;
+    final targets = <LibraryRef>[
+      for (final l in libs)
+        if (!sourceIds.contains(l.id) && l.canManage && !l.locked && l.enabled)
+          LibraryRef(id: l.id, name: l.name, typeLabel: l.typeLabel),
+    ];
+    if (targets.isEmpty) {
+      _toast('没有可转移到的书库');
+      return;
+    }
+    final choice = await showMoveToLibraryDialog(
+      context,
+      title: '转移书库',
+      libraries: targets,
+      count: ids.length,
+    );
+    if (choice == null || !mounted) return;
+    try {
+      final result = await api.moveComicsToLibrary(
+        ids,
+        choice.libraryId,
+        conflictStrategy: choice.conflictStrategy,
+      );
+      if (!mounted) return;
+      _exitSelection();
+      final parts = <String>['已转移 ${result.count} 本'];
+      if (result.skippedCount > 0) parts.add('跳过 ${result.skippedCount} 本');
+      _toast('${parts.join('，')}到「${choice.libraryName}」');
+      await _refresh();
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      _toast(e.isUnauthorized ? '登录已过期，请重新登录' : '转移失败：${e.message}');
     }
   }
 
@@ -932,6 +993,29 @@ class _LibraryPageState extends State<LibraryPage> {
     _fetch(reset: true);
   }
 
+  /// 打开目录分类弹窗，选一层后按路径原地筛选书架。
+  Future<void> _openDirectoryPicker() async {
+    final lib = _dirLibrary;
+    final api = SessionScope.of(context).apiOrNull;
+    if (lib == null || api == null) return;
+    final picked = await showDirectoryPicker(
+      context: context,
+      api: api,
+      libraryId: lib.id,
+      libraryName: lib.name,
+      initialPath: _dirPath,
+      initialCrumbs: _dirCrumbs,
+    );
+    if (picked == null || !mounted) return;
+    if (picked.path == _dirPath) return;
+    setState(() {
+      _dirPath = picked.path;
+      _dirExpandCats = false;
+    });
+    _loadDirs(picked.path);
+    _fetch(reset: true);
+  }
+
   /// 书库页上的「目录分类」卡：面包屑一行 + 当前层的分类卡横排
   Widget _dirSection(AppColors c) {
     final crumbs = _dirCrumbs;
@@ -1059,35 +1143,34 @@ class _LibraryPageState extends State<LibraryPage> {
     return SessionScope.of(context).api.absolute(node.coverUrl);
   }
 
-  /// 面包屑行右侧的展开键：分类横排一次只看得到两三张，点开换成多行全看全
+  /// 面包屑行右侧的「全部分类」键：点开目录分类弹窗（搜索/排序/无限加载）
   Widget _dirExpandButton(AppColors c) {
-    final on = _dirExpandCats;
     return GestureDetector(
-      onTap: () => setState(() => _dirExpandCats = !on),
+      onTap: _openDirectoryPicker,
       behavior: HitTestBehavior.opaque,
       child: Container(
         margin: const EdgeInsets.only(left: 2, right: 9),
         padding: const EdgeInsets.symmetric(horizontal: 8),
         alignment: Alignment.center,
         decoration: BoxDecoration(
-          color: on ? c.accentWash : c.fill,
+          color: c.fill,
           borderRadius: BorderRadius.circular(6),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: <Widget>[
             Icon(
-              on ? Icons.unfold_less_rounded : Icons.unfold_more_rounded,
+              Icons.grid_view_rounded,
               size: 12,
-              color: on ? c.accentDeep : c.sub,
+              color: c.sub,
             ),
             const SizedBox(width: 3),
             Text(
-              on ? '收起' : '全部分类',
+              '全部分类',
               style: TextStyle(
                 fontSize: 11,
                 fontWeight: FontWeight.w600,
-                color: on ? c.accentDeep : c.sub,
+                color: c.sub,
               ),
             ),
           ],
@@ -1255,6 +1338,14 @@ class _LibraryPageState extends State<LibraryPage> {
               label: '收藏',
               colors: c,
               onTap: empty ? null : _favoriteSelected,
+            ),
+          ),
+          Expanded(
+            child: _SelectionAction(
+              icon: Icons.drive_file_move_outlined,
+              label: '转移书库',
+              colors: c,
+              onTap: empty ? null : _moveSelectedToLibrary,
             ),
           ),
           Expanded(

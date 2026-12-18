@@ -470,11 +470,16 @@ class _UiSearchCardState extends State<UiSearchCard> {
                   onChanged: widget.onChanged,
                   onSubmitted: widget.onSubmitted,
                   textInputAction: TextInputAction.search,
+                  // 全局 inputDecorationTheme 带 vertical 12 的 contentPadding，
+                  // 高度 <44 的紧凑搜索框（目录分类 38）会把文字挤到偏上；
+                  // 这里清零内边距并强制垂直居中，高度由外层 Container 决定。
+                  textAlignVertical: TextAlignVertical.center,
                   style: widget.textStyle ??
                       TextStyle(fontSize: 13.5, color: c.ink),
                   decoration: InputDecoration(
                     isDense: true,
                     filled: false,
+                    contentPadding: EdgeInsets.zero,
                     border: InputBorder.none,
                     enabledBorder: InputBorder.none,
                     focusedBorder: InputBorder.none,

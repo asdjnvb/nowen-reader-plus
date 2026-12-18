@@ -465,7 +465,8 @@ class ApiClient {
       'rootPath': rootPath,
     };
     if (layout != null) body['layout'] = layout;
-    if (rootPaths != null && rootPaths.isNotEmpty) body['rootPaths'] = rootPaths;
+    if (rootPaths != null && rootPaths.isNotEmpty)
+      body['rootPaths'] = rootPaths;
     if (seriesDepth != null) body['seriesDepth'] = seriesDepth;
     if (editionMergeScope != null) {
       body['editionMergeScope'] = editionMergeScope;
@@ -625,10 +626,11 @@ class ApiClient {
       if (seed > 0) query['seed'] = '$seed';
     }
     final data = await _send('GET', '/api/recommendations', query: query);
-    final list = (data['recommendations'] as List<dynamic>? ?? const <dynamic>[])
-        .whereType<Map<String, dynamic>>()
-        .map(RecommendationItem.fromJson)
-        .toList();
+    final list =
+        (data['recommendations'] as List<dynamic>? ?? const <dynamic>[])
+            .whereType<Map<String, dynamic>>()
+            .map(RecommendationItem.fromJson)
+            .toList();
     return list;
   }
 
@@ -793,6 +795,90 @@ class ApiClient {
       'genre': ?genre,
     },
   );
+
+  /// 修改本地漫画/小说在磁盘上的文件名（服务端会同时迁移数据库身份）。
+  ///
+  /// 只传文件名本体：文件漫画必须保留原扩展名，图片文件夹传整个目录名。
+  /// 成功后漫画 ID 会变化，进度/书签/标签/分享等由服务端事务迁移。
+  Future<ComicRenameResult> renameComicFile(
+    String comicId,
+    String filename,
+  ) async {
+    final data = await _send(
+      'POST',
+      '/api/comics/${Uri.encodeComponent(comicId)}/rename-file',
+      body: <String, dynamic>{'filename': filename},
+    );
+    final raw = data is Map ? data : null;
+    if (raw == null) {
+      throw ApiException(ApiErrorKind.server, '改名返回格式不对');
+    }
+    return ComicRenameResult.fromJson(Map<String, dynamic>.from(raw));
+  }
+
+  /// 把单本漫画/小说转移到目标书库（物理移动文件 + 迁移数据库身份）。
+  /// 转移后 ID 会变化，进度/书签/标签/分享/偏好由服务端事务迁移。
+  /// 冲突策略 fail（默认）/ rename。系列内单卷会被后端拒绝（需整部系列转移）。
+  Future<ComicMoveResult> moveComicToLibrary(
+    String comicId,
+    String targetLibraryId, {
+    String conflictStrategy = 'fail',
+  }) async {
+    final data = await _send(
+      'POST',
+      '/api/comics/${Uri.encodeComponent(comicId)}/move-to-library',
+      body: <String, dynamic>{
+        'targetLibraryId': targetLibraryId,
+        'conflictStrategy': conflictStrategy,
+      },
+    );
+    final raw = data is Map ? data : null;
+    if (raw == null) {
+      throw ApiException(ApiErrorKind.server, '转移书库返回格式不对');
+    }
+    return ComicMoveResult.fromJson(Map<String, dynamic>.from(raw));
+  }
+
+  /// 批量转移书库。整批原子：任一项失败全部回滚。
+  /// comicIds 可含书架系列虚拟 ID `series-xxx`，后端自动展开为全部卷。
+  /// 冲突策略 fail / skip / rename。
+  Future<BatchMoveResult> moveComicsToLibrary(
+    List<String> comicIds,
+    String targetLibraryId, {
+    String conflictStrategy = 'fail',
+  }) async {
+    final data = await _send(
+      'POST',
+      '/api/comics/move-to-library',
+      body: <String, dynamic>{
+        'comicIds': comicIds,
+        'targetLibraryId': targetLibraryId,
+        'conflictStrategy': conflictStrategy,
+      },
+    );
+    final raw = data is Map ? data : null;
+    if (raw == null) {
+      throw ApiException(ApiErrorKind.server, '批量转移返回格式不对');
+    }
+    return BatchMoveResult.fromJson(Map<String, dynamic>.from(raw));
+  }
+
+  /// 整部系列转移书库（全部卷 + 系列记录同一事务）。seriesId 不变，各卷 ID 变化。
+  Future<SeriesMoveResult> moveSeriesToLibrary(
+    String seriesId,
+    String targetLibraryId,
+  ) async {
+    final data = await _send(
+      'POST',
+      '/api/series/${Uri.encodeComponent(seriesId)}/move-to-library',
+      body: <String, dynamic>{'targetLibraryId': targetLibraryId},
+    );
+    final raw = data is Map ? data : null;
+    if (raw == null) {
+      throw ApiException(ApiErrorKind.server, '系列转移返回格式不对');
+    }
+    return SeriesMoveResult.fromJson(Map<String, dynamic>.from(raw));
+  }
 
   /// 把库里的元数据反向写回原文件（cbz 的 ComicInfo.xml / epub 的 OPF）。
   Future<dynamic> writeMetadataBack(String comicId) => _send(
@@ -1482,9 +1568,13 @@ class ApiClient {
     String parent = '',
     int page = 1,
     int pageSize = 200,
+    String q = '',
+    String sort = 'name',
   }) async {
     final query = <String, dynamic>{'page': page, 'pageSize': pageSize};
     if (parent.isNotEmpty) query['parent'] = parent;
+    if (q.trim().isNotEmpty) query['q'] = q.trim();
+    if (sort != 'name') query['sort'] = sort;
     final data = await _send(
       'GET',
       '/api/libraries/${Uri.encodeComponent(libraryId)}/directories',
@@ -1845,9 +1935,7 @@ class ApiClient {
   Future<dynamic> previewScanRules({List<String>? comicIds}) => _send(
     'POST',
     '/api/scan-rules/preview',
-    body: <String, dynamic>{
-      if (comicIds != null) 'comicIds': comicIds,
-    },
+    body: <String, dynamic>{if (comicIds != null) 'comicIds': comicIds},
   );
 
   /// 手动触发规则引擎（写库）。
@@ -1906,10 +1994,7 @@ class ApiClient {
     final data = res.data;
     if (data is Stream<List<int>>) return data;
     // Dio 5 的 ResponseType.stream 返回 ResponseBody，字节流在 .stream
-    if (data is ResponseBody) {
-      final inner = data.stream;
-      if (inner is Stream<List<int>>) return inner;
-    }
+    if (data is ResponseBody) return data.stream;
     throw ApiException(ApiErrorKind.server, '服务端未返回进度流');
   }
 
@@ -1931,19 +2016,19 @@ class ApiClient {
       if (kind != null && kind.isNotEmpty) 'kind': kind,
       if (failedOnly) 'failedOnly': '1',
     };
-    final data = await _send('GET', '/api/metadata/translate-logs', query: query);
-    return data is Map
-        ? Map<String, dynamic>.from(data)
-        : <String, dynamic>{};
+    final data = await _send(
+      'GET',
+      '/api/metadata/translate-logs',
+      query: query,
+    );
+    return data is Map ? Map<String, dynamic>.from(data) : <String, dynamic>{};
   }
 
   /// 清空翻译记录；batchId 非空时只清该批次。
   Future<void> clearTranslateLogs({String? batchId}) => _send(
     'DELETE',
     '/api/metadata/translate-logs',
-    query: {
-      if (batchId != null && batchId.isNotEmpty) 'batchId': batchId,
-    },
+    query: {if (batchId != null && batchId.isNotEmpty) 'batchId': batchId},
   );
 
   // ------------------------------------------------------------ 导出原文件
@@ -1989,11 +2074,16 @@ class ApiClient {
       res.headers.value('content-disposition'),
       'export.$fallbackExt',
     );
-    final headerMime = res.headers.value('content-type')?.split(';').first.trim();
+    final headerMime = res.headers
+        .value('content-type')
+        ?.split(';')
+        .first
+        .trim();
     return ExportStream(
       stream: body.stream.cast<Uint8List>(),
       fileName: fileName,
-      mimeType: (headerMime == null ||
+      mimeType:
+          (headerMime == null ||
               headerMime.isEmpty ||
               headerMime == 'application/octet-stream')
           ? _mimeForName(fileName)
@@ -2225,15 +2315,112 @@ class ApiClient {
   }
 
   /// 管理员删除单条分享。`DELETE /api/shares/:shareId`
-  Future<void> deleteShare(String shareId) => _send(
-    'DELETE',
-    '/api/shares/${Uri.encodeComponent(shareId)}',
-  );
+  Future<void> deleteShare(String shareId) =>
+      _send('DELETE', '/api/shares/${Uri.encodeComponent(shareId)}');
 
   /// 重新识别系列（`POST /api/series/:id/re-detect`）：按目录重扫卷和顺序。
   Future<void> redetectSeries(String seriesId) =>
       _send('POST', '/api/series/${Uri.encodeComponent(seriesId)}/re-detect');
 
+  // ---------------------------------------------------------------
+  // 内置漫画源（哔咔 / 禁漫）：独立搜索 + 下载到本地书库
+  // ---------------------------------------------------------------
+
+  /// 搜索内置漫画源。`source` 取 all / bika / jm。
+  ///
+  /// 源站慢，后端对该前缀放行 30s 全局超时；这里把 Dio 的 20s 也放宽，
+  /// 但界面仍由调用方自己处理加载状态，不阻塞书页阅读。
+  Future<ComicSourceSearchResult> comicSourceSearch(
+    String query, {
+    String source = 'all',
+    int page = 1,
+  }) async {
+    final data = await _send(
+      'GET',
+      '/api/comic-sources/search',
+      query: <String, dynamic>{'q': query, 'source': source, 'page': page},
+      timeout: const Duration(seconds: 120),
+    );
+    if (data is! Map) {
+      throw ApiException(ApiErrorKind.server, '漫画源搜索返回格式不对');
+    }
+    return ComicSourceSearchResult.fromJson(Map<String, dynamic>.from(data));
+  }
+
+  /// 单本详情（作者 / 简介 / 话数等）。搜索结果已够用，按需调用。
+  Future<ComicSourceItem?> comicSourceDetail(String source, String id) async {
+    final data = await _send(
+      'GET',
+      '/api/comic-sources/detail',
+      query: <String, dynamic>{'source': source, 'id': id},
+      timeout: const Duration(seconds: 120),
+    );
+    final raw = data is Map ? data['comic'] : null;
+    if (raw is! Map) return null;
+    return ComicSourceItem.fromJson(Map<String, dynamic>.from(raw));
+  }
+
+  /// 封面/页图由后端代取，返回站内地址；图片控件仍需带 Cookie。
+  String comicSourceImageUrl(String ref) =>
+      '$baseUrl/api/comic-sources/image?ref=${Uri.encodeComponent(ref)}';
+
+  /// 创建下载任务，目标必须是可管理的漫画书库。
+  Future<ComicDownloadJob> startComicSourceDownload({
+    required String source,
+    required String id,
+    required String libraryId,
+  }) async {
+    final data = await _send(
+      'POST',
+      '/api/comic-sources/download',
+      body: <String, dynamic>{
+        'source': source,
+        'id': id,
+        'libraryId': libraryId,
+      },
+    );
+    final raw = data is Map ? data['job'] : null;
+    if (raw is! Map) {
+      throw ApiException(ApiErrorKind.server, '创建下载任务返回格式不对');
+    }
+    return ComicDownloadJob.fromJson(Map<String, dynamic>.from(raw));
+  }
+
+  /// 任务列表（内存快照覆盖进行中任务的实时进度）。
+  Future<List<ComicDownloadJob>> comicDownloadJobs({int limit = 50}) async {
+    final data = await _send(
+      'GET',
+      '/api/comic-sources/jobs',
+      query: <String, dynamic>{'limit': limit},
+    );
+    final list = data is Map ? data['jobs'] : null;
+    if (list is! List) return const <ComicDownloadJob>[];
+    return list
+        .whereType<Map<String, dynamic>>()
+        .map(ComicDownloadJob.fromJson)
+        .toList(growable: false);
+  }
+
+  Future<ComicDownloadJob?> comicDownloadJob(String id) async {
+    final data = await _send(
+      'GET',
+      '/api/comic-sources/jobs/${Uri.encodeComponent(id)}',
+    );
+    final raw = data is Map ? data['job'] : null;
+    if (raw is! Map) return null;
+    return ComicDownloadJob.fromJson(Map<String, dynamic>.from(raw));
+  }
+
+  Future<void> cancelComicDownload(String id) => _send(
+    'POST',
+    '/api/comic-sources/jobs/${Uri.encodeComponent(id)}/cancel',
+  );
+
+  Future<void> retryComicDownload(String id) =>
+      _send('POST', '/api/comic-sources/jobs/${Uri.encodeComponent(id)}/retry');
+
+  Future<void> deleteComicDownload(String id) =>
+      _send('DELETE', '/api/comic-sources/jobs/${Uri.encodeComponent(id)}');
 }
 
 int? _intOf(Object? v) {

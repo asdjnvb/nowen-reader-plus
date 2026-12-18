@@ -10,6 +10,7 @@ import '../../core/theme.dart';
 import '../../widgets/cover.dart';
 import '../../widgets/cover_progress.dart';
 import '../../widgets/more_menu.dart';
+import '../../widgets/move_to_library_dialog.dart';
 import '../../widgets/share_dialog.dart';
 import '../../widgets/ui.dart';
 
@@ -146,8 +147,65 @@ class _SeriesDetailPageState extends State<SeriesDetailPage> {
         await _exportVolumes();
       case MoreAction.share:
         await _openShare();
+      case MoreAction.moveToLibrary:
+        await _moveToLibrary();
       case MoreAction.refresh:
         await _refreshPage();
+    }
+  }
+
+  /// 转移书库（整部系列）：拉可写书库、排除源库，确认后整部转移。
+  /// seriesId 不变，转移后刷新详情即可，各卷 ID 的变化由后端处理。
+  Future<void> _moveToLibrary() async {
+    final api = SessionScope.of(context).apiOrNull;
+    if (api == null) return;
+    final detail = _detail;
+    if (detail == null) {
+      _tip('系列信息还没加载好');
+      return;
+    }
+    if (detail.volumes.isEmpty) {
+      _tip('这个系列没有可转移的卷');
+      return;
+    }
+    List<LibraryInfo> libs;
+    try {
+      libs = await api.libraries();
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      _tip('读取书库失败：${e.message}');
+      return;
+    }
+    if (!mounted) return;
+    final sourceId = detail.series.libraryId;
+    final targets = <LibraryRef>[
+      for (final l in libs)
+        if (l.id != sourceId && l.canManage && !l.locked && l.enabled)
+          LibraryRef(id: l.id, name: l.name, typeLabel: l.typeLabel),
+    ];
+    if (targets.isEmpty) {
+      _tip('没有可转移到的书库');
+      return;
+    }
+    final choice = await showMoveToLibraryDialog(
+      context,
+      title: '转移书库（整部系列）',
+      libraries: targets,
+      showStrategy: false,
+      count: detail.volumes.length,
+    );
+    if (choice == null || !mounted) return;
+    try {
+      final result = await api.moveSeriesToLibrary(
+        widget.seriesId,
+        choice.libraryId,
+      );
+      if (!mounted) return;
+      _tip('已转移 ${result.count} 卷到「${choice.libraryName}」');
+      await _load();
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      _tip(e.isUnauthorized ? '登录已过期，请重新登录' : '转移失败：${e.message}');
     }
   }
 

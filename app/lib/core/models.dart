@@ -237,11 +237,11 @@ class LibraryNamingRule {
       );
 
   Map<String, dynamic> toJson() => <String, dynamic>{
-        'enabled': enabled,
-        'stripPrefixRegex': stripPrefixRegex,
-        'stripSuffixRegex': stripSuffixRegex,
-        'translateTitle': translateTitle,
-      };
+    'enabled': enabled,
+    'stripPrefixRegex': stripPrefixRegex,
+    'stripSuffixRegex': stripSuffixRegex,
+    'translateTitle': translateTitle,
+  };
 }
 
 /// 书库「目录分类」的一个节点（`GET /api/libraries/:id/directories`）。
@@ -327,7 +327,8 @@ class LibraryDirectoryPage {
   final int totalPages;
 
   /// 已经下钻到最深一层：这一层目录就是「作品」，不再往下
-  bool get atLeaf => maxDirectoryDepth > 0 && breadcrumbs.length >= maxDirectoryDepth;
+  bool get atLeaf =>
+      maxDirectoryDepth > 0 && breadcrumbs.length >= maxDirectoryDepth;
 
   bool get hasMore => page < totalPages;
 
@@ -826,10 +827,14 @@ class ComicBrief {
     this.comicCount,
     this.coverUrl = '',
     this.relativePath = '',
+    this.libraryId = '',
     this.description = '',
     this.genre = '',
     this.sourceName = '',
   });
+
+  /// 所属书库 ID（详情接口 ComicListItem 带；列表接口可能没有）。
+  final String libraryId;
 
   final String id;
   final String title;
@@ -925,6 +930,7 @@ class ComicBrief {
     comicCount: comicCount,
     coverUrl: coverUrl,
     relativePath: relativePath,
+    libraryId: libraryId,
     description: description,
     genre: genre,
     sourceName: sourceName,
@@ -957,6 +963,7 @@ class ComicBrief {
       comicCount: _asInt(json['comicCount']),
       coverUrl: '${json['coverUrl'] ?? ''}',
       relativePath: '${json['relativePath'] ?? ''}',
+      libraryId: '${json['libraryId'] ?? ''}',
       description: '${json['description'] ?? ''}',
       genre: '${json['genre'] ?? ''}',
       sourceName: '${json['metadataSource'] ?? ''}',
@@ -2383,6 +2390,355 @@ class ExportStream {
   final Stream<Uint8List> stream;
   final String fileName;
   final String mimeType;
+}
+
+/// 内置漫画源（哔咔 / 禁漫）搜索结果的一条作品。
+///
+/// 与 `/api/sources` 的在线小说书源完全独立：这里只做搜索 + 下载进本地书库，
+/// 不支持在线阅读。[cover] 是后端代取的站内相对地址，[coverRef] 是原始图床引用。
+class ComicSourceItem {
+  const ComicSourceItem({
+    required this.source,
+    required this.id,
+    required this.title,
+    this.author = '',
+    this.description = '',
+    this.cover = '',
+    this.coverRef = '',
+    this.categories = const <String>[],
+    this.tags = const <String>[],
+    this.pageCount = 0,
+    this.episodeCount = 0,
+    this.finished = false,
+  });
+
+  final String source;
+  final String id;
+  final String title;
+  final String author;
+  final String description;
+  final String cover;
+  final String coverRef;
+  final List<String> categories;
+  final List<String> tags;
+  final int pageCount;
+  final int episodeCount;
+  final bool finished;
+
+  String get sourceLabel => switch (source) {
+    'bika' => '哔咔',
+    'jm' => '禁漫',
+    _ => source.isEmpty ? '漫画源' : source,
+  };
+
+  /// 单话作品落一个 CBZ，多话作品拆成系列目录。
+  bool get isSeries => episodeCount > 1;
+
+  factory ComicSourceItem.fromJson(Map<String, dynamic> json) =>
+      ComicSourceItem(
+        source: '${json['source'] ?? ''}',
+        id: '${json['id'] ?? ''}',
+        title: '${json['title'] ?? '未命名'}',
+        author: '${json['author'] ?? ''}',
+        description: '${json['description'] ?? ''}',
+        cover: '${json['cover'] ?? ''}',
+        coverRef: '${json['coverRef'] ?? ''}',
+        categories: _tagNames(json['categories']),
+        tags: _tagNames(json['tags']),
+        pageCount: _asInt(json['pageCount']) ?? 0,
+        episodeCount: _asInt(json['episodeCount']) ?? 0,
+        finished: json['finished'] == true,
+      );
+}
+
+/// 漫画源搜索响应：各源可以部分失败，[errors] 按源名给出原因。
+class ComicSourceSearchResult {
+  const ComicSourceSearchResult({
+    this.results = const <ComicSourceItem>[],
+    this.errors = const <String, String>{},
+    this.source = 'all',
+    this.page = 1,
+  });
+
+  final List<ComicSourceItem> results;
+  final Map<String, String> errors;
+  final String source;
+  final int page;
+
+  factory ComicSourceSearchResult.fromJson(Map<String, dynamic> json) {
+    final list = json['results'];
+    final errs = json['errors'];
+    return ComicSourceSearchResult(
+      results: list is List
+          ? list
+                .whereType<Map<String, dynamic>>()
+                .map(ComicSourceItem.fromJson)
+                .toList(growable: false)
+          : const <ComicSourceItem>[],
+      errors: errs is Map
+          ? errs.map((k, v) => MapEntry<String, String>('$k', '$v'))
+          : const <String, String>{},
+      source: '${json['source'] ?? 'all'}',
+      page: _asInt(json['page']) ?? 1,
+    );
+  }
+}
+
+/// 内置漫画源的下载任务（后端 `store.ComicDownloadJob`）。
+///
+/// 进度优先看页；旧任务没有页进度时退回话数。任务记录常驻后端，
+/// 失败 / 取消时保留暂存目录，点「继续下载」走断点续传。
+class ComicDownloadJob {
+  const ComicDownloadJob({
+    required this.id,
+    this.comicId = '',
+    this.title = '',
+    this.author = '',
+    this.libraryId = '',
+    this.targetPath = '',
+    this.mode = '',
+    this.status = '',
+    this.stage = '',
+    this.totalChapters = 0,
+    this.doneChapters = 0,
+    this.totalPages = 0,
+    this.donePages = 0,
+    this.failedPages = 0,
+    this.newComicId = '',
+    this.message = '',
+    this.startedAt = '',
+    this.updatedAt = '',
+    this.finishedAt = '',
+  });
+
+  final String id;
+  final String comicId;
+  final String title;
+  final String author;
+  final String libraryId;
+  final String targetPath;
+  final String mode;
+  final String status;
+  final String stage;
+  final int totalChapters;
+  final int doneChapters;
+  final int totalPages;
+  final int donePages;
+  final int failedPages;
+  final String newComicId;
+  final String message;
+  final String startedAt;
+  final String updatedAt;
+  final String finishedAt;
+
+  bool get isActive => status == 'queued' || status == 'running';
+
+  bool get canRetry => status == 'failed' || status == 'cancelled';
+
+  bool get isDone => status == 'done' || status == 'skipped';
+
+  double get progress {
+    if (totalPages > 0) {
+      return (donePages / totalPages).clamp(0.0, 1.0);
+    }
+    if (totalChapters > 0) {
+      return (doneChapters / totalChapters).clamp(0.0, 1.0);
+    }
+    return 0;
+  }
+
+  String get progressText {
+    if (totalPages > 0) return '$donePages / $totalPages 页';
+    if (totalChapters > 0) return '$doneChapters / $totalChapters 话';
+    return message;
+  }
+
+  String get statusLabel => switch (status) {
+    'queued' => '排队中',
+    'running' => '下载中',
+    'done' => '已完成',
+    'skipped' => '已存在',
+    'failed' => '失败',
+    'cancelled' => '已取消',
+    _ => status.isEmpty ? '任务' : status,
+  };
+
+  factory ComicDownloadJob.fromJson(Map<String, dynamic> json) =>
+      ComicDownloadJob(
+        id: '${json['id'] ?? ''}',
+        comicId: '${json['comicId'] ?? ''}',
+        title: '${json['title'] ?? '未命名'}',
+        author: '${json['author'] ?? ''}',
+        libraryId: '${json['libraryId'] ?? ''}',
+        targetPath: '${json['targetPath'] ?? ''}',
+        mode: '${json['mode'] ?? ''}',
+        status: '${json['status'] ?? ''}',
+        stage: '${json['stage'] ?? ''}',
+        totalChapters: _asInt(json['totalChapters']) ?? 0,
+        doneChapters: _asInt(json['doneChapters']) ?? 0,
+        totalPages: _asInt(json['totalPages']) ?? 0,
+        donePages: _asInt(json['donePages']) ?? 0,
+        failedPages: _asInt(json['failedPages']) ?? 0,
+        newComicId: '${json['newComicId'] ?? ''}',
+        message: '${json['message'] ?? ''}',
+        startedAt: '${json['startedAt'] ?? ''}',
+        updatedAt: '${json['updatedAt'] ?? ''}',
+        finishedAt: '${json['finishedAt'] ?? ''}',
+      );
+}
+
+/// `POST /api/comics/:id/rename-file` 的结果。
+///
+/// 改名后 ID 会变：[id] 是新 ID，[oldId] 是原 ID；进度、书签、标签等
+/// 已在服务端事务里迁到新 ID，客户端要跳到新 ID 的详情页。
+class ComicRenameResult {
+  const ComicRenameResult({
+    required this.id,
+    required this.oldId,
+    required this.filename,
+    this.relativePath = '',
+    this.isFolder = false,
+    this.success = true,
+  });
+
+  final String id;
+  final String oldId;
+  final String filename;
+  final String relativePath;
+  final bool isFolder;
+  final bool success;
+
+  factory ComicRenameResult.fromJson(Map<String, dynamic> json) =>
+      ComicRenameResult(
+        id: '${json['id'] ?? ''}',
+        oldId: '${json['oldId'] ?? ''}',
+        filename: '${json['filename'] ?? ''}',
+        relativePath: '${json['relativePath'] ?? ''}',
+        isFolder: json['isFolder'] == true,
+        success: json['success'] != false,
+      );
+}
+
+/// 单本转移书库的结果（ID 由 libraryId + 相对路径推导，转移后会变化）。
+class ComicMoveResult {
+  const ComicMoveResult({
+    required this.id,
+    required this.oldId,
+    required this.libraryId,
+    this.filename = '',
+    this.relativePath = '',
+    this.isFolder = false,
+    this.success = true,
+  });
+
+  final String id;
+  final String oldId;
+  final String libraryId;
+  final String filename;
+  final String relativePath;
+  final bool isFolder;
+  final bool success;
+
+  factory ComicMoveResult.fromJson(Map<String, dynamic> json) =>
+      ComicMoveResult(
+        id: '${json['id'] ?? ''}',
+        oldId: '${json['oldId'] ?? ''}',
+        libraryId: '${json['libraryId'] ?? ''}',
+        filename: '${json['filename'] ?? ''}',
+        relativePath: '${json['relativePath'] ?? ''}',
+        isFolder: json['isFolder'] == true,
+        success: json['success'] != false,
+      );
+}
+
+/// 批量转移时被跳过的条目（冲突策略 = skip）。
+class BatchMoveSkipped {
+  const BatchMoveSkipped({
+    required this.oldId,
+    this.title = '',
+    this.reason = '',
+  });
+
+  final String oldId;
+  final String title;
+  final String reason;
+
+  factory BatchMoveSkipped.fromJson(Map<String, dynamic> json) =>
+      BatchMoveSkipped(
+        oldId: '${json['oldId'] ?? ''}',
+        title: '${json['title'] ?? ''}',
+        reason: '${json['reason'] ?? ''}',
+      );
+}
+
+/// 批量转移书库的结果（整批原子）。
+class BatchMoveResult {
+  const BatchMoveResult({
+    required this.targetLibraryId,
+    this.moved = const <ComicMoveResult>[],
+    this.skipped = const <BatchMoveSkipped>[],
+    this.count = 0,
+    this.skippedCount = 0,
+    this.success = true,
+  });
+
+  final String targetLibraryId;
+  final List<ComicMoveResult> moved;
+  final List<BatchMoveSkipped> skipped;
+  final int count;
+  final int skippedCount;
+  final bool success;
+
+  factory BatchMoveResult.fromJson(Map<String, dynamic> json) =>
+      BatchMoveResult(
+        targetLibraryId: '${json['targetLibraryId'] ?? ''}',
+        moved: (json['moved'] as List? ?? const <dynamic>[])
+            .whereType<Map>()
+            .map((m) => ComicMoveResult.fromJson(Map<String, dynamic>.from(m)))
+            .toList(),
+        skipped: (json['skipped'] as List? ?? const <dynamic>[])
+            .whereType<Map>()
+            .map((m) => BatchMoveSkipped.fromJson(Map<String, dynamic>.from(m)))
+            .toList(),
+        count: _asInt(json['count']) ?? 0,
+        skippedCount: _asInt(json['skippedCount']) ?? 0,
+        success: json['success'] != false,
+      );
+}
+
+/// 整部系列转移书库的结果（seriesId 不变）。
+class SeriesMoveResult {
+  const SeriesMoveResult({
+    required this.seriesId,
+    required this.libraryId,
+    this.rootRelativePath = '',
+    this.coverComicId = '',
+    this.moved = const <ComicMoveResult>[],
+    this.count = 0,
+    this.success = true,
+  });
+
+  final String seriesId;
+  final String libraryId;
+  final String rootRelativePath;
+  final String coverComicId;
+  final List<ComicMoveResult> moved;
+  final int count;
+  final bool success;
+
+  factory SeriesMoveResult.fromJson(Map<String, dynamic> json) =>
+      SeriesMoveResult(
+        seriesId: '${json['seriesId'] ?? ''}',
+        libraryId: '${json['libraryId'] ?? ''}',
+        rootRelativePath: '${json['rootRelativePath'] ?? ''}',
+        coverComicId: '${json['coverComicId'] ?? ''}',
+        moved: (json['moved'] as List? ?? const <dynamic>[])
+            .whereType<Map>()
+            .map((m) => ComicMoveResult.fromJson(Map<String, dynamic>.from(m)))
+            .toList(),
+        count: _asInt(json['count']) ?? 0,
+        success: json['success'] != false,
+      );
 }
 
 String? _firstString(Map<String, dynamic> json, List<String> keys) {

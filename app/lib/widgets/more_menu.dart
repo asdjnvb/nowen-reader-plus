@@ -3,8 +3,8 @@ import 'package:flutter/material.dart';
 import '../core/theme.dart';
 import 'popover.dart';
 
-/// 右上角「更多」浮窗里的三个动作（顺序即展示顺序）。
-enum MoreAction { export, share, refresh }
+/// 右上角「更多」浮窗里的动作（顺序即展示顺序）。
+enum MoreAction { export, share, moveToLibrary, refresh }
 
 /// 贴着右上角三点按钮展开的「更多操作」浮窗（导出 / 分享 / 刷新）。
 ///
@@ -53,6 +53,11 @@ Future<MoreAction?> showMorePopover(
                 icon: Icons.share_outlined,
                 label: '分享',
                 onTap: () => close(MoreAction.share),
+              ),
+              _MoreRow(
+                icon: Icons.drive_file_move_outlined,
+                label: '转移书库',
+                onTap: () => close(MoreAction.moveToLibrary),
               ),
               _MoreRow(
                 icon: Icons.refresh_rounded,
