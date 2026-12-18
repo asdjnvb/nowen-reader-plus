@@ -144,3 +144,34 @@ func TestApplySeriesScrapedMetadata(t *testing.T) {
 		t.Fatalf("non-admin manager apply status = %d, want 403", response.Code)
 	}
 }
+
+func TestFilterSeriesMetadataSourcesAdultProviders(t *testing.T) {
+	t.Setenv("DATA_DIR", t.TempDir())
+	originalConfig := config.GetSiteConfig()
+	t.Cleanup(func() { _ = config.SaveSiteConfig(&originalConfig) })
+
+	siteConfig := originalConfig
+
+	// 成人向源关闭时，系列刮削白名单应剔除 bika / jm
+	off := false
+	siteConfig.AdultSourcesEnabled = &off
+	if err := config.SaveSiteConfig(&siteConfig); err != nil {
+		t.Fatal(err)
+	}
+	if got := filterSeriesMetadataSources([]string{"anilist", "bika", "jm"}, "comic"); !reflect.DeepEqual(got, []string{"anilist"}) {
+		t.Fatalf("adult disabled comic sources = %#v", got)
+	}
+
+	// 成人向源开启时，漫画系列应允许 bika / jm，小说系列仍剔除
+	on := true
+	siteConfig.AdultSourcesEnabled = &on
+	if err := config.SaveSiteConfig(&siteConfig); err != nil {
+		t.Fatal(err)
+	}
+	if got := filterSeriesMetadataSources([]string{"bika", "jm", "anilist", "bika"}, "comic"); !reflect.DeepEqual(got, []string{"bika", "jm", "anilist"}) {
+		t.Fatalf("adult enabled comic sources = %#v", got)
+	}
+	if got := filterSeriesMetadataSources([]string{"bika", "jm", "googlebooks"}, "novel"); !reflect.DeepEqual(got, []string{"googlebooks"}) {
+		t.Fatalf("adult enabled novel sources = %#v", got)
+	}
+}

@@ -28,10 +28,32 @@ type LibraryDirectoryNode struct {
 	sortKey     string
 }
 
+const (
+	DirectorySortName      = "name"
+	DirectorySortWorksDesc = "works_desc"
+	DirectorySortWorksAsc  = "works_asc"
+)
+
+// NormalizeDirectorySort validates a directory sort mode; empty defaults to name.
+func NormalizeDirectorySort(raw string) (string, bool) {
+	switch strings.TrimSpace(raw) {
+	case "", DirectorySortName:
+		return DirectorySortName, true
+	case DirectorySortWorksDesc:
+		return DirectorySortWorksDesc, true
+	case DirectorySortWorksAsc:
+		return DirectorySortWorksAsc, true
+	default:
+		return "", false
+	}
+}
+
 type LibraryDirectoryQueryOptions struct {
 	LibraryID string
 	UserID    string
 	Parent    string
+	Keyword   string
+	Sort      string
 	Page      int
 	PageSize  int
 }
@@ -260,7 +282,36 @@ func ListLibraryDirectories(opts LibraryDirectoryQueryOptions) (*LibraryDirector
 		return nil, fmt.Errorf("iterate library directories: %w", err)
 	}
 
+	keywordTokens := strings.Fields(normalizeTitleForSort(opts.Keyword))
+	if len(keywordTokens) > 0 {
+		filtered := make([]LibraryDirectoryNode, 0, len(nodes))
+		for _, node := range nodes {
+			searchKey := normalizeTitleForSort(node.Name)
+			matched := true
+			for _, token := range keywordTokens {
+				if !strings.Contains(searchKey, token) {
+					matched = false
+					break
+				}
+			}
+			if matched {
+				filtered = append(filtered, node)
+			}
+		}
+		nodes = filtered
+	}
+
+	sortMode, ok := NormalizeDirectorySort(opts.Sort)
+	if !ok {
+		sortMode = DirectorySortName
+	}
 	sort.SliceStable(nodes, func(i, j int) bool {
+		if sortMode != DirectorySortName && nodes[i].WorkCount != nodes[j].WorkCount {
+			if sortMode == DirectorySortWorksDesc {
+				return nodes[i].WorkCount > nodes[j].WorkCount
+			}
+			return nodes[i].WorkCount < nodes[j].WorkCount
+		}
 		if nodes[i].sortKey != nodes[j].sortKey {
 			return nodes[i].sortKey < nodes[j].sortKey
 		}

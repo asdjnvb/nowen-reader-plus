@@ -397,6 +397,63 @@ export interface RenameComicFileResult {
   isFolder: boolean;
 }
 
+export interface MoveComicToLibraryResult {
+  success?: boolean;
+  /** 转移后的新漫画 ID（ID 由 libraryId + 相对路径推导，转移后会变化） */
+  id: string;
+  oldId: string;
+  libraryId: string;
+  filename: string;
+  relativePath: string;
+  isFolder: boolean;
+}
+
+/** 书库转移冲突策略：fail=遇冲突失败（默认），skip=跳过冲突项，rename=自动加后缀重命名 */
+export type MoveConflictStrategy = "fail" | "skip" | "rename";
+
+/**
+ * 把单本漫画转移到目标书库（同盘移动，跨盘自动复制校验；系列内单卷会被拒绝）。
+ * 转移后漫画 ID 会变化，阅读进度/书签/标签/分享等全部保留。
+ */
+export async function moveComicToLibrary(
+  comicId: string,
+  targetLibraryId: string,
+  conflictStrategy: "fail" | "rename" = "fail"
+): Promise<MoveComicToLibraryResult> {
+  return apiClient.post<MoveComicToLibraryResult>(`/api/comics/${comicId}/move-to-library`, { targetLibraryId, conflictStrategy });
+}
+
+export interface BatchMoveSkippedItem {
+  oldId: string;
+  title?: string;
+  reason: string;
+}
+
+export interface BatchMoveResult {
+  success?: boolean;
+  targetLibraryId: string;
+  moved: MoveComicToLibraryResult[];
+  skipped: BatchMoveSkippedItem[];
+  count: number;
+  skippedCount: number;
+}
+
+/**
+ * 批量转移书库（整批原子：任一项失败全部回滚）。
+ * 支持漫画 ID 与书架系列虚拟 ID（series-xxx）；系列内卷须整部一起转移。
+ */
+export async function moveComicsToLibrary(
+  comicIds: string[],
+  targetLibraryId: string,
+  conflictStrategy: MoveConflictStrategy = "fail"
+): Promise<BatchMoveResult> {
+  return apiClient.post<BatchMoveResult>("/api/comics/move-to-library", {
+    comicIds,
+    targetLibraryId,
+    conflictStrategy,
+  });
+}
+
 /**
  * 修改本地文件的文件名（仅文件名，不含目录；文件须保留原扩展名）。
  * 改名后漫画 ID 会变化，阅读进度/书签/标签/分享等全部保留。

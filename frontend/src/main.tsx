@@ -158,6 +158,21 @@ function ShareRouteFallback() {
   );
 }
 
+/** 旧目录分类独立页链接兜底：重定向到书架页并带上书库与目录筛选参数 */
+function DirectoryRouteRedirect() {
+  const params = useParams() as { libraryId?: string; "*"?: string };
+  const libraryId = params.libraryId || "";
+  const dir = String(params["*"] || "")
+    .split("/")
+    .filter((segment) => segment.length > 0)
+    .join("/");
+  const query = new URLSearchParams();
+  if (libraryId) query.set("lib", libraryId);
+  if (dir) query.set("dir", dir);
+  const qs = query.toString();
+  return <Navigate to={`/books${qs ? `?${qs}` : ""}`} replace />;
+}
+
 function AppRoutes() {
   return (
     <Routes>
@@ -174,6 +189,7 @@ function AppRoutes() {
         <Route element={<ShellRouteLayout />}>
           <Route index element={<Home />} />
           <Route path="books" element={<BooksPage />} />
+          <Route path="directory/:libraryId/*" element={<DirectoryRouteRedirect />} />
           <Route path="favorites" element={<BooksPage favoritesView />} />
           <Route path="recommendations" element={<Recommendations />} />
           <Route path="stats" element={<Stats />} />

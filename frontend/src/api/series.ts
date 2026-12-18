@@ -83,6 +83,34 @@ export async function redetectSeries(id: string): Promise<void> {
   await apiClient.post(`/api/series/${encodeURIComponent(id)}/re-detect`);
 }
 
+export interface SeriesMoveResult {
+  success?: boolean;
+  seriesId: string;
+  libraryId: string;
+  rootRelativePath: string;
+  coverComicId: string;
+  moved: Array<{
+    id: string;
+    oldId: string;
+    libraryId: string;
+    filename: string;
+    relativePath: string;
+    isFolder: boolean;
+  }>;
+  count: number;
+}
+
+/** 把整个系列（全部卷 + 系列记录）转移到目标书库；seriesId 不变，各卷 ID 会变化。 */
+export async function moveSeriesToLibrary(
+  seriesId: string,
+  targetLibraryId: string,
+): Promise<SeriesMoveResult> {
+  return apiClient.post<SeriesMoveResult>(
+    `/api/series/${encodeURIComponent(seriesId)}/move-to-library`,
+    { targetLibraryId },
+  );
+}
+
 export async function removeSeriesRelationship(id: string): Promise<void> {
   await apiClient.delete(`/api/series/${encodeURIComponent(id)}`);
 }

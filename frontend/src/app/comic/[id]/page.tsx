@@ -18,6 +18,7 @@ import {
   clearAllComicCategories,
   updateComicMetadata,
   renameComicFile,
+  moveComicToLibrary,
   ApiCategory,
 } from "@/hooks/useComics";
 import type { ComicMetadataUpdate } from "@/hooks/useComics";
@@ -49,6 +50,7 @@ import {
   Check,
   Save,
   FolderOpen,
+  FolderInput,
   Loader2,
   ChevronDown,
 } from "lucide-react";
@@ -56,6 +58,8 @@ import { useTranslation, useLocale } from "@/lib/i18n";
 import ForbiddenPage from "@/components/ForbiddenPage";
 import OnlineImportDialog from "@/components/OnlineImportDialog";
 import ComicShareDialog from "@/components/ComicShareDialog";
+import ModalDialog from "@/components/ModalDialog";
+import { fetchAccessibleLibraries, type Library as ApiLibrary } from "@/api/libraries";
 import { useToast } from "@/components/Toast";
 import { MetadataScrapePanel } from "@/components/MetadataScrapePanel";
 import { SimilarComics } from "@/components/Recommendations";
@@ -433,6 +437,13 @@ export default function ComicDetailPage() {
   // 元数据编辑表单里的「文件名」（文件漫画只编辑主体名、扩展名固定；图片文件夹漫画编辑整个文件夹名）
   const [metaFileName, setMetaFileName] = useState("");
 
+  // 转移书库弹窗
+  const [moveLibraryOpen, setMoveLibraryOpen] = useState(false);
+  const [moveLibraries, setMoveLibraries] = useState<ApiLibrary[]>([]);
+  const [moveLibrariesLoading, setMoveLibrariesLoading] = useState(false);
+  const [moveTargetId, setMoveTargetId] = useState("");
+  const [moveBusy, setMoveBusy] = useState(false);
+
   // Auto-init categories on first load
   useEffect(() => {
     if (categoriesLoaded && allCategories.length === 0) {
@@ -599,6 +610,61 @@ export default function ComicDetailPage() {
       setMetaSaving(false);
     }
   }, [canWriteBack, comicId, fileInfo, genreDraft, genreTokens, isOnline, metaFileName, metaForm, refetch, router, toast, writeBackToFile]);
+
+  // 打开「转移书库」弹窗：加载当前用户可访问的书库列表
+  const openMoveLibraryDialog = useCallback(async () => {
+    setMoveLibraryOpen(true);
+    setMoveTargetId("");
+    setMoveLibrariesLoading(true);
+    try {
+      const libs = await fetchAccessibleLibraries();
+      setMoveLibraries(libs);
+    } catch {
+      setMoveLibraries([]);
+      toast.error("加载书库列表失败");
+    } finally {
+      setMoveLibrariesLoading(false);
+    }
+  }, [toast]);
+
+  // 需要转移的目标书库：排除当前书库、无管理权限、已锁定或已禁用的书库
+  const moveTargetLibraries = useMemo(
+    () =>
+      moveLibraries.filter(
+        (lib) =>
+          lib.id !== comic?.libraryId &&
+          lib.canManage === true &&
+          !lib.locked &&
+          lib.enabled !== false
+      ),
+    [moveLibraries, comic?.libraryId]
+  );
+
+  // 确认转移：单本同盘移动到目标书库，ID 会变化，成功后跳转到新 ID
+  const handleMoveToLibrary = useCallback(async () => {
+    if (!moveTargetId) {
+      toast.error("请选择目标书库");
+      return;
+    }
+    setMoveBusy(true);
+    try {
+      const moved = await moveComicToLibrary(comicId, moveTargetId);
+      invalidateComicsCache();
+      setMoveLibraryOpen(false);
+      const targetName = moveLibraries.find((lib) => lib.id === moveTargetId)?.name || "目标书库";
+      toast.success(`已转移到「${targetName}」`);
+      const nextId = moved.id || comicId;
+      if (nextId !== comicId) {
+        router.replace(`/comic/${encodeURIComponent(nextId)}`);
+      } else {
+        refetch();
+      }
+    } catch (e: unknown) {
+      toast.error((e as { message?: string })?.message || "转移书库失败");
+    } finally {
+      setMoveBusy(false);
+    }
+  }, [comicId, moveLibraries, moveTargetId, refetch, router, toast]);
 
   const handleToggleFavorite = useCallback(async () => {
     try {
@@ -938,6 +1004,16 @@ export default function ComicDetailPage() {
           <Pencil className="h-3 w-3" />
           <span>{t.metadata?.editMetadata || "Edit"}</span>
         </button>
+        {!isOnline && comic?.libraryId && (
+          <button
+            onClick={() => void openMoveLibraryDialog()}
+            className="flex items-center gap-1 rounded-md border border-border/40 bg-card/50 px-1.5 py-0.5 text-[10px] font-medium text-muted transition-all hover:text-foreground hover:border-border"
+            title="转移书库"
+          >
+            <FolderInput className="h-3 w-3" />
+            <span>转移书库</span>
+          </button>
+        )}
         <div className="relative">
           <div className="flex items-center gap-0">
             <button
@@ -2239,6 +2315,99 @@ export default function ComicDetailPage() {
         comicId={comicId}
         comicTitle={comic?.title}
       />
+
+      {/* 转移书库弹窗（一期：单本、同盘、保持原相对路径） */}
+      <ModalDialog
+        open={moveLibraryOpen}
+        onClose={() => {
+          if (!moveBusy) setMoveLibraryOpen(false);
+        }}
+        dismissible={!moveBusy}
+        ariaLabelledBy="move-library-dialog-title"
+        className="w-[min(420px,calc(100vw-1.5rem))]"
+      >
+        <div className="flex max-h-[calc(100dvh-2rem)] flex-col overflow-hidden rounded-2xl border border-border bg-card text-foreground shadow-2xl animate-modal-in">
+          <div className="flex items-start justify-between gap-3 border-b border-border/70 px-5 py-4">
+            <div className="flex min-w-0 items-center gap-3">
+              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-accent/10 text-accent">
+                <FolderInput className="h-5 w-5" />
+              </span>
+              <div className="min-w-0">
+                <h2 id="move-library-dialog-title" className="text-base font-semibold text-foreground">
+                  转移书库
+                </h2>
+                <p className="mt-0.5 truncate text-xs text-muted">{comic?.title || "移动到其它书库目录"}</p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                if (!moveBusy) setMoveLibraryOpen(false);
+              }}
+              aria-label="关闭"
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-muted transition-colors hover:bg-card-hover hover:text-foreground"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+          <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
+            {moveLibrariesLoading ? (
+              <div className="flex items-center justify-center gap-2 py-6 text-xs text-muted">
+                <Loader2 className="h-4 w-4 animate-spin" />
+                正在加载书库…
+              </div>
+            ) : moveTargetLibraries.length === 0 ? (
+              <p className="rounded-xl border border-border/60 bg-background/50 px-3 py-4 text-center text-xs text-muted">
+                没有可转移的目标书库（需要启用且有管理权限的其它书库）。
+              </p>
+            ) : (
+              <div className="space-y-1.5">
+                {moveTargetLibraries.map((lib) => {
+                  const selected = moveTargetId === lib.id;
+                  return (
+                    <button
+                      key={lib.id}
+                      type="button"
+                      onClick={() => setMoveTargetId(lib.id)}
+                      disabled={moveBusy}
+                      className={`flex w-full items-center justify-between gap-2 rounded-lg border px-3 py-2 text-left text-sm transition-colors ${
+                        selected
+                          ? "border-accent/60 bg-accent/10 text-foreground"
+                          : "border-border/50 bg-background/40 text-foreground hover:border-accent/40"
+                      }`}
+                    >
+                      <span className="min-w-0 flex-1 truncate">{lib.name}</span>
+                      <span className="shrink-0 text-[11px] text-muted">{lib.comicCount} 本</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+            <p className="mt-3 text-[11px] leading-relaxed text-muted/70">
+              保持原相对路径移动到目标书库（多根目录取第一个可用根目录）；同盘立即完成，跨盘自动复制校验后替换。转移后 ID 会变化并自动跳转；阅读进度、书签、标签、分享均保留。属于系列的漫画请到系列页使用「转移书库」整部转移。
+            </p>
+          </div>
+          <div className="flex items-center justify-end gap-2 border-t border-border/70 px-5 py-3">
+            <button
+              type="button"
+              onClick={() => setMoveLibraryOpen(false)}
+              disabled={moveBusy}
+              className="rounded-lg bg-background px-3 py-1.5 text-xs font-medium text-muted ring-1 ring-border/60 transition-colors hover:text-foreground disabled:opacity-50"
+            >
+              取消
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleMoveToLibrary()}
+              disabled={!moveTargetId || moveBusy || moveLibrariesLoading}
+              className="flex items-center gap-1.5 rounded-lg bg-accent px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-accent-hover disabled:opacity-50"
+            >
+              {moveBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <FolderInput className="h-3.5 w-3.5" />}
+              {moveBusy ? "转移中…" : "确认转移"}
+            </button>
+          </div>
+        </div>
+      </ModalDialog>
     </div>
   );
 }

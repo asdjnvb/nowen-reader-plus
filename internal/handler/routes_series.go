@@ -20,6 +20,8 @@ func registerSeriesRoutes(api *gin.RouterGroup) {
 		series.PUT("/:id/categories", handler.SetCategories)
 		series.PUT("/:id/structure", handler.UpdateStructure)
 		series.PUT("/:id/favorite", handler.ToggleFavorite)
+		// 整个系列转移书库（二期）：系列记录 + 全部卷同一事务迁移，seriesId 不变
+		series.POST("/:id/move-to-library", handler.MoveToLibrary)
 		series.POST("/:id/re-detect", handler.Redetect)
 		series.POST("/:id/scrape-metadata", middleware.AdminRequired(), middleware.ScraperRequired(), handler.ScrapeMetadata)
 		series.POST("/:id/apply-metadata", middleware.AdminRequired(), middleware.ScraperRequired(), handler.ApplyScrapedMetadata)

@@ -17,6 +17,7 @@ import {
   Download,
   Eye,
   FileText,
+  FolderInput,
   Globe,
   Grid2X2,
   Heart,
@@ -37,7 +38,7 @@ import {
   User,
   X,
 } from "lucide-react";
-import { deleteSeriesContent, fetchSeriesDetail, redetectSeries, setSeriesCategories, toggleSeriesFavorite, updateSeries, updateSeriesStructure } from "@/api/series";
+import { deleteSeriesContent, fetchSeriesDetail, moveSeriesToLibrary, redetectSeries, setSeriesCategories, toggleSeriesFavorite, updateSeries, updateSeriesStructure } from "@/api/series";
 import { batchOperation, updateComicMetadata } from "@/api/comics";
 import type { ComicMetadataUpdate } from "@/api/comics";
 import { apiPath } from "@/lib/base-path";
@@ -48,6 +49,7 @@ import DetailAmbientBackdrop from "@/components/DetailAmbientBackdrop";
 import { useToast } from "@/components/Toast";
 import { GroupMetadataSearch } from "@/components/GroupMetadataSearch";
 import ComicShareDialog from "@/components/ComicShareDialog";
+import MoveToLibraryDialog from "@/components/MoveToLibraryDialog";
 import type { SeriesDetail, SeriesItem } from "@/types/series";
 import { useAuth } from "@/lib/auth-context";
 import { calculateStoredReadingProgress, isStoredReadingFinished } from "@/lib/progress";
@@ -137,6 +139,8 @@ export default function SeriesDetailPage() {
   const [showScraper, setShowScraper] = useState(false);
   // 系列只读分享弹窗
   const [shareOpen, setShareOpen] = useState(false);
+  // 整部系列转移书库弹窗
+  const [moveOpen, setMoveOpen] = useState(false);
   const [draftItems, setDraftItems] = useState<Record<string, { sectionId: string; sortIndex: number }>>({});
   const [draftOrder, setDraftOrder] = useState<string[]>([]);
   const [chapterBatchMode, setChapterBatchMode] = useState(false);
@@ -752,6 +756,9 @@ export default function SeriesDetailPage() {
                 {series.canManage && <button onClick={handleRedetect} disabled={busy || series.manualLocked} className="flex h-10 items-center gap-2 rounded-xl border border-border px-4 text-sm text-muted hover:text-foreground disabled:opacity-40"><RefreshCw className={`h-4 w-4 ${busy ? "animate-spin" : ""}`} />重新识别</button>}
                 <button onClick={openDownload} disabled={allItems.length === 0} className="flex h-10 items-center gap-2 rounded-xl border border-border px-4 text-sm text-foreground hover:bg-background disabled:opacity-40"><Download className="h-4 w-4" />下载整部</button>
                 <button onClick={() => setShareOpen(true)} className="flex h-10 items-center gap-2 rounded-xl border border-border px-4 text-sm text-foreground hover:bg-background"><Share2 className="h-4 w-4" />分享系列</button>
+                {series.canManage && (
+                  <button onClick={() => setMoveOpen(true)} className="flex h-10 items-center gap-2 rounded-xl border border-border px-4 text-sm text-foreground hover:bg-background"><FolderInput className="h-4 w-4" />转移书库</button>
+                )}
               </div>
 
               <div className="mt-5 max-w-3xl border-t border-border/50 pt-4">
@@ -1394,6 +1401,23 @@ export default function SeriesDetailPage() {
           onClose={() => setShareOpen(false)}
           seriesId={detail.series.id}
           comicTitle={detail.series.title}
+        />
+      )}
+
+      {detail && (
+        <MoveToLibraryDialog
+          open={moveOpen}
+          onClose={() => setMoveOpen(false)}
+          subtitle={detail.series.title}
+          currentLibraryId={detail.series.libraryId}
+          allowSkip
+          onConfirm={async (targetLibraryId) => {
+            const result = await moveSeriesToLibrary(detail.series.id, targetLibraryId);
+            invalidateComicsCache();
+            toast.success(`已整部转移 ${result.count} 卷`);
+            await load();
+          }}
+          hint="整部系列（全部卷 + 系列记录）一起转移，保留系列标签、分类、收藏与分享链接；系列 ID 不变，各卷 ID 会随书库变化。保持原目录结构，同盘立即完成，跨盘自动复制校验后替换。"
         />
       )}
 

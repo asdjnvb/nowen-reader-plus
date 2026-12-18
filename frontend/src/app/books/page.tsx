@@ -5,6 +5,8 @@ import { useState, useMemo, useRef, useCallback, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import Navbar from "@/components/Navbar";
 import ComicCard from "@/components/ComicCard";
+import DirectoryCategoryGrid from "@/components/DirectoryCategoryGrid";
+import DirectoryCategoryDialog from "@/components/DirectoryCategoryDialog";
 import TagFilter from "@/components/TagFilter";
 import StatsBar from "@/components/StatsBar";
 import CategoryFilter from "@/components/CategoryFilter";
@@ -34,7 +36,8 @@ import ComicContextMenu from "@/components/ComicContextMenu";
 import ScrollReveal from "@/components/ScrollReveal";
 import { useToast } from "@/components/Toast";
 import { createGroup } from "@/api/groups";
-import { toggleComicFavorite, deleteComicById } from "@/api/comics";
+import { toggleComicFavorite, deleteComicById, moveComicsToLibrary } from "@/api/comics";
+import MoveToLibraryDialog from "@/components/MoveToLibraryDialog";
 import { deleteSeriesContent, toggleSeriesFavorite } from "@/api/series";
 import {
   fetchLibraries,
@@ -48,8 +51,8 @@ import {
   type LibraryDirectoryListResponse,
 } from "@/api/libraries";
 import { useAuth } from "@/lib/auth-context";
-import { calculateStoredReadingProgress } from "@/lib/progress";
 import { seriesIdFromShelfId } from "@/lib/series-id";
+import { apiToComic } from "@/lib/comic-mappers";
 import { useLibraryTags } from "@/hooks/useLibraryTags";
 import { emitTagsUpdated } from "@/lib/sync-event";
 import { readMetadataFilters, readTagFilters } from "@/lib/tag-navigation";
@@ -57,6 +60,10 @@ import { ONLINE_SHELF_ID, isOnlineShelfId } from "@/lib/online-shelf";
 import { fetchOnlineLibraryCount } from "@/api/sources";
 
 const DEFAULT_PAGE_SIZE = 24;
+/** 书架页目录分类区块只展示前 N 个预览，完整浏览在目录分类弹窗中完成 */
+const DIRECTORY_PREVIEW_SIZE = 8;
+/** 书架页目录分类预览固定按名称排序，与弹窗默认排序一致 */
+const DIRECTORY_PREVIEW_SORT = "name" as const;
 
 /** Debounce hook: delays value updates to avoid rapid-fire API calls */
 function useDebouncedValue<T>(value: T, delay: number): T {
@@ -67,63 +74,6 @@ function useDebouncedValue<T>(value: T, delay: number): T {
   }, [value, delay]);
   return debouncedValue;
 }
-
-// Convert API comic to display comic
-function apiToComic(api: ApiComic): Comic {
-  const isSeriesItem = seriesIdFromShelfId(api.id) !== null;
-  const progress = isSeriesItem
-    ? api.readingStatus === "finished" || (api.pageCount > 0 && api.lastReadPage >= api.pageCount)
-      ? 100
-      : api.pageCount > 0
-        ? Math.min(100, Math.max(0, Math.round((api.lastReadPage / api.pageCount) * 100)))
-        : 0
-    : api.pageCount > 0
-      ? calculateStoredReadingProgress(api.lastReadPage, api.pageCount, api.lastReadAt, api.readingStatus)
-      : 0;
-  return {
-    id: api.id,
-    title: api.title,
-    titleSortKey: api.titleSortKey,
-    coverUrl: api.coverUrl,
-    coverAspectRatio: api.coverAspectRatio || 0,
-    tags: (api.tags || []).map((t) => t.name),
-    tagData: api.tags || [],
-    pageCount: api.pageCount,
-    fileSize: api.fileSize,
-    addedAt: api.addedAt || undefined,
-    progress,
-    lastRead: api.lastReadAt || undefined,
-    lastReadAt: api.lastReadAt,
-    isFavorite: api.isFavorite,
-    rating: api.rating ?? undefined,
-    lastReadPage: api.lastReadPage,
-    sortOrder: api.sortOrder,
-    totalReadTime: api.totalReadTime,
-    readingStatus: api.readingStatus,
-    categories: api.categories || [],
-    filename: api.filename,
-    author: api.author || undefined,
-    publisher: api.publisher || undefined,
-    type: api.type,
-    externalRating: api.externalRating,
-    externalRatingMax: api.externalRatingMax,
-    externalRatingSource: api.externalRatingSource,
-    libraryId: api.libraryId,
-    comicCount: api.comicCount,
-    canManage: api.canManage,
-    canDownload: api.canDownload,
-    relativePath: api.relativePath,
-    format: api.format,
-    editionLabel: api.editionLabel,
-    editionGroupId: api.editionGroupId,
-    formats: api.formats,
-    editionCount: api.editionCount,
-    preferredComicId: api.preferredComicId,
-    fileLocation: api.fileLocation,
-    editions: api.editions,
-  };
-}
-
 
 /** 安全读取 localStorage 中的字符串数组，损坏时 fallback 到 [] */
 function readStringArrayFromLocalStorage(key: string): string[] {
@@ -208,6 +158,8 @@ export default function BooksPage({ favoritesView = false }: { favoritesView?: b
   const [accessibleLibraries, setAccessibleLibraries] = useState<Library[]>([]);
   const [accessibleLibrariesLoaded, setAccessibleLibrariesLoaded] = useState(false);
   const [directoryRefreshTick, setDirectoryRefreshTick] = useState(0);
+  // 目录分类弹窗：记录目标书库与打开时定位到的目录路径（null 表示关闭）
+  const [directoryDialog, setDirectoryDialog] = useState<{ libraryId: string; startPath: string } | null>(null);
   // 在线书源书库（虚拟书库）中的书籍数量，用于渲染对应标签。
   const [onlineShelfCount, setOnlineShelfCount] = useState(0);
 
@@ -358,6 +310,7 @@ export default function BooksPage({ favoritesView = false }: { favoritesView?: b
   // Batch selection
   const [batchMode, setBatchMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [showMoveLibraryDialog, setShowMoveLibraryDialog] = useState(false);
   const lastSelectedIdRef = useRef<string | null>(null);
   const [contextDeleteTarget, setContextDeleteTarget] = useState<Comic | null>(null);
   const [contextDeleteFiles, setContextDeleteFiles] = useState(false);
@@ -533,20 +486,12 @@ export default function BooksPage({ favoritesView = false }: { favoritesView?: b
   }, [onlineShelfActive, effectiveDirectoryPath, activeDirectoryLibraryId, selectedLibraryIds]);
 
   const directoryQueryKey = JSON.stringify([user?.id, user?.role, activeDirectoryLibraryId, effectiveDirectoryPath]);
-  const [directoryPagination, setDirectoryPagination] = useState<{ key: string; page: number } | null>(() => {
-    try {
-      const saved = JSON.parse(sessionStorage.getItem("homeFilter:directoryPagination") || "null");
-      return saved && typeof saved.key === "string" && Number.isInteger(saved.page) && saved.page > 0 ? saved : null;
-    } catch {
-      return null;
-    }
-  });
-  const directoryPage = directoryPagination?.key === directoryQueryKey ? directoryPagination.page : 1;
-  useEffect(() => {
-    if (directoryPagination) {
-      sessionStorage.setItem("homeFilter:directoryPagination", JSON.stringify(directoryPagination));
-    }
-  }, [directoryPagination]);
+  // 首页只取前 8 个分类作预览（固定名称排序），完整浏览交给 /directory 独立页
+  const previewDirectoryOptions = {
+    page: 1,
+    pageSize: DIRECTORY_PREVIEW_SIZE,
+    sort: DIRECTORY_PREVIEW_SORT,
+  };
 
   const [directoryListingResult, setDirectoryListing] = useState<LibraryDirectoryListResponse | null>(() => {
     const initialLibId =
@@ -554,27 +499,46 @@ export default function BooksPage({ favoritesView = false }: { favoritesView?: b
         ? selectedLibraryIds[0]
         : directoryLibraryHint;
     if (!initialLibId) return null;
-    return getCachedLibraryDirectories(initialLibId, { parent: directoryPath, page: directoryPage });
+    return getCachedLibraryDirectories(initialLibId, { parent: directoryPath, ...previewDirectoryOptions });
   });
   const [directoryLoading, setDirectoryLoading] = useState(false);
   const [directoryListingKey, setDirectoryListingKey] = useState(directoryQueryKey);
   const directoryListing = directoryListingKey === directoryQueryKey
     && directoryListingResult?.libraryId === activeDirectoryLibraryId
     && directoryListingResult.parent === effectiveDirectoryPath
-    && directoryListingResult.page === directoryPage ? directoryListingResult : null;
+    && directoryListingResult.page === 1
+    && directoryListingResult.pageSize === DIRECTORY_PREVIEW_SIZE ? directoryListingResult : null;
 
   const handleNavigateDirectory = useCallback(
-    (nextPath: string) => {
+    (nextPath: string, targetLibraryId?: string) => {
+      const libId = targetLibraryId || activeDirectoryLibraryId;
+      if (libId && libId !== activeDirectoryLibraryId) {
+        // 多书库场景下从目录弹窗选中某书库的分类：先切到该书库，再在书架页原地筛选
+        setSelectedLibraryIds([libId]);
+        setDirectoryLibraryHint(libId);
+        sessionStorage.setItem("homeFilter:dirLibId", libId);
+      }
       setDirectoryPath(nextPath);
-      if (nextPath && activeDirectoryLibraryId) {
-        setDirectoryLibraryHint(activeDirectoryLibraryId);
-        sessionStorage.setItem("homeFilter:dirLibId", activeDirectoryLibraryId);
-      } else if (!nextPath) {
+      if (nextPath) {
+        if (libId) {
+          setDirectoryLibraryHint(libId);
+          sessionStorage.setItem("homeFilter:dirLibId", libId);
+        }
+      } else {
         sessionStorage.removeItem("homeFilter:dirLibId");
       }
       setCurrentPage(1);
     },
     [activeDirectoryLibraryId]
+  );
+
+  const handleDirectoryDialogSelect = useCallback(
+    (nextPath: string) => {
+      const targetLibraryId = directoryDialog?.libraryId;
+      setDirectoryDialog(null);
+      if (targetLibraryId) handleNavigateDirectory(nextPath, targetLibraryId);
+    },
+    [directoryDialog, handleNavigateDirectory]
   );
 
   useEffect(() => {
@@ -587,7 +551,7 @@ export default function BooksPage({ favoritesView = false }: { favoritesView?: b
       return;
     }
     const targetLibId = activeSingleLibrary.id;
-    const cached = getCachedLibraryDirectories(targetLibId, { parent: effectiveDirectoryPath, page: directoryPage });
+    const cached = getCachedLibraryDirectories(targetLibId, { parent: effectiveDirectoryPath, ...previewDirectoryOptions });
     if (cached) {
       setDirectoryListing(cached);
       setDirectoryLoading(false);
@@ -598,16 +562,11 @@ export default function BooksPage({ favoritesView = false }: { favoritesView?: b
     const controller = new AbortController();
     fetchLibraryDirectories(targetLibId, {
       parent: effectiveDirectoryPath,
-      page: directoryPage,
+      ...previewDirectoryOptions,
       signal: controller.signal,
     })
       .then((res) => {
         if (controller.signal.aborted) return;
-        const lastPage = Math.max(1, res.totalPages);
-        if (directoryPage > lastPage) {
-          setDirectoryPagination({ key: directoryQueryKey, page: lastPage });
-          return;
-        }
         setDirectoryListing(res);
         setDirectoryLoading(false);
       })
@@ -624,7 +583,7 @@ export default function BooksPage({ favoritesView = false }: { favoritesView?: b
         setDirectoryLoading(false);
       });
     return () => controller.abort();
-  }, [supportsDirectoryNav, activeSingleLibrary, accessibleLibrariesLoaded, effectiveDirectoryPath, directoryRefreshTick, user?.id, directoryPage, directoryQueryKey]);
+  }, [supportsDirectoryNav, activeSingleLibrary, accessibleLibrariesLoaded, effectiveDirectoryPath, directoryRefreshTick, user?.id, directoryQueryKey]);
 
   const activeDirectoryBreadcrumbs = useMemo<LibraryDirectoryBreadcrumb[]>(() => {
     if (!effectiveDirectoryPath) return [];
@@ -1021,7 +980,17 @@ export default function BooksPage({ favoritesView = false }: { favoritesView?: b
     setBatchMode(false);
     setSelectedIds(new Set());
     lastSelectedIdRef.current = null;
+    setShowMoveLibraryDialog(false);
   }, []);
+
+  // 批量转移书库：收集选中项来源书库，弹窗中排除（避免选择当前所属书库）
+  const selectedSourceLibraryIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const c of sortedComics) {
+      if (selectedIds.has(c.id) && c.libraryId) ids.add(c.libraryId);
+    }
+    return Array.from(ids);
+  }, [selectedIds, sortedComics]);
 
   const handleBatchDelete = useCallback(async (deleteFiles?: boolean, deleteEditions = true) => {
     const ids = Array.from(selectedIds);
@@ -1595,7 +1564,7 @@ export default function BooksPage({ favoritesView = false }: { favoritesView?: b
                     <button
                       key={lib.id}
                       type="button"
-                      onClick={() => handleLibraryTabsChange([lib.id])}
+                      onClick={() => setDirectoryDialog({ libraryId: lib.id, startPath: "" })}
                       className="inline-flex h-7 items-center gap-1 rounded-lg border border-accent/30 bg-accent/10 px-2.5 text-xs font-medium text-accent transition-colors hover:bg-accent/20"
                     >
                       <Folder className="h-3 w-3" />
@@ -1607,10 +1576,10 @@ export default function BooksPage({ favoritesView = false }: { favoritesView?: b
               </section>
             )}
 
-            {((supportsDirectoryNav && ((directoryListing?.directories.length ?? 0) > 0 || !!effectiveDirectoryPath || directoryLoading || directoryPage > 1)) || (!!activeSingleLibrary && !!effectiveDirectoryPath)) && (
+            {((supportsDirectoryNav && ((directoryListing?.directories.length ?? 0) > 0 || !!effectiveDirectoryPath || directoryLoading)) || (!!activeSingleLibrary && !!effectiveDirectoryPath)) && (
               <section
                 aria-label={t.directoryNav?.label || "目录分类"}
-                className="rounded-xl dashboard-glass px-3.5 py-3 sm:px-4 sm:py-3.5 space-y-2.5"
+                className="rounded-xl dashboard-glass px-3.5 py-3 sm:px-4 sm:py-3.5 space-y-3"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <nav aria-label={t.directoryNav?.label || "目录分类"} className="flex flex-wrap items-center gap-1 text-xs min-w-0">
@@ -1684,66 +1653,35 @@ export default function BooksPage({ favoritesView = false }: { favoritesView?: b
                 </div>
 
                 {supportsDirectoryNav && (directoryListing?.directories.length ?? 0) > 0 && (
-                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6">
-                    {directoryListing!.directories.map((node) => (
+                  <>
+                    <DirectoryCategoryGrid
+                      nodes={directoryListing!.directories}
+                      viewMode="card"
+                      variant="preview"
+                      onOpen={(node) => handleNavigateDirectory(node.path)}
+                    />
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[11px] text-muted">
+                        {(directoryListing!.total ?? 0) > directoryListing!.directories.length
+                          ? `仅显示前 ${directoryListing!.directories.length} 个，共 ${directoryListing!.total ?? 0} 个分类`
+                          : `共 ${directoryListing!.total ?? 0} 个分类`}
+                      </span>
                       <button
-                        key={node.path}
                         type="button"
-                        onClick={() => handleNavigateDirectory(node.path)}
-                        className="group flex items-center gap-2.5 rounded-xl border border-border/40 bg-card/70 p-2 text-left transition-all hover:border-accent/40 hover:bg-card"
+                        onClick={() => {
+                          if (!activeDirectoryLibraryId) return;
+                          setDirectoryDialog({
+                            libraryId: activeDirectoryLibraryId,
+                            startPath: effectiveDirectoryPath,
+                          });
+                        }}
+                        className="inline-flex h-8 items-center gap-1 rounded-lg border border-accent/30 bg-accent/10 px-3 text-xs font-medium text-accent transition-colors hover:bg-accent/20"
                       >
-                        <div className="relative h-11 w-9 shrink-0 overflow-hidden rounded-lg bg-muted/20 flex items-center justify-center">
-                          {node.coverUrl ? (
-                            <img
-                              src={apiPath(node.coverUrl)}
-                              alt={node.name}
-                              loading="lazy"
-                              className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-105"
-                            />
-                          ) : (
-                            <Folder className="h-4 w-4 text-accent/80" />
-                          )}
-                          <span className="absolute bottom-0.5 right-0.5 rounded bg-black/65 p-0.5 text-white">
-                            <Folder className="h-2.5 w-2.5" />
-                          </span>
-                        </div>
-                        <div className="min-w-0 flex-1">
-                          <div className="truncate text-xs font-medium text-foreground group-hover:text-accent" title={node.name}>
-                            {node.name}
-                          </div>
-                          <div className="mt-0.5 flex items-center gap-1 text-[11px] text-muted">
-                            <span>
-                              {node.workCount} {t.directoryNav?.workCountUnit || "部作品"}
-                            </span>
-                            {node.hasChildren && (
-                              <ChevronRight className="h-3 w-3 shrink-0 opacity-70" />
-                            )}
-                          </div>
-                        </div>
+                        <span>查看全部 {directoryListing!.total ?? 0} 个分类</span>
+                        <ChevronRight className="h-3.5 w-3.5" />
                       </button>
-                    ))}
-                  </div>
-                )}
-                {((directoryListing?.totalPages ?? 1) > 1 || directoryPage > 1) && (
-                  <div className="flex items-center justify-end gap-3 text-xs text-muted">
-                    <button
-                      type="button"
-                      disabled={directoryLoading || directoryPage <= 1}
-                      onClick={() => setDirectoryPagination({ key: directoryQueryKey, page: directoryPage - 1 })}
-                      className="rounded-lg border border-border/50 px-3 py-1.5 enabled:hover:text-foreground disabled:opacity-40"
-                    >
-                      {t.home.prevPage}
-                    </button>
-                    <span aria-live="polite">{directoryPage} / {Math.max(directoryPage, directoryListing?.totalPages ?? 1)}</span>
-                    <button
-                      type="button"
-                      disabled={directoryLoading || !directoryListing || directoryPage >= directoryListing.totalPages}
-                      onClick={() => setDirectoryPagination({ key: directoryQueryKey, page: directoryPage + 1 })}
-                      className="rounded-lg border border-border/50 px-3 py-1.5 enabled:hover:text-foreground disabled:opacity-40"
-                    >
-                      {t.home.nextPage}
-                    </button>
-                  </div>
+                    </div>
+                  </>
                 )}
               </section>
             )}
@@ -2044,9 +1982,33 @@ export default function BooksPage({ favoritesView = false }: { favoritesView?: b
           onSetCategory={selectedHasSeries ? undefined : handleBatchSetCategory}
           onRemoveTags={selectedHasSeries ? undefined : handleBatchRemoveTags}
           onSetReadingStatus={selectedHasSeries ? undefined : handleBatchSetReadingStatus}
+          onMoveToLibrary={() => setShowMoveLibraryDialog(true)}
           onMergeGroup={selectedIds.size >= 2 ? () => setShowMergeDialog(true) : undefined}
           onAddToGroup={() => setShowAddToGroup(true)}
           isAdmin={hasManageableLibrary}
+        />
+      )}
+
+      {/* 批量转移书库弹窗（二期：整批原子，系列整部转移） */}
+      {showMoveLibraryDialog && (
+        <MoveToLibraryDialog
+          open={showMoveLibraryDialog}
+          onClose={() => setShowMoveLibraryDialog(false)}
+          subtitle={`已选 ${selectedIds.size} 项`}
+          excludeLibraryIds={selectedSourceLibraryIds}
+          allowSkip
+          onConfirm={async (targetLibraryId, strategy) => {
+            const result = await moveComicsToLibrary(Array.from(selectedIds), targetLibraryId, strategy);
+            invalidateComicsCache();
+            exitBatchMode();
+            toast.success(
+              result.skippedCount > 0
+                ? `已转移 ${result.count} 项，跳过 ${result.skippedCount} 项`
+                : `已转移 ${result.count} 项`,
+            );
+            await refetch();
+          }}
+          hint="整批原子：任一失败全部回滚。系列条目会整部一起转移（系列 ID 不变、各卷 ID 变化）；普通漫画保持原相对路径，同盘立即完成，跨盘自动复制校验。阅读进度、书签、标签、分享均保留。"
         />
       )}
 
@@ -2238,6 +2200,20 @@ export default function BooksPage({ favoritesView = false }: { favoritesView?: b
         open={showDuplicates}
         onClose={() => setShowDuplicates(false)}
         onDeleted={refetch}
+      />
+
+      {/* 目录分类选择弹窗：选定目录后在书架页原地筛选作品 */}
+      <DirectoryCategoryDialog
+        open={!!directoryDialog}
+        libraryId={directoryDialog?.libraryId ?? ""}
+        libraryName={
+          directoryDialog
+            ? accessibleLibraries.find((lib) => lib.id === directoryDialog.libraryId)?.name
+            : ""
+        }
+        startPath={directoryDialog?.startPath ?? ""}
+        onClose={() => setDirectoryDialog(null)}
+        onSelect={handleDirectoryDialogSelect}
       />
 
       {/* Unified Upload Dialog */}

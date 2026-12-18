@@ -39,6 +39,8 @@ interface BatchToolbarProps {
   isAdmin?: boolean;
   onRemoveTags?: (tags: string[]) => void;
   onSetReadingStatus?: (status: string) => void;
+  /** 批量转移书库（二期：整批原子，系列整部转移） */
+  onMoveToLibrary?: () => void;
 }
 
 export default function BatchToolbar({
@@ -55,6 +57,7 @@ export default function BatchToolbar({
   isAdmin = true,
   onRemoveTags,
   onSetReadingStatus,
+  onMoveToLibrary,
 }: BatchToolbarProps) {
   const [showTagInput, setShowTagInput] = useState(false);
   const [tagInput, setTagInput] = useState("");
@@ -156,6 +159,18 @@ export default function BatchToolbar({
               >
                 <FolderInput className="h-3.5 w-3.5" />
                 <span className="hidden sm:inline">{t.comicGroup?.addToGroup || "加入合集"}</span>
+              </button>
+            )}
+
+            {/* 批量转移书库 */}
+            {isAdmin && onMoveToLibrary && (
+              <button
+                onClick={onMoveToLibrary}
+                className="flex h-8 items-center gap-1.5 rounded-lg bg-card px-3 text-xs font-medium text-muted transition-colors hover:bg-card-hover hover:text-foreground"
+                title="转移书库"
+              >
+                <FolderInput className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">转移书库</span>
               </button>
             )}
 

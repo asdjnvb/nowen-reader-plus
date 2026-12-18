@@ -13,7 +13,7 @@
 
 // 类型导出
 export type { ApiComicTag, ApiComic, ComicsResponse, ApiCategory, ComicGroup, ComicGroupDetail, GroupComicItem, AutoDetectGroup } from "./useComicTypes";
-export type { ComicMetadataUpdate, RenameComicFileResult } from "@/api/comics";
+export type { ComicMetadataUpdate, RenameComicFileResult, MoveComicToLibraryResult, MoveConflictStrategy, BatchMoveResult, BatchMoveSkippedItem } from "@/api/comics";
 
 // Hook 导出
 export { useComics, invalidateComicsCache, notifyLibraryAccessChanged, LIBRARY_ACCESS_CHANGED_EVENT } from "./useComicList";
@@ -41,5 +41,7 @@ export {
   clearAllComicCategories,
   updateComicMetadata,
   renameComicFile,
+  moveComicToLibrary,
+  moveComicsToLibrary,
   setReadingStatus,
 } from "@/api/comics";

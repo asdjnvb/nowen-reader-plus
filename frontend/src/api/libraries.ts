@@ -511,6 +511,8 @@ export interface LibraryDirectoryListResponse {
   totalPages: number;
 }
 
+export type LibraryDirectorySort = "name" | "works_desc" | "works_asc";
+
 const DIRECTORIES_CACHE_TTL = 15 * 60_000;
 const MAX_DIRECTORIES_CACHE_ENTRIES = 30;
 const directoriesCache = new Map<string, { data: LibraryDirectoryListResponse; ts: number }>();
@@ -520,22 +522,26 @@ function buildDirectoriesCacheKey(
   parent: string,
   page: number,
   pageSize: number,
+  keyword: string,
+  sort: LibraryDirectorySort,
   stateOverride?: { scope: string; revision: number }
 ): string {
   const state = stateOverride ?? comicListHook.getComicCacheState?.() ?? { scope: "", revision: 0 };
-  return `${state.scope}::rev=${state.revision}::lib=${libraryId}::parent=${parent}::p=${page}::ps=${pageSize}`;
+  return `${state.scope}::rev=${state.revision}::lib=${libraryId}::parent=${parent}::p=${page}::ps=${pageSize}::q=${keyword}::sort=${sort}`;
 }
 
 export function getCachedLibraryDirectories(
   libraryId: string,
-  options?: { parent?: string; page?: number; pageSize?: number }
+  options?: { parent?: string; page?: number; pageSize?: number; q?: string; sort?: LibraryDirectorySort }
 ): LibraryDirectoryListResponse | null {
   if (!libraryId) return null;
   const key = buildDirectoriesCacheKey(
     libraryId,
     options?.parent ?? "",
     options?.page ?? 1,
-    options?.pageSize ?? 100
+    options?.pageSize ?? 100,
+    (options?.q ?? "").trim(),
+    options?.sort ?? "name"
   );
   const entry = directoriesCache.get(key);
   if (!entry) return null;
@@ -556,18 +562,24 @@ export async function fetchLibraryDirectories(
     parent?: string;
     page?: number;
     pageSize?: number;
+    q?: string;
+    sort?: LibraryDirectorySort;
     signal?: AbortSignal;
   }
 ): Promise<LibraryDirectoryListResponse> {
   const parent = options?.parent ?? "";
   const page = options?.page ?? 1;
   const pageSize = options?.pageSize ?? 100;
+  const keyword = (options?.q ?? "").trim();
+  const sort = options?.sort ?? "name";
   const initialState = comicListHook.getComicCacheState?.() ?? { scope: "", revision: 0 };
 
   const queryParts: string[] = [];
   if (parent) queryParts.push(`parent=${encodeURIComponent(parent)}`);
   if (page !== 1) queryParts.push(`page=${encodeURIComponent(String(page))}`);
   if (pageSize !== 100) queryParts.push(`pageSize=${encodeURIComponent(String(pageSize))}`);
+  if (keyword) queryParts.push(`q=${encodeURIComponent(keyword)}`);
+  if (sort !== "name") queryParts.push(`sort=${encodeURIComponent(sort)}`);
   const qs = queryParts.length > 0 ? `?${queryParts.join("&")}` : "";
 
   const res = await fetch(
@@ -604,7 +616,7 @@ export async function fetchLibraryDirectories(
       if (oldest !== undefined) directoriesCache.delete(oldest);
     }
     directoriesCache.set(
-      buildDirectoriesCacheKey(libraryId, parent, page, pageSize, currentState),
+      buildDirectoriesCacheKey(libraryId, parent, page, pageSize, keyword, sort, currentState),
       { data: normalized, ts: Date.now() }
     );
   }

@@ -1367,8 +1367,10 @@ Authorization: Bearer <token>
 | 查询参数 | 类型 | 必填 | 说明 |
 |:---|:---|:---:|:---|
 | `parent` | string | 否 | 父分类相对路径（如 `韩漫`）；空字符串或省略表示查询顶级分类目录 |
+| `q` | string | 否 | 本层目录关键字过滤（全角/半角、大小写折叠后匹配目录名；按空白分词，多个词需同时命中）；先过滤再排序分页，`total`/`totalPages` 为过滤后的结果 |
+| `sort` | string | 否 | 排序方式：`name`（默认，按标题排序键 + 名称）、`works_desc`（作品数从多到少）、`works_asc`（作品数从少到多）；同作品数按名称排序；非法值返回 `400` |
 | `page` | int | 否 | 页码，从 `1` 开始，默认 `1` |
-| `pageSize` | int | 否 | 每页分类数，默认 `100`，最大 `500` |
+| `pageSize` | int | 否 | 每页分类数，默认 `100`，最大 `500`（书架页预览取 `8`，目录独立页取 `24`） |
 
 响应示例（`200 OK`）：
 
@@ -1402,6 +1404,7 @@ Authorization: Bearer <token>
 - `maxDirectoryDepth = max(seriesDepth - 1, 0)`：当 `seriesDepth = 1` 或书库类型为 `novel` 时，`maxDirectoryDepth = 0` 且返回空的 `directories` 数组；请求的 `parent` 深度达到或超过 `maxDirectoryDepth` 时返回 `400`。
 - `parent` 禁止前导/尾随 `/`、`\`、空路径段、`.`、`..` 或盘符前缀，校验完全基于规范化相对路径，不触碰宿主机文件系统。
 - `workCount` 与 `GET /api/comics?seriesView=true&libraryIds=:id&directoryPath=<path>` 的 `total` 完全一致；`hasChildren=true` 表示继续请求 `?parent=<path>` 至少存在一个更深层级的子分类目录。
+- `q` 只过滤当前 `parent` 这一层的目录名，不递归匹配子目录或作品；`sort`/`q` 在内存中对整层节点过滤排序后再分页，因此翻页结果稳定且不受当前页影响。
 
 ### 用户/权限组书库权限
 
@@ -1595,3 +1598,53 @@ PUT /api/admin/user-groups/:id/library-access
 - 在线书源虚拟 ID（`online:...`）400；书库锁定 403；漫画或磁盘原文件不存在 404；扫描进行中 409；目标 ID/相对路径已在库中或磁盘目标路径已存在 409。
 - 先改磁盘文件名再迁移数据库，写库失败会尽力把磁盘文件改回原名并返回 500。
 - 前端「编辑元数据」表单里的「文件名」字段走该接口，保存成功后自动跳转 `/comic/<新 id>`；「同时写入原文件」也使用新 ID。
+
+---
+
+## 📦 转移书库（二期：单本 / 批量 / 系列 / 跨盘 / 冲突策略）
+
+把本地漫画/小说（或图片文件夹漫画）从当前书库物理移动到目标书库，并迁移数据库身份。**二期范围**：单本与批量、同盘 `os.Rename`、跨盘自动回退为「复制到临时路径 → 校验大小/结构 → 原子落位 → 删除源」、冲突策略（`fail` 默认 / `skip` / `rename`）、整部系列转移（系列记录 + 全部卷同一事务，`seriesId` 不变、卷 ID 变化）。
+
+| 方法 | 路径 | 权限 | 说明 |
+|:---|:---|:---|:---|
+| POST | `/api/comics/:id/move-to-library` | 登录 + 源书库 manage + 目标书库 manage | 单本：body `{"targetLibraryId":"书库ID","conflictStrategy":"fail|rename"}` |
+| POST | `/api/comics/move-to-library` | 登录 + 所选漫画/系列所属书库 manage + 目标书库 manage | 批量（整批原子）：body `{"comicIds":["..."],"targetLibraryId":"...","conflictStrategy":"fail|skip|rename"}`（兼容 `ids`） |
+| POST | `/api/series/:id/move-to-library` | 登录 + 系列所属书库 manage + 目标书库 manage | 整部系列：body `{"targetLibraryId":"书库ID"}`（仅 `fail`） |
+
+### 单本返回
+
+`{success,id,oldId,libraryId,filename,relativePath,isFolder}`
+
+### 批量返回
+
+```json
+{
+  "success": true,
+  "targetLibraryId": "lib_...",
+  "moved": [{ "id": "新ID", "oldId": "旧ID", "libraryId": "lib_...", "filename": "a.cbz", "relativePath": "a.cbz", "isFolder": false }],
+  "skipped": [{ "oldId": "旧ID", "title": "标题", "reason": "目标书库中已存在相同路径: a.cbz" }],
+  "count": 1,
+  "skippedCount": 0
+}
+```
+
+- `comicIds` 支持书架系列虚拟 ID `series-<seriesId>`，自动展开为该系列全部卷；系列内卷必须整部一起转移（只选中部分卷 409）。
+- 整批原子：规划/磁盘移动/数据库任一阶段失败，已移动的文件与数据库变更全部回滚（全部成功才在一个事务内提交所有身份迁移与系列记录迁移）。
+
+### 系列返回
+
+`{success,seriesId,libraryId,rootRelativePath,coverComicId,moved:[...],count}`
+
+### 规则与行为
+
+- 漫画 ID 由 `libraryId + 相对路径` 推导，转移后每卷 ID 必变（`oldId` → `id`）；`libraryId`、`type` 同步改为目标书库（目标书库 `type` 为 `novel`/`comic` 时覆盖，`mixed` 保持原类型），`filename`/`relativePath`/`format`/`editionStemKey`/`editionMatchKey`/`editionLabel` 按新路径重算，`title` 不改。
+- 身份迁移在单个串行写事务内完成（`store.ApplyComicMoves`）：迁移 `ComicTag`、`ComicCategory`、`ComicGroupItem`、`ReadingSession`、`UserComicState`、`UserBookmark`、`UserHighlight`、`MetadataSyncLog`、`ComicSeriesItem`、`ComicChapterRule`、`BookEditionItem`、`ComicShare`、`ScanRuleOpLog`、`ComicDownloadJob.newComicId`，以及 `UserReaderPreference` 的 `comic:<id>` scope；**同时把 `ComicSeries.coverComicId` 指向旧卷 ID 的系列封面更新为新 ID**（改名接口同样生效）。阅读进度、书签、标签、分类、分组、分享、偏好全部保留；缩略图与页缓存同步迁移（`MigrateThumbnailCache`/`migratePageCache`），最后 `InvalidateAllCaches()`。
+- 物理移动：同盘直接 `os.Rename`；跨盘（`os.Rename` 失败）回退为复制到目标同目录临时路径 `.nowen-move-tmp-*` → 递归校验文件大小/目录结构 → `os.Rename` 落位 → 删除源；任一步失败清理临时产物并保持源文件不动。成功后清理源侧空父目录（遇到非空目录即停止）。两书库共享同一根目录时跳过磁盘移动只迁移身份。
+- 冲突策略（`conflictStrategy`）：`fail`（默认，遇到目标书库已有同 ID/相对路径记录、同路径记录或磁盘同名文件/目录时返回 409）；`skip`（批量跳过冲突项，记入 `skipped`）；`rename`（自动追加 ` (2)`、` (3)`… 后缀，文件保留扩展名、目录保留尾部 `/`）。单本仅接受 `fail`/`rename`；系列转移仅接受 `fail`。
+- 系列转移（`store.SeriesIdentityUpdate`）：同一事务内更新 `ComicSeries.libraryId`、`rootRelativePath`（保持原目录结构不变）、`coverComicId`（映射到封面对应卷的新 ID）及全部卷身份；`ComicSeriesSection`/`ComicSeriesTag`/`ComicSeriesCategory`/系列收藏与 `ComicShare.seriesId` 均按 `seriesId` 关联，`seriesId` 不变而全部保留，公开分享链接继续有效。目标书库已存在相同 `rootRelativePath` 的系列 409；任一卷失败整部回滚。
+- 拒绝条件：`targetLibraryId` 为空 / 漫画已在目标书库 / 单本传 `skip` 400；在线书源虚拟 ID（`online:`）400；源书库或目标书库锁定 403；未登录 401；无源书库/目标书库 manage 403；漫画或系列不存在 404；目标书库不存在或根目录不可用 404/400；扫描进行中 409；系列内单卷单本转移 409（提示到系列页整部转移）；批量含系列部分卷 409；目标冲突 409；写库失败回滚全部已移动文件并返回 500。
+- 前端：
+  - 详情页元数据操作区按钮统一叫「转移书库」（`app/comic/[id]/page.tsx`），成功 `invalidateComicsCache()` 并 `router.replace('/comic/<新 id>')`。
+  - 系列详情页操作栏新增「转移书库」按钮（`app/series/[id]/page.tsx`），确认后整部转移并刷新详情（`seriesId` 不变）。
+  - 书架批量模式底部工具栏新增「转移书库」（`components/BatchToolbar.tsx` + `app/books/page.tsx`），复用 `components/MoveToLibraryDialog.tsx`（目标书库列表 + 冲突策略单选 fail/rename/skip，错误内联展示）。
+  - API 客户端：`api/comics.ts` 的 `moveComicToLibrary(..., conflictStrategy?)`、`moveComicsToLibrary(...)`、`MoveConflictStrategy`/`BatchMoveResult`；`api/series.ts` 的 `moveSeriesToLibrary(...)`、`SeriesMoveResult`。

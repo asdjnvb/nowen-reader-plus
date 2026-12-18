@@ -163,6 +163,7 @@ const zhCN = {
     upOneLevel: "返回上级",
     selectSingleLibraryHint: "选择单个开启多层深度的漫画书库后可按目录分类浏览",
     emptySubDirectories: "当前目录层级无下级分类目录",
+    viewCurrentDirectoryWorks: "查看本目录作品",
   },
 
   // Context Menu (右键菜单)
@@ -1493,6 +1494,7 @@ export interface Translations {
     upOneLevel: string;
     selectSingleLibraryHint: string;
     emptySubDirectories: string;
+    viewCurrentDirectoryWorks: string;
   };
   contextMenu?: {
     read: string;

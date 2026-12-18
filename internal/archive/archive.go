@@ -351,6 +351,7 @@ func naturalLess(a, b string) bool {
 
 // naturalSortKey generates a key for natural sorting by padding numbers.
 func naturalSortKey(s string) string {
+	const numberPadWidth = 20
 	var buf strings.Builder
 	i := 0
 	for i < len(s) {
@@ -359,9 +360,13 @@ func naturalSortKey(s string) string {
 			for j < len(s) && s[j] >= '0' && s[j] <= '9' {
 				j++
 			}
-			// Pad number to 20 digits for consistent sorting
+			// Pad number to 20 digits for consistent sorting.
+			// Numbers with more than 20 digits (long IDs/timestamps) must not
+			// compute a negative repeat count; keep them unpadded instead.
 			num := s[i:j]
-			buf.WriteString(strings.Repeat("0", 20-len(num)))
+			if len(num) < numberPadWidth {
+				buf.WriteString(strings.Repeat("0", numberPadWidth-len(num)))
+			}
 			buf.WriteString(num)
 			i = j
 		} else {

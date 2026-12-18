@@ -167,6 +167,7 @@ const en: Translations = {
     upOneLevel: "Up one level",
     selectSingleLibraryHint: "Select a single multi-depth comic library to browse directory categories",
     emptySubDirectories: "No deeper directory categories at this level",
+    viewCurrentDirectoryWorks: "View works in this folder",
   },
 
   // Context Menu (Right-click)

@@ -644,3 +644,136 @@ ca36706 feat: 在线书源、元数据点击跳转、刮削增强与系列信息
 - **前端**（`frontend/src/app/comic/[id]/page.tsx`、`frontend/src/api/comics.ts`、`frontend/src/hooks/useComics.ts`）：编辑元数据表单新增「文件名」卡片（文件漫画只编辑主体名、扩展名作后缀标签展示；文件夹漫画编辑整个文件夹名；显示所在目录与说明，在线书源不显示）。点「保存」时先保存元数据，再按需调 `renameComicFile`；成功后 `invalidateComicsCache()`、提示「已重命名为 xxx」并 `router.replace('/comic/<newId>')` 跳转到新 ID（「同时写入原文件」也使用新 ID）；失败 toast 后端中文原因并保留编辑态。
 - **文档**：`docs/API.md` 新增「修改本地文件名」章节。
 - 验证：`go build ./...`、`go vet ./internal/store ./internal/service ./internal/handler`、`tsc -b`、`npm run build:all` 全过；本机 5080 重建重启 health 200（前端资源 `index-CItn0rOq.js`）。临时书库端到端实测（测完已删除临时书库/漫画与测试目录、恢复库为 4 书库 44 本）：文件漫画改名 200、ID 变化、磁盘旧文件消失新文件出现、标题不变、标签/收藏/进度保留、旧 ID 记录与关联行清零；子目录内文件改名目录不变；图片文件夹改名（`isFolder=true`、`relativePath` 带 `/`）；同名/改扩展名/路径分隔符/空名 400、磁盘同名 409；重扫仍为 3 本无重复。按部署约定未同步 NAS / GitHub，改动未提交。
+
+### 20. 单本漫画转移书库（一期，2026-12-19）
+
+- **背景**：在应用内主动把漫画从书库 A 物理移动到书库 B 的目录并迁移数据库身份，保留阅读进度、书签、标签、分类、分组、分享、阅读偏好与缓存。现有 `scanner.go` 的 `toMove` 仅在扫描时被动更新 `libraryId`（`BulkUpdateComicLibraryID`），不移动文件、不迁移 ID/关联表，不能满足需求。
+- **一期范围**：单本、同盘 `os.Rename`、保持原相对路径（只换书库根目录）、目标书库多根目录取首个存在的根目录；文件漫画与图片文件夹漫画均支持；在线书源虚拟 ID 拒绝；**属于系列的卷拒绝**（系列绑定书库，单卷转移会使 `ComicSeries.libraryId = Comic.libraryId` 不再成立；系列整体转移归二期）。
+- **接口**：`POST /api/comics/:id/move-to-library`，body `{"targetLibraryId":"书库ID"}`，挂 `comicByIDWrite` 组（`RequireComicManagePermission` 校验源书库），handler 另校验 `store.UserCanManageLibrary(uid, targetLibraryID)`。返回 `{success,id,oldId,libraryId,filename,relativePath,isFolder}`。
+- **store**（`internal/store/comic_rename.go`）：`RenameComicIdentity` 重构为共用 `migrateComicIdentity`，新增 `MoveComicIdentity(oldID, newID, newRelativePath, targetLibraryID, comicType)`——单事务更新 `Comic` 的 `id`/`libraryId`/`type`/`filename`/`relativePath`/`format`/`editionStemKey`/`editionMatchKey`/`editionLabel`/`updatedAt`，并复用原有 13 张关联表 + `ComicDownloadJob.newComicId` + `UserReaderPreference` (`comic:<id>`) 迁移逻辑。新增 `internal/store/comic_move.go` `GetSeriesBriefByComicID` 判断系列归属。
+- **service**（`internal/service/comic_move.go` `MoveComicToLibrary`）：持 `syncMu`/`syncInProgress` 与扫描互斥 → 校验源/目标书库、锁定、系列归属 → `ResolveContentPath` 定位 → `PathToID(targetLibraryID, rel)` 计算新 ID 并查重（ID 记录 + 相对路径）→ 目标根取首个存在根目录 → 不同盘符拒绝跨盘（二期）→ 在目标根创建同相对路径父目录后 `os.Rename`（源/目标绝对路径相同则跳过磁盘移动只迁移身份）→ `store.MoveComicIdentity`（失败回滚磁盘移动）→ 清理源侧空父目录（`pruneEmptyParentDirs`）→ `MigrateThumbnailCache`/`migratePageCache` → `InvalidateAllCaches()`。类型按目标书库 `type`（`novel`/`comic` 覆盖，`mixed` 保持原类型）。
+- **handler/路由**：新增 `internal/handler/comic_move.go` `MoveToLibrary`；`routes_comics.go` 注册 `comicByIDWrite.POST("/move-to-library", comic.MoveToLibrary)`。
+- **前端**：`frontend/src/api/comics.ts` 新增 `MoveComicToLibraryResult` 与 `moveComicToLibrary`；`hooks/useComics.ts` 导出；详情页 `app/comic/[id]/page.tsx` 元数据操作区加「转移到书库」按钮（`FolderInput` 图标），`ModalDialog` 弹窗加载 `fetchAccessibleLibraries()`，过滤 `id !== comic.libraryId && canManage === true && !locked && enabled`，确认后成功 `invalidateComicsCache()`、toast、`router.replace('/comic/<新ID>')`。
+- **文档**：`docs/API.md` 新增「转移书库（一期：单本同盘转移）」章节。
+- **验证**：`go build ./...`、`tsc -b && vite build && copy-dist` 全过；本机 5080 重建重启 health 200。端到端实测（临时书库/临时文件，测完删除临时书库与目录）：文件漫画（子目录 `sub/x.cbz`）转移 200、新 ID 不同、`libraryId` 更新、磁盘移入目标库并自动建 `sub/` 目录、源侧空 `sub/` 被清理；标签/收藏/进度 3/0.5 保留，新 ID 可读、旧 ID 不再可访问；重复转移同库 400、不存在目标书库 403、不存在漫画 404；系列内卷（`MySeries/vol1.cbz`+`vol2.cbz` 自动成系列）转移被 409 拦截。按部署约定仅部署本机 5080，未提交、未同步 NAS/GitHub。
+
+### 21. 转移书库二期：批量 / 跨盘 / 冲突策略 / 系列转移（2026-12-19）
+
+- **背景**：在一期「单本同盘转移」基础上补齐二期规划全部内容，并把界面按钮文案「转移到书库」统一改为「转移书库」。
+- **store**（`internal/store/comic_rename.go`、`internal/store/comic_move.go`）：
+  - 抽出 `migrateComicIdentityTx`（单事务内逻辑）供改名/转移/批量共用；`RenameComicIdentity`/`MoveComicIdentity` 保留；新增 `ApplyComicMoves(specs, seriesUpdates)` 在一个串行写事务内批量迁移多本漫画身份与系列记录。
+  - **修复缺口**：身份迁移同步更新 `ComicSeries.coverComicId`（`WHERE coverComicId = oldID` → `newID`），改名与转移都生效。
+  - 新增 `SeriesIdentityUpdate` + `migrateSeriesIdentityTx`：更新 `ComicSeries.libraryId`/`rootRelativePath`/`coverComicId`（`seriesId` 不变；若根路径变化同步调整 `ComicSeriesSection.relativePath` 前缀），并显式检查 `UNIQUE(libraryId, rootRelativePath)` 冲突；新增 `GetSeriesLocation`、`SeriesRootTaken`。
+- **service**（`internal/service/comic_move.go`）：
+  - 单本：`MoveComicToLibraryWithStrategy`（`MoveComicToLibrary` 保留为 fail 包装），支持 `conflictStrategy=fail|rename`（skip 400）；系列内单卷仍 409（提示整部系列转移）。
+  - 批量：`MoveComicsToLibrary(ids, targetLib, strategy)`——支持 `series-<id>` 展开；按系列分组，系列必须整部选中；先全部规划（`planComicMove`：新 ID/相对路径/磁盘冲突检测；`rename` 自动 ` (n)` 后缀），再顺序执行磁盘移动，任一失败逆序回滚已移动项；全部磁盘成功后在单个数据库事务提交（失败则回滚全部磁盘）；最后清理源空目录、迁移缩略图/页缓存、`InvalidateAllCaches()`。冲突策略 `fail|skip|rename`。
+  - 跨盘回退：`movePathCompat` 先 `os.Rename`，失败后走 `copyPathRecursive`（临时路径 `.nowen-move-tmp-*`）→ `verifyCopiedPath`（递归校验文件大小与目录项数）→ `os.Rename` 落位 → `DeleteAll` 源；源删除失败撤回目标副本；任一步失败清理临时产物。文件夹漫画与单文件均适用。
+  - 系列：`MoveSeriesToLibrary(seriesId, targetLib, strategy)`——校验源/目标书库、锁定、目标根系列冲突（409）；全部卷先规划后顺序移动，失败回滚；单事务同时提交全部卷身份迁移 + 系列记录更新（覆盖 `coverComicId` 映射）；`seriesId` 不变，标签/分类/收藏/分享（`ComicShare.seriesId`）继续有效；保持原目录结构与相对路径。
+- **handler / 路由**：`internal/handler/comic_move.go` 单本支持 `conflictStrategy`，新增 `MoveComicsToLibrary`（逐项校验源书库与目标书库 manage）；新增 `internal/handler/series_move.go` `SeriesHandler.MoveToLibrary`；`routes_comics.go` 注册 `POST /api/comics/move-to-library`（AuthRequired，静态路径），`routes_series.go` 注册 `POST /api/series/:id/move-to-library`。
+- **前端**：
+  - 新增通用弹窗 `frontend/src/components/MoveToLibraryDialog.tsx`（可访问书库列表排除来源书库、冲突策略 fail/rename/skip 单选、内联错误、busy 态），单本详情页文案「转移到书库」→「转移书库」并更新提示。
+  - 系列详情页操作栏新增「转移书库」（`moveSeriesToLibrary` → `invalidateComicsCache()` → `load()`）。
+  - 书架批量工具栏 `BatchToolbar` 新增「转移书库」入口；`books/page.tsx` 收集选中项来源书库并调用 `moveComicsToLibrary`，展示 moved/skipped 数量。
+  - `api/comics.ts` 新增 `MoveConflictStrategy`/`BatchMoveResult`/`moveComicsToLibrary` 并扩展 `moveComicToLibrary` 的 `conflictStrategy`；`api/series.ts` 新增 `SeriesMoveResult`/`moveSeriesToLibrary`；`hooks/useComics.ts` 导出。
+- **文档**：`docs/API.md` 重写「转移书库（二期）」章节；`D://nowen//文档与规划//nowen-reader-文件转移书库-规划.md` 标记二期完成。
+- **验证**：`go build ./...`、`go vet`、`npm run build:all` 全过；本机 5080 重建重启 health 200（前端资源 `index-DxU2d2d0.js`）。临时书库端到端实测（测完删除临时书库与目录）：
+  - 改名封面卷后 `ComicSeries.coverComicId` 同步为新 ID；
+  - 单本冲突默认 409、批量 skip 跳过 1 项且文件不动、单本 rename 生成 `dup (2).cbz` 并移动成功；
+  - 批量规划期冲突（磁盘存在无记录同名文件）整批 409，已规划项未移动（alpha 仍在原库）；
+  - 批量转移 alpha+beta 200、`count=2`、旧 ID 不可访问、新 ID 保留标签/收藏/进度 4；
+  - 系列部分卷被 409 拦截；系列接口转移 `mySeries` 200、`seriesId` 不变、封面指向新卷 ID、标签/收藏保留、两卷 ID 全部更新、目录从源库移至目标库、系列分享公开接口仍返回 `targetType=series` 且 2 卷有效；
+  - 批量接口传 `series-<id>` 整部转移 `betaSeries` 200；
+  - 跨盘（D: → C:）单文件移动 200、源文件删除目标生成、新 ID 可读；跨盘图片文件夹漫画（`PicFolder/` 两张 PNG）`isFolder=true` 整目录迁移成功；跨盘系列转移 + 系列分享保持有效；
+  - 目标库已存在相同 `rootRelativePath` 系列时系列转移 409 且源文件未动。
+- 按部署约定仅部署本机 5080，未提交 Git、未同步 NAS/GitHub。
+
+### 22. 目录分类独立页面（2026-12-19）
+
+- **需求**：书架页「目录分类」点击后不再原地筛选，而是进入独立页面（新路由、新历史记录）。
+- **新增路由**：`/directory/:libraryId/*`（`frontend/src/main.tsx` 懒加载 `@/app/directory/page`，`SiteTitle` 动态标题「目录分类」）。
+- **新增页面** `frontend/src/app/directory/page.tsx`：
+  - 书库校验（`fetchAccessibleLibraries`）：不存在/无权限或非 `comic + seriesDepth>1` 时给出提示与返回书库入口；
+  - 面包屑（全部作品 / 各级目录，`fetchLibraryDirectories` 带缓存）＋「返回上级」＋「返回书库」＋顶栏搜索（仅当前目录内）＋排序字段/方向＋网格/列表视图（沿用 `viewMode`）＋子目录卡片分页；
+  - 作品列表复用 `useComics({ seriesView:true, libraryIds:[libraryId], directoryPath, search, sortBy, sortOrder, page })`，卡片复用 `ComicCard`，页码同步到 `?page=`，空状态/骨架屏/分页完整。
+- **书架页改动**（`frontend/src/app/books/page.tsx`）：
+  - `handleNavigateDirectory` 改为 `router.push(buildDirectoryPageUrl(activeDirectoryLibraryId, nextPath))`（书库未知时才回退旧原地筛选逻辑），目录卡片、面包屑、「全部作品」「返回上级」均进入新页面；
+  - 多书库提示区的「目录分类」书库快捷按钮改为直接打开 `/directory/<libId>`；
+  - 原 `apiToComic` 抽到 `frontend/src/lib/comic-mappers.ts` 供书架页与新页面共用；新增 `frontend/src/lib/directory-route.ts` 负责目录 URL 构造（逐段 `encodeURIComponent`）。
+- **文档**：本文件第 22 节；无后端/API 变更。
+- **验证**：`npm run build:all`（`tsc -b && vite build && copy-dist`）通过；Go 重新编译嵌入新版 `web/dist` → 本机 5080 重启 health 200，入口资源 `index-DXDPnO_o.js`；`GET /directory/test-lib` SPA 回退 200；用深度 2 书库「目录漫画」实测 `/api/libraries/<id>/directories` 与带 `directoryPath` 的 `/api/comics` 均 200 返回数据。按约定未提交 Git、未同步 NAS/GitHub。
+
+### 23. 目录分类展示升级——搜索 / 排序 / 视图切换 / 大封面（2026-12-19）
+
+- **需求**：书架页「目录分类」和 `/directory` 页当分类很多（按作者/社团建目录，上百个）时不好查找，旧卡片封面只有 44×36、名称被截断成「大本営 (TY…」，且一页塞 100 个过长。
+- **后端**（`internal/store/library_directories.go`、`internal/handler/library_directories_handler.go`）：
+  - `GET /api/libraries/:id/directories` 新增 `q`（本层目录名过滤：`normalizeTitleForSort` 折叠全半角/大小写/标点，空白分词后全部命中）与 `sort`（`name` 默认 / `works_desc` / `works_asc`，同作品数按名称排序）；过滤、排序都在分页前完成，`total` 为过滤后数量；非法 `sort` 返回 400。
+- **前端公共组件** `frontend/src/components/DirectoryCategoryGrid.tsx`：
+  - 卡片视图：3:4 大封面（`aspect-[3/4]` 圆角 + hover 缩放）、名称两行 `line-clamp-2` 不再截断、`N 部作品` 副标题、`hasChildren` 时右下角箭头；`variant="full"` 网格 2→8 列自适应，`variant="preview"` 为首页 8 个预览（2/4/8 列）。
+  - 列表视图：`md:grid-cols-2` 紧凑行（小封面 + 完整名称 + 作品数 + 含子目录标注），适合大量分类快速扫读。
+- **独立页** `frontend/src/app/directory/page.tsx`：
+  - 目录分类工具条：搜索框（250ms 防抖、带清空按钮，空结果给出「清除搜索」）、排序下拉（名称 / 作品数从多到少 / 从少到多）、卡片/列表切换；每页 `24` 个分类（原 100），分页保留；
+  - `q` / `dsort` / `dview` / `page` 同步到 URL（`replaceState`），排序与视图记忆到 localStorage（`directoryCategorySort` / `directoryCategoryView`）；从书架页带 `?q=` 进入可恢复搜索词；切换到其他目录时清空搜索词；
+  - 作品区仍用原顶栏搜索 + 排序 + `viewMode`，与目录分类控件状态互相独立。
+- **书架页** `frontend/src/app/books/page.tsx`：
+  - 目录分类区块改为固定取 `pageSize=8`、`sort=name` 的预览，复用 `DirectoryCategoryGrid`（`variant="preview"`）；移除原 100 个/页列表与分页（及 `homeFilter:directoryPagination` 会话存储）；
+  - 预览下方显示「仅显示前 8 个，共 N 个分类」+「查看全部 N 个分类 →」按钮跳 `/directory/<libId>`（继承当前 `effectiveDirectoryPath`）。
+- **路由构造** `frontend/src/lib/directory-route.ts`：`buildDirectoryPageUrl(libraryId, path, query?)` 支持 `q/dsort/dview/page` 查询串。
+- **API 层** `frontend/src/api/libraries.ts`：`LibraryDirectorySort` 类型；`fetchLibraryDirectories` / `getCachedLibraryDirectories` 支持 `q`/`sort`，缓存键包含两者。
+- **文档**：`docs/API.md` 书库目录分类导航参数表与说明已更新。
+- **验证**：`npm run build:all` 通过（入口 `index-B93h1b6G.js`）；Go 重新编译 → 本机 5080 重启 health 200；`go test ./internal/handler -run "Directory|Directories"` 通过；实测「目录漫画」库：默认名称序 `えーすけ(38)`、`大本営 (TYPE.90)(73)`，`sort=works_desc` 反序、`sort=works_asc` 升序、`q=え` / `q=type` / `q=大本 type` 各命中 1 条、`q=nomatch` 0 条、`sort=bogus` 返回 400。按约定只部署本机 5080，未提交 Git、未同步 NAS/GitHub。
+
+### 24. 目录分类改为弹窗选择（2026-12-19）
+
+- **需求**：不再使用 `/directory` 新页面，改为书架页内弹窗选目录；选定后在书架页原地筛选作品。
+- **新增** `frontend/src/components/DirectoryCategoryDialog.tsx`：
+  - 基于 `ModalDialog`（Esc / 点击背景关闭），桌面宽 `min(980px, 100vw-2.5rem)`，移动端近全屏；固定头部（标题 + 书库名 + 路径面包屑 +「返回上级」+「查看本目录作品 / 全部作品」+ 关闭）、固定工具条（搜索 250ms 防抖、排序下拉、卡片/列表切换）、中间滚动目录区（`DirectoryCategoryGrid`，每页 24）、固定底部分页；
+  - 打开时定位到书架页当前目录并清空搜索；点带子目录的分类弹窗内下钻，点叶子分类或「查看本目录作品」回调 `onSelect(path)` 关闭弹窗；排序/视图沿用 `directoryCategorySort` / `directoryCategoryView` 本地记忆；
+  - 新增多语言键 `directoryNav.viewCurrentDirectoryWorks`（`zh-CN.ts` 值 + 接口声明、`en.ts` 同步）。
+- **书架页** `frontend/src/app/books/page.tsx`：
+  - `handleNavigateDirectory` 恢复为原地 `setDirectoryPath` 筛选（多书库快捷按钮场景先切 `selectedLibraryIds` 再筛选）；
+  - 目录卡片、面包屑、「全部作品」「返回上级」重新变为原地筛选；「查看全部 N 个分类」与多书库「目录分类」快捷按钮改为打开 `DirectoryCategoryDialog`；URL 继续通过 `?lib=&dir=` 同步（刷新/分享可直达筛选结果）。
+- **移除** `frontend/src/app/directory/page.tsx`、`frontend/src/lib/directory-route.ts`；`main.tsx` 删除 `DirectoryPage` 懒加载与标题分支，保留 `directory/:libraryId/*` 重定向到 `/books?lib=<id>&dir=<path>` 兼容旧链接。
+- **验证**：`npm run build:all` 通过（入口 `index-yY_ktcr5.js`）；Go 重新编译替换 → 本机 5080 重启 health 200；`/books` 返回新资源，`/directory/<libId>` 返回 SPA 200（前端重定向），目录接口 `q/sort` 数据正常。按约定只部署本机 5080，未提交 Git、未同步 NAS/GitHub。
+
+### 25. 目录分类弹窗改为下滑无限加载（2026-12-19）
+
+- **需求**：弹窗内的目录分类不翻页，改为滚动到底部自动加载下一页。
+- **改动** `frontend/src/components/DirectoryCategoryDialog.tsx`：
+  - 状态由单页 `listing` 改为累积列表 `nodes` + `total` + `hasMore` + `loaded`；每页仍为 24 个，按 `res.totalPages` 判断是否还有下一页，追加时按 `path` 去重；首屏仍优先读取 `getCachedLibraryDirectories` 缓存。
+  - 滚动容器加底部哨兵，`IntersectionObserver`（`root` 为滚动区、`rootMargin: 200px`）进入视口时自动请求下一页，并在加载中/加载完成重新观察，内容不足以滚动时也会继续加载直到填满或加载完。
+  - 底部固定分页条改为加载进度文案（`已显示 X / Y 个分类` / `Y 个分类已全部加载`）；列表尾部显示 `正在加载更多分类…` / `继续下滑加载更多` / `已加载全部 Y 个分类`，加载更多失败时保留已加载内容并显示「重试加载」。
+  - 切换目录、搜索词（250ms 防抖）、排序或重新打开弹窗时中止进行中的请求并重置列表回第 1 页，切换目录/查询时滚动回顶部；面包屑由响应携带并校验 `parent` 一致。
+  - 后端分页接口无改动。
+- **验证**：`npm run build:all` 通过（入口 `index-Cmy4qkpF.js`）；Go 重编译替换 → 本机 5080 health 200；已按用户要求同步 NAS（备份 `backup/20261219-scroll/nowen-reader` sha256 `e135a3d0…`；新文件 41,595,040 字节 sha256 `edc2a1da…`）→ 容器启动后 health 200、首页资源 `index-Cmy4qkpF.js`、`/books` 与资源 200、日志无 panic、`directories` 接口 24 条/共 255 正常。未提交 Git、未推送 GitHub。
+
+### 26. 目录分类弹窗支持调节封面大小 / 每行数量（2026-12-19）
+
+- **需求**：弹窗内目录封面大小可调（即每行显示的数量）。
+- **改动**：
+  - `frontend/src/components/DirectoryCategoryGrid.tsx`：新增可选 `columns?: number`，传入时卡片视图改用内联 `gridTemplateColumns: repeat(N, minmax(0,1fr))`（覆盖默认响应式列数），不传保持原样（书架页预览 `variant="preview"` 不受影响）；列表视图忽略该参数。
+  - `frontend/src/components/DirectoryCategoryDialog.tsx`：新增 `categoryColumns` 状态，取值 3~8（默认 6），保存到 localStorage `directoryCategoryColumns`；工具条在卡片视图下显示「每行 N 个」下拉（LayoutGrid 图标 + 下拉 3~8 个），切换列表视图时隐藏该控件；列数传入 `DirectoryCategoryGrid`。数量越少封面越大、越多封面越小。
+- **验证**：`npm run build:all` 通过（入口 `index-B1-XDMDM.js`）；本机 Go 重编译替换 → 5080 health 200；已同步 NAS：备份 `backup/20261219-columns/nowen-reader`（sha256 `edc2a1da…`）→ 停容器上传 Linux 版（41,595,040 字节，sha256 `31751e35…`，内嵌 `index-B1-XDMDM.js`）→ 启动后 health 200、首页资源一致、`/books` 与资源 200、日志无 panic。未提交 Git、未推送 GitHub。
+
+### 27. 修复归档自然排序对超长数字串 panic（2026-12-19）
+
+- **现象**：漫画详情/阅读页加载失败，返回 `internal server error: strings: negative Repeat count`（NAS 日志 `[PANIC] GET /api/comics/<id>/pages|page/0|thumbnail`）。
+- **根因**：`internal/archive/archive.go` 的 `naturalSortKey` 用 `strings.Repeat("0", 20-len(num))` 给每个数字段补零到 20 位；当压缩包内条目的文件名（或路径）包含超过 20 位的连续数字（如长 ID / 时间戳）时，`20-len(num)` 为负数触发 panic。`/pages`、`/page/:n`、`/thumbnail` 均会经 `GetImageEntries` → `naturalLess` → `naturalSortKey` 走到这里。
+- **修复**：仅在 `len(num) < 20` 时补零，超过 20 位的数字段原样写入（不再计算负补零数）；排序规则其余不变。`internal/store/group_crud.go` 的同名实现是循环补零，本身不会 panic，未改。
+- **测试**：新增 `internal/archive/natural_sort_test.go`（超长数字键不 panic + 正常自然排序；真实构造含 30 位数字文件名的 CBZ 调用 `GetImageEntries` 成功返回 3 张图），`go test ./internal/archive -run "NaturalSort|GetImageEntriesWithLongDigit"` 通过。
+- **部署**：本机 5080 重编译替换，health 200；NAS 备份 `backup/20261219-natural-sort/nowen-reader`（sha256 `31751e35…`，与升级前一致）→ 停容器上传 Linux 版（41,595,040 字节，sha256 `253cdd07…`）→ 启动，health 200、重启后日志无新增 panic。未提交 Git、未推送 GitHub。
+
+### 27. 修复归档自然排序对超长数字串 panic（2026-12-19）
+
+- **现象**：漫画详情/阅读页加载失败，返回 `internal server error: strings: negative Repeat count`（NAS 日志 `[PANIC] GET /api/comics/<id>/pages|page/0|thumbnail`）。
+- **根因**：`internal/archive/archive.go` 的 `naturalSortKey` 用 `strings.Repeat("0", 20-len(num))` 给每个数字段补零到 20 位；当压缩包内条目的文件名（或路径）包含超过 20 位的连续数字（如长 ID / 时间戳）时，`20-len(num)` 为负数触发 panic。`/pages`、`/page/:n`、`/thumbnail` 均会经 `GetImageEntries` → `naturalLess` → `naturalSortKey` 走到这里。
+- **修复**：仅在 `len(num) < 20` 时补零，超过 20 位的数字段原样写入（不再计算负补零数）；排序规则其余不变。`internal/store/group_crud.go` 的同名实现是循环补零，本身不会 panic，未改。
+- **测试**：新增 `internal/archive/natural_sort_test.go`（超长数字键不 panic + 正常自然排序；真实构造含 30 位数字文件名的 CBZ 调用 `GetImageEntries` 成功返回 3 张图），`go test ./internal/archive -run "NaturalSort|GetImageEntriesWithLongDigit"` 通过。
+- **部署**：本机 5080 重编译替换，health 200；NAS 备份 `backup/20261219-natural-sort/nowen-reader`（sha256 `31751e35…`，与升级前一致）→ 停容器上传 Linux 版（41,595,040 字节，sha256 `253cdd07…`）→ 启动，health 200、重启后日志无新增 panic。未提交 Git、未推送 GitHub。
+
+### 28. 修复系列刮削无法使用哔咔 / 禁漫源（2026-12-19）
+
+- **现象**：系列详情页「刮削元数据」里即使开启了哔咔（bika）/ 禁漫（jm）源，搜索也没有这两个源的结果；单本刮削与旧 `/api/groups/:id/scrape-metadata` 正常。
+- **根因**：`internal/handler/series_scrape_handler.go` 的 `filterSeriesMetadataSources` 白名单只包含 anilist/bangumi/mangadex/mangaupdates/kitsu/googlebooks/bangumi_novel/anilist_novel，未包含 `bika`、`jm`，系列接口在调用 `service.SearchMetadata` 前把这两个源直接过滤掉了（前端面板仅在后台开启成人向源时才显示这两个选项，所以更容易误导）。
+- **修复**：白名单增加 `bika`、`jm`（仅漫画内容类型且在后台 `adultSourcesEnabled` 开启时放行；小说类型仍剔除；provider 自身的 `Enabled()` 也会再校验一次后台开关），去重逻辑不变。
+- **测试**：`internal/handler/series_scrape_handler_test.go` 新增 `TestFilterSeriesMetadataSourcesAdultProviders`（开关关闭时剔除 / 开启时保留且去重 / 小说类型剔除），与 `TestApplySeriesScrapedMetadata` 一起通过。仅后端改动，前端与 API 无变更。
+- **部署**：本机 5080 重编译替换，health 200。按约定未提交 Git、未同步 NAS/GitHub。

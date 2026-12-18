@@ -75,6 +75,13 @@ func (h *LibraryHandler) ListLibraryDirectories(c *gin.Context) {
 		pageSize = parsed
 	}
 
+	keyword := strings.TrimSpace(c.Query("q"))
+	sortMode, sortOK := store.NormalizeDirectorySort(c.Query("sort"))
+	if !sortOK {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "sort must be one of name, works_desc, works_asc"})
+		return
+	}
+
 	if err := service.EnsureComicSeriesFresh(); err != nil {
 		log.Printf("[series] refresh before directories failed: %v", err)
 	}
@@ -84,6 +91,8 @@ func (h *LibraryHandler) ListLibraryDirectories(c *gin.Context) {
 		LibraryID: libraryID,
 		UserID:    uid,
 		Parent:    c.Query("parent"),
+		Keyword:   keyword,
+		Sort:      sortMode,
 		Page:      page,
 		PageSize:  pageSize,
 	})

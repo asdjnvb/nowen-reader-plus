@@ -51,6 +51,13 @@ func registerComicRoutes(api *gin.RouterGroup) {
 		libraryRead.GET("/facets", comic.ListLibraryFacets)
 	}
 
+	// 批量转移书库（二期）：静态路径，避免与 /comics/:id 通配冲突；逐项校验书库权限
+	comicsMove := api.Group("/comics")
+	comicsMove.Use(middleware.AuthRequired())
+	{
+		comicsMove.POST("/move-to-library", comic.MoveComicsToLibrary)
+	}
+
 	// Comics write ops (require admin)
 	comicsWrite := api.Group("/comics")
 	comicsWrite.Use(middleware.AdminRequired())
@@ -97,6 +104,7 @@ func registerComicRoutes(api *gin.RouterGroup) {
 		comicByIDWrite.POST("/metadata/write-back", comic.WriteMetadataBack)
 		// 修改磁盘文件名（仅文件名，不含目录；迁移数据库身份，保留进度/书签/分享等）
 		comicByIDWrite.POST("/rename-file", comic.RenameFile)
+		comicByIDWrite.POST("/move-to-library", comic.MoveToLibrary)
 		comicByIDWrite.PUT("/chapter-rule", chapterRules.SetComicRule)
 
 		// Edition group binding & splitting

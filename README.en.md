@@ -40,7 +40,7 @@ Upstream NowenReader is already a solid self-hosted platform for comics and nove
 | Online sources | Basic OPDS / generic HTML | **Full Legado 3.0 rule engine** (JS rules, discovery, source switching, body cache) |
 | Online → local | None | **Fetch an online book, merge into TXT / EPUB, import into the local library** |
 | Metadata scraping | 5 providers | Multi-provider aggregation + relevance scoring + batch / single / write-back |
-| Image compression | None | **Server-side quality tiers, target size, separate client switch** |
+| Image compression | None | **Server-side quality tiers and target size, shared by web and app** |
 | Library structure | Frontend groups | **Calibre layout + automatic series detection by directory depth** |
 | AI features | 18 AI capabilities | **Removed entirely** |
 | UI | Full featured | Settings split into site / metadata / reader panels |
@@ -62,7 +62,7 @@ Base: upstream `v1.2.6` (`origin/main`). File-level details: [docs/LOCAL_CHANGES
    Scraping, source fetching and translation share one proxy layer with per-scope isolation, one-off proxy per request, connectivity test and masked credentials.
 
 5. **Reading-page image compression**
-   Quality tier, max width and **target byte size** (quality first, then downscale, fall back to the original if it does not get smaller). Site default with per-user override, plus a separate switch for clients (`?client=1`).
+   Quality tier, max width and **target byte size** (quality first, then downscale, fall back to the original if it does not get smaller). Site-wide setting shared by the web UI and the Android client.
 
 6. **Calibre layout**
    Reads `Author/Title/File` + `metadata.opf`; **falls back to embedded metadata** (ComicInfo.xml, EPUB OPF) when the OPF is missing, and fills missing fields one by one when it exists.
@@ -104,7 +104,7 @@ export PUB_CACHE="C:/pub-cache"   # must be an ASCII-only path, or jni/CMake fai
 ./build.sh                        # arm64 release
 ```
 
-The client is written by this branch's maintainer and only uses the server's public HTTP API. **Upstream ships no client** — please do not report client issues upstream. No APK binaries are distributed in this repository.
+The client is written by this branch's maintainer and only uses the server's public HTTP API. **Upstream ships no client** — please do not report client issues upstream. Prebuilt APKs are published under [`app-*` tags in Releases](https://github.com/asdjnvb/nowen-reader-plus/releases); use the plain APK on devices and the `-x64` APK on emulators.
 
 ## Feedback
 

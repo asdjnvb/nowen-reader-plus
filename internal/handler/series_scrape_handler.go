@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/nowen-reader/nowen-reader/internal/config"
 	"github.com/nowen-reader/nowen-reader/internal/service"
 	"github.com/nowen-reader/nowen-reader/internal/store"
 )
@@ -209,12 +210,15 @@ func filterSeriesMetadataSources(sources []string, contentType string) []string 
 	if len(sources) == 0 {
 		return nil
 	}
+	adultEnabled := config.IsAdultSourcesEnabled()
 	allowed := map[string]bool{
 		"anilist":       contentType == "comic",
 		"bangumi":       contentType == "comic",
 		"mangadex":      contentType == "comic",
 		"mangaupdates":  contentType == "comic",
 		"kitsu":         contentType == "comic",
+		"bika":          contentType == "comic" && adultEnabled,
+		"jm":            contentType == "comic" && adultEnabled,
 		"googlebooks":   contentType == "novel",
 		"bangumi_novel": contentType == "novel",
 		"anilist_novel": contentType == "novel",
