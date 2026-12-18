@@ -50,6 +50,7 @@ import { useToast } from "@/components/Toast";
 import { GroupMetadataSearch } from "@/components/GroupMetadataSearch";
 import ComicShareDialog from "@/components/ComicShareDialog";
 import MoveToLibraryDialog from "@/components/MoveToLibraryDialog";
+import SeriesCoverEditor from "@/components/SeriesCoverEditor";
 import type { SeriesDetail, SeriesItem } from "@/types/series";
 import { useAuth } from "@/lib/auth-context";
 import { calculateStoredReadingProgress, isStoredReadingFinished } from "@/lib/progress";
@@ -695,10 +696,13 @@ export default function SeriesDetailPage() {
         <section className="overflow-hidden rounded-3xl border border-border/50 bg-card/55 shadow-xl shadow-black/5">
           <div className="grid gap-6 p-5 sm:grid-cols-[180px_1fr] sm:p-7">
             <div className="mx-auto flex w-full max-w-[180px] flex-col gap-2">
-              <div className="relative aspect-[5/7] w-full overflow-hidden rounded-2xl bg-card shadow-lg">
-                {series.coverUrl ? <img src={series.coverUrl} alt={series.title} className="h-full w-full object-cover" /> : <div className="flex h-full items-center justify-center"><BookOpen className="h-12 w-12 text-muted/30" /></div>}
-                <div className="absolute inset-x-0 bottom-0 h-1.5 bg-black/30"><div className="h-full bg-accent" style={{ width: `${overallProgress}%` }} /></div>
-              </div>
+              <SeriesCoverEditor
+                seriesId={series.id}
+                title={series.title}
+                canManage={!!series.canManage}
+                progress={overallProgress}
+                comics={allItems.map((item) => ({ id: item.comic.id, title: item.comic.title, type: item.comic.type, filename: item.comic.filename }))}
+              />
               {continueItem && (
                 <Link href={readerURL(continueItem)} className="flex h-10 w-full items-center justify-center gap-2 rounded-xl bg-accent px-3 text-sm font-medium text-white shadow-lg shadow-accent/20">
                   <BookOpen className="h-4 w-4" />

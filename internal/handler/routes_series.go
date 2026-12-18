@@ -20,6 +20,8 @@ func registerSeriesRoutes(api *gin.RouterGroup) {
 		series.PUT("/:id/categories", handler.SetCategories)
 		series.PUT("/:id/structure", handler.UpdateStructure)
 		series.PUT("/:id/favorite", handler.ToggleFavorite)
+		// 系列封面修改（复用单本封面方案，写入系列专用缓存）
+		series.POST("/:id/cover", NewImageHandler().UpdateSeriesCover)
 		// 整个系列转移书库（二期）：系列记录 + 全部卷同一事务迁移，seriesId 不变
 		series.POST("/:id/move-to-library", handler.MoveToLibrary)
 		series.POST("/:id/re-detect", handler.Redetect)

@@ -570,9 +570,23 @@ func (h *ImageHandler) serveSeriesCoverThumbnail(c *gin.Context, seriesID string
 		c.Redirect(http.StatusTemporaryRedirect, rawCoverURL)
 		return
 	}
+	// 默认封面 = 第一本书的封面：直接读取本地缩略图并以 200 返回。
+	// 不再用 307 重定向到漫画封面 URL——重定向链在 Service Worker 的
+	// cache-first 策略下容易缓存成裂图，且漫画封面可能指向失效的外部刮削 URL。
 	if detail.Series.CoverComicID != "" {
-		c.Redirect(http.StatusTemporaryRedirect, store.BuildComicCoverURL(detail.Series.CoverComicID))
-		return
+		thumb, mime, _, err := service.GetComicThumbnail(detail.Series.CoverComicID)
+		if err == nil && len(thumb) > 0 {
+			if mime == "" {
+				mime = http.DetectContentType(thumb)
+			}
+			etag := fmt.Sprintf(`"%d"`, len(thumb))
+			c.Header("Content-Type", mime)
+			c.Header("Cache-Control", "public, max-age=300, must-revalidate")
+			c.Header("Content-Length", strconv.Itoa(len(thumb)))
+			c.Header("ETag", etag)
+			c.Data(http.StatusOK, mime, thumb)
+			return
+		}
 	}
 	c.JSON(http.StatusNotFound, gin.H{"error": "目录作品封面不可用"})
 }
@@ -601,7 +615,45 @@ func (h *ImageHandler) UpdateCover(c *gin.Context) {
 		}
 		return os.WriteFile(cachePath, thumbnail, 0644)
 	}
+	resetCover := func() { archive.ClearThumbnailCache(id) }
 
+	h.applyCoverUpdate(c, id, false, cachePath, saveCover, resetCover)
+}
+
+// UpdateSeriesCover — POST /api/series/:id/cover
+// 系列封面修改，复用单本/小说封面方案（上传/URL/内页选图/第一张图/重置），
+// 但写入系列专用封面缓存 SeriesCoverCachePath，读取端优先命中该缓存。
+// 从内页/内嵌图/第一张图取图时需通过 body.comicId 指定系列内的某一卷。
+func (h *ImageHandler) UpdateSeriesCover(c *gin.Context) {
+	seriesID := c.Param("id")
+	detail, err := store.GetSeriesDetail(seriesID, getUserID(c))
+	if err != nil || detail == nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "目录作品不存在"})
+		return
+	}
+	canManage, err := store.UserCanManageLibrary(getUserID(c), detail.Series.LibraryID)
+	if err != nil || !canManage {
+		c.JSON(http.StatusForbidden, gin.H{"error": "无权修改该系列的封面"})
+		return
+	}
+
+	cachePath := archive.SeriesCoverCachePath(seriesID)
+	saveCover := func(thumbnail []byte) error {
+		archive.ClearSeriesCoverCache(seriesID)
+		if err := archive.EnsureThumbnailParentDir(cachePath); err != nil {
+			return err
+		}
+		return os.WriteFile(cachePath, thumbnail, 0644)
+	}
+	resetCover := func() { archive.ClearSeriesCoverCache(seriesID) }
+
+	h.applyCoverUpdate(c, seriesID, true, cachePath, saveCover, resetCover)
+}
+
+// applyCoverUpdate 是单本漫画（含小说）与系列封面修改的共用实现。
+// ownerID 为漫画 ID 或系列 ID；isSeries 为真时，内页/内嵌图/第一张图的图片来源
+// 取自请求体的 comicId（系列自身没有文件，必须指定系列内某一卷）。
+func (h *ImageHandler) applyCoverUpdate(c *gin.Context, ownerID string, isSeries bool, cachePath string, saveCover func([]byte) error, resetCover func()) {
 	contentType := c.GetHeader("Content-Type")
 
 	// Case 1: FormData file upload
@@ -642,15 +694,22 @@ func (h *ImageHandler) UpdateCover(c *gin.Context) {
 		PageIndex          *int   `json:"pageIndex"`          // 从内页选择（漫画/PDF）
 		EmbeddedImageIndex *int   `json:"embeddedImageIndex"` // 从小说内嵌图片选择
 		UseFirstPage       bool   `json:"useFirstPage"`       // 一键"使用第一张图"
+		ComicID            string `json:"comicId"`            // 系列模式：从哪一卷取图；单本模式忽略
 	}
 	if err := c.ShouldBindJSON(&body); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid request"})
 		return
 	}
 
+	// sourceID 是"取图来源"的漫画 ID：单本就是自身，系列取 body.comicId。
+	sourceID := ownerID
+	if isSeries {
+		sourceID = body.ComicID
+	}
+
 	// Reset to default
 	if body.Reset {
-		archive.ClearThumbnailCache(id)
+		resetCover()
 		c.JSON(http.StatusOK, gin.H{"success": true, "source": "reset"})
 		return
 	}
@@ -658,7 +717,7 @@ func (h *ImageHandler) UpdateCover(c *gin.Context) {
 	// 一键"使用第一张图"作为封面：
 	// - 漫画/图片夹/PDF/EPUB/MOBI/AZW3 都通过 GenerateThumbnail 自动选择最合适的来源
 	if body.UseFirstPage {
-		if err := generateAndSaveFirstPageCover(id, cachePath); err != nil {
+		if err := generateAndSaveFirstPageCover(sourceID, cachePath); err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 			return
 		}
@@ -668,7 +727,7 @@ func (h *ImageHandler) UpdateCover(c *gin.Context) {
 
 	// 小说内嵌图片选择
 	if body.EmbeddedImageIndex != nil {
-		img, err := service.GetEmbeddedImageData(id, *body.EmbeddedImageIndex)
+		img, err := service.GetEmbeddedImageData(sourceID, *body.EmbeddedImageIndex)
 		if err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "Failed to extract embedded image: " + err.Error()})
 			return
@@ -689,7 +748,7 @@ func (h *ImageHandler) UpdateCover(c *gin.Context) {
 
 	// P4: Select cover from archive page
 	if body.PageIndex != nil {
-		imgData, err := service.GetPageImageData(id, *body.PageIndex)
+		imgData, err := service.GetPageImageData(sourceID, *body.PageIndex)
 		if err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "Failed to extract page: " + err.Error()})
 			return

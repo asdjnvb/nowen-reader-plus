@@ -785,3 +785,19 @@ ca36706 feat: 在线书源、元数据点击跳转、刮削增强与系列信息
 - NAS 已按约定先备份旧二进制到 `/volume1/docker/nowen-reader-pro/backup/20261219-gitpush/nowen-reader`（sha256 `253cdd07…`，与升级前一致），再上传 Linux 版（41,595,040 字节，sha256 `fbb2e255…`，内嵌 `index-B1-XDMDM.js`）并重启容器；health 200、/books 200、日志无 panic。
 - README / README.en.md 已更新：移除已取消的客户端独立画质开关说明，补充转移书库、目录分类弹窗、系列分享/刮削、长数字文件名修复，并把「不分发 APK」改为 Releases 下载说明。
 - 待 GitHub 凭据确认后：推送两个新提交到 `private/nowen-reader-plus`，创建 `app-1.0.0-6` Release 上传两枚 APK 与 SHA256SUMS，并用 GitHub API 更新仓库详情页描述 / topics。
+
+### 30. 系列封面自定义修改（2026-12-19）
+
+- **需求**：系列漫画封面支持自己修改，方案复用独立作品（漫画/小说）已有的封面方案（上传本地图片 / 输入 URL / 平台获取 / 第一张图 / 内页选图 / 恢复默认）。
+- **后端**：`internal/handler/images.go` 把 `UpdateCover` 的核心抽成共用函数 `applyCoverUpdate(c, ownerID, isSeries, cachePath, saveCover, resetCover)`，单本与系列共用；新增 `UpdateSeriesCover`（`POST /api/series/:id/cover`），写入系列专用缓存 `SeriesCoverCachePath`，读取端 `GetThumbnail` 对 `series_` 前缀优先命中该缓存，因此无需改动读取链路。系列无自身文件，从内容取图（`useFirstPage`/`pageIndex`/`embeddedImageIndex`）时请求体用 `comicId` 指定系列内某一卷，服务端校验该卷属于系列且用户有权访问其书库；保留原方案「先验证编码再清缓存」的安全语义。`routes_series.go` 注册路由（沿用 series 组 AuthRequired + handler 内 manage 校验）。
+- **前端**：新增 `components/SeriesCoverEditor.tsx`（自建封面展示 + 编辑组件，逻辑对齐漫画页封面方案，不改动漫画页/小说页零回归）；系列详情页封面区替换为该组件。选项一致：上传本地图片 / 输入图片 URL / 从漫画平台获取 / 使用第一张图 / 从内页选择 / 恢复默认；从内页选图弹窗顶部可切换系列内的卷。成功后失效 SW 缓存与漫画列表缓存并刷新版本号。
+- **验证**：`go build ./...`、`go test ./internal/handler -run "UpdateCover|Series"`、`tsc -b`、`npm run build:all` 全通过。本机 5080 重编译替换重启（新 PID 37904，health 200，入口 `index-CegN9s55.js`）。端到端实测：非图片上传被拒（不破坏原封面）→ 图片上传成功且封面由 307 变 200（缓存命中）→ 从内页选图成功（带 comicId，缺 comicId 被拒）→ 重置回退 307 且缓存清除 → 未授权 401 / 系列不存在 404。测试图片已清理。
+- **部署**：按约定只部署本机 5080，未提交 Git、未同步 NAS/GitHub。
+
+### 31. 系列默认封面改为第一本书的封面（2026-12-19）
+
+- **问题**：系列封面改用 `GET /api/comics/series_<id>/thumbnail` 后频繁不显示。该接口在未命中自定义封面缓存时用 307 重定向到封面卷的漫画缩略图 URL，重定向链经 Service Worker 的 cache-first（IMAGE_CACHE）缓存后易裂图，且漫画封面若指向失效的外部刮削 URL 也会导致空白。
+- **修复**：`internal/handler/images.go` 的 `serveSeriesCoverThumbnail` 去掉回退处的 307 重定向，改为直接 `service.GetComicThumbnail(coverComicId)` 读取第一本书（封面卷）的本地缩略图并以 200 返回（带 Content-Type/ETag/Cache-Control）。仅当该卷封面读取失败时才回退到刮削封面 URL。用户自定义封面缓存分支保持不变、仍然优先。
+- **效果**：默认封面稳定显示第一本书的封面；自定义封面上传/选图/恢复默认均正常。前端组件无需改动（仍用 `?v=coverKey` 规避缓存）。
+- **验证**：`go build ./...` 通过；本机 5080 重编译重启（health 200）。端到端实测：两个系列封面均直接 200 image/jpeg（不再 307）→ 上传自定义封面命中缓存（4095B）→ 恢复默认回退第一本书封面（58480B）。
+- **部署**：按约定只部署本机 5080，未提交 Git、未同步 NAS/GitHub。

@@ -677,6 +677,7 @@ Content-Type: application/json
 | GET | `/api/comics/:id/page/:pageIndex` | 页面图片 |
 | GET | `/api/comics/:id/thumbnail` | 缩略图 |
 | POST | `/api/comics/:id/cover` | 更新封面 🔒管理员 |
+| POST | `/api/series/:id/cover` | 更新系列封面（需书库 manage 权限） |
 | GET | `/api/comics/:id/pdf` | PDF 文件流式传输 |
 | GET | `/api/comics/:id/chapter/:chapterIndex` | 小说章节内容 |
 | GET | `/api/comics/:id/epub-resource/*resourcePath` | EPUB 资源 |
@@ -685,6 +686,23 @@ Content-Type: application/json
 | POST | `/api/comics/:id/warmup` | 页面预热 |
 | POST | `/api/comics/:id/warmup-done` | 预热完成 |
 | POST | `/api/thumbnails/manage` | 缩略图管理 🔒管理员 |
+
+### 系列封面修改
+
+`POST /api/series/:id/cover` 让目录作品（书架系列）的封面可以自定义修改，方案与独立作品（漫画/小说）的封面完全一致，区别只是写入系列专用封面缓存（`SeriesCoverCachePath`），读取端 `GET /api/comics/series_<id>/thumbnail` 优先命中该缓存。**默认封面 = 第一本书（封面卷 `coverComicId`）的本地缩略图**：读取端未命中自定义缓存时直接读取该卷缩略图并以 200 返回，不再用 307 重定向（避免 Service Worker 缓存重定向链导致裂图，也不依赖可能失效的外部刮削封面 URL）。仅当第一本书封面读取失败时才回退到刮削封面 URL。
+
+- 权限：登录 + 系列所属书库 manage；系列不存在 404，无权 403，未登录 401。
+- 支持两种方式：
+  - `multipart/form-data`：字段 `file` 上传本地图片，服务端转 WebP（尺寸取后台缩略图配置，质量 85）。
+  - `application/json`：
+    - `{"url":"https://..."}`：抓取网络图片（仅 http/https，15s 超时，防 SSRF）。
+    - `{"reset":true}`：清除自定义封面缓存，回退到默认封面（第一本书的封面）。
+    - `{"useFirstPage":true,"comicId":"..."}`：用系列内某一卷的第一张图。
+    - `{"pageIndex":0,"comicId":"..."}`：从系列内某一卷的指定内页选图（漫画/PDF）。
+    - `{"embeddedImageIndex":0,"comicId":"..."}`：从系列内某一卷的内嵌图片选图（小说）。
+  - 系列没有自身文件，凡需从内容取图（`useFirstPage` / `pageIndex` / `embeddedImageIndex`）必须传 `comicId` 指定系列内某一卷；该卷必须属于该系列且用户有权访问其书库。
+- 与单本一致：新封面校验通过并编码后才清除旧缓存，非法/失败请求不会破坏现有封面。上传/选图成功后前端需使 `/api/comics/series_<id>/thumbnail` 的 SW 缓存失效并刷新版本号。
+- 前端：系列详情页封面区「更换封面」菜单（`components/SeriesCoverEditor.tsx`），选项与漫画详情页一致：上传本地图片 / 输入图片 URL / 从漫画平台获取 / 使用第一张图 / 从内页选择 / 恢复默认；从内页选择时可在弹窗顶部切换系列内的卷。
 
 ### 页面压缩（按需请求）
 
