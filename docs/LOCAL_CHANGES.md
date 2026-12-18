@@ -777,3 +777,11 @@ ca36706 feat: 在线书源、元数据点击跳转、刮削增强与系列信息
 - **修复**：白名单增加 `bika`、`jm`（仅漫画内容类型且在后台 `adultSourcesEnabled` 开启时放行；小说类型仍剔除；provider 自身的 `Enabled()` 也会再校验一次后台开关），去重逻辑不变。
 - **测试**：`internal/handler/series_scrape_handler_test.go` 新增 `TestFilterSeriesMetadataSourcesAdultProviders`（开关关闭时剔除 / 开启时保留且去重 / 小说类型剔除），与 `TestApplySeriesScrapedMetadata` 一起通过。仅后端改动，前端与 API 无变更。
 - **部署**：本机 5080 重编译替换，health 200。按约定未提交 Git、未同步 NAS/GitHub。
+
+### 29. 发布前准备：提交、App 构建与 NAS 更新（2026-12-19）
+
+- 服务端与前端全部改动提交为 `143ad1b`（转移书库二期、目录分类弹窗、系列刮削修复、README 更新），App 源码同步提交为 `7915fb0`；`all.json` 保持未跟踪，不提交。
+- App 使用当前源码构建两枚同版本 APK：`NowenReader-PRO-v1.0.0-6.apk`（arm64，sha256 `3e6bae63…`）与 `NowenReader-PRO-v1.0.0-6-x64.apk`（x64 模拟器，sha256 `4167ed83…`），校验文件 `app/SHA256SUMS.txt` 已生成。构建后 `pubspec.yaml` 版本推进至 `1.0.0+7`，`app_version.dart` 为 `v1.0.0-6`。
+- NAS 已按约定先备份旧二进制到 `/volume1/docker/nowen-reader-pro/backup/20261219-gitpush/nowen-reader`（sha256 `253cdd07…`，与升级前一致），再上传 Linux 版（41,595,040 字节，sha256 `fbb2e255…`，内嵌 `index-B1-XDMDM.js`）并重启容器；health 200、/books 200、日志无 panic。
+- README / README.en.md 已更新：移除已取消的客户端独立画质开关说明，补充转移书库、目录分类弹窗、系列分享/刮削、长数字文件名修复，并把「不分发 APK」改为 Releases 下载说明。
+- 待 GitHub 凭据确认后：推送两个新提交到 `private/nowen-reader-plus`，创建 `app-1.0.0-6` Release 上传两枚 APK 与 SHA256SUMS，并用 GitHub API 更新仓库详情页描述 / topics。
