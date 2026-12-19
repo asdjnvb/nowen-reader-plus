@@ -188,3 +188,52 @@ func FetchLegadoSubscription(ctx context.Context, rawURL string) (ImportLegadoRe
 	}
 	return ImportLegadoJSON(data)
 }
+
+// ExportLegadoSources is the inverse of ImportLegadoJSON. It rebuilds the
+// original Legado book-source JSON for every configured legado instance, so the
+// result can be re-imported here or pasted straight into 开源阅读. The stored
+// legadoJson is the source of truth for all rules; the top-level instance fields
+// (name/url/enabled/group) are overlaid because they can be edited separately
+// in the UI and must be reflected in the export.
+//
+// groupFilter matches an instance's current group. An empty string exports all.
+// UngroupedFilter exports only the sources with no group.
+func ExportLegadoSources(groupFilter string) ([]LegadoSource, error) {
+	instances, err := ListInstances()
+	if err != nil {
+		return nil, err
+	}
+	result := make([]LegadoSource, 0, len(instances))
+	for _, instance := range instances {
+		if instance.Provider != "legado" {
+			continue
+		}
+		if groupFilter != "" {
+			if groupFilter == UngroupedFilter {
+				if strings.TrimSpace(instance.Group) != "" {
+					continue
+				}
+			} else if instance.Group != groupFilter {
+				continue
+			}
+		}
+		raw := ""
+		if instance.Options != nil {
+			raw = instance.Options["legadoJson"]
+		}
+		var book LegadoSource
+		if strings.TrimSpace(raw) != "" {
+			if err := json.Unmarshal([]byte(raw), &book); err != nil {
+				// A malformed stored rule should not abort the whole export. Fall
+				// back to a minimal source built from the instance fields below.
+				book = LegadoSource{}
+			}
+		}
+		book.BookSourceName = instance.Name
+		book.BookSourceURL = instance.BaseURL
+		book.Enabled = instance.Enabled
+		book.BookSourceGroup = instance.Group
+		result = append(result, book)
+	}
+	return result, nil
+}

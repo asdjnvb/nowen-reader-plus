@@ -54,8 +54,30 @@ func parseLegadoHeaders(raw string) map[string]string {
 // storage. Off by default: sources that do not need a challenge cookie keep the
 // plain, cookie-free request path.
 func (p *LegadoProvider) cookieStoreEnabled() bool {
-	value := strings.TrimSpace(p.instance.Options["cookieStore"])
+	return cookieStoreEnabled(p.instance)
+}
+
+// cookieStoreEnabled is the package-level form used by non-provider callers
+// (e.g. the site-reachability verification step).
+func cookieStoreEnabled(instance Instance) bool {
+	value := strings.TrimSpace(instance.Options["cookieStore"])
 	return value == "1" || strings.EqualFold(value, "true") || strings.EqualFold(value, "yes")
+}
+
+// legadoHeaderOf extracts the raw Legado "header" JSON string from a source
+// instance, tolerant of non-legado providers (which return an empty string).
+func legadoHeaderOf(instance Instance) string {
+	raw := strings.TrimSpace(instance.Options["legadoJson"])
+	if raw == "" {
+		return ""
+	}
+	var book struct {
+		Header string `json:"header"`
+	}
+	if json.Unmarshal([]byte(raw), &book) != nil {
+		return ""
+	}
+	return book.Header
 }
 
 // requestContext tags a request with this source so the fetch layer can attach

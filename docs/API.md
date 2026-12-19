@@ -1519,6 +1519,14 @@ PUT /api/admin/user-groups/:id/library-access
 - 设置页「在线书源 → 书源列表」中，点书源的放大镜图标会在**该书源行内就地展开**测试搜索框（不再显示在列表最底部）；测试搜索结果可点击标题打开阅读（`/online/<virtualId>`），并可一键加入/移出书库。
 - 在线书源聚合搜索页的搜索结果采用**模块内存快照**：切换页面 / 进详情再返回 / 切别的导航页后再回来都会原地恢复（流式搜索每返回一组就即时保存，中途切走也不丢）；**刷新页面会清空结果**（JS 重新加载、内存快照释放）；只有全新打开一条深链（`/sources?q=xxx`，同一标签页首次加载）才自动搜索。显式点「搜索」/「刷新结果」/翻页始终走网络。
 
+## 书源导出（备份 / 迁移）
+
+- `GET /api/sources/export`（仅管理员）把已配置的书源导出为**开源阅读 3.0 兼容的书源 JSON 数组**，可直接重新导入本系统或粘贴进阅读 App。是 `POST /api/sources/import` 的逆操作。
+  - 查询参数 `group`：省略 = 全部；`group=<分组名>` = 该分组；`group=__ungrouped__` = 未分组。
+  - 响应 `{ "sources": [...], "count": N, "group": "..." }`。每条书源以存储的 `legadoJson` 为规则真源，并用实例当前字段覆盖 `bookSourceName` / `bookSourceUrl` / `enabled` / `bookSourceGroup`，因此**导出反映当前启停状态与分组**，未实现的未知字段（登录、webJs 等）原样保留，可无损 round-trip。
+- 实现位于 `internal/source/legado_import.go` 的 `ExportLegadoSources`，单测 `legado_export_test.go`（覆盖 round-trip、字段覆盖、分组与未分组过滤）。
+- 前端「设置 → 在线书源 → 导入书源」区块内新增「导出书源」区：分组下拉（全部 / 各分组 / 未分组）+ 导出按钮，点击后由浏览器下载 `书源-<分组>-<日期>.json`。
+
 ## 在线书源 Cookie 挑战（频率风控）
 
 部分站点对高频访问下发一次**会话 Cookie 挑战**：首个请求返回 `403` 并设置 `Set-Cookie`，携带该 Cookie 重试即可恢复访问。书源系统现在支持自动应对，默认关闭、按书源开启：

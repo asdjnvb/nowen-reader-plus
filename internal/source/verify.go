@@ -148,9 +148,13 @@ func (m *Manager) Verify(ctx context.Context, instanceID string) VerifyResult {
 		return result.finalize()
 	}
 
-	// Step 2 — site reachability. Uses the same SSRF-guarded fetcher as reads.
+	// Step 2 — site reachability. Uses the same SSRF-guarded fetcher as reads,
+	// carrying the source's own headers (many sites reject the bare UA) and its
+	// cookie context so a 403 challenge can be answered just like a real read.
 	result.add(timedStep("site", "站点可达", func(ctx context.Context) (string, []string, error) {
-		body, contentType, fetchErr := Fetch(ctx, instance.BaseURL, instance.BaseURL, verifySiteBytes)
+		siteHeaders := parseLegadoHeaders(legadoHeaderOf(instance))
+		siteCtx := WithCookieContext(ctx, instance.ID, cookieStoreEnabled(instance))
+		body, contentType, fetchErr := FetchWithHeaders(siteCtx, instance.BaseURL, instance.BaseURL, verifySiteBytes, siteHeaders)
 		if fetchErr != nil {
 			return "", nil, fetchErr
 		}

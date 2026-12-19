@@ -2,6 +2,7 @@ package source
 
 import (
 	"context"
+	"crypto/tls"
 	"fmt"
 	"io"
 	"net"
@@ -44,7 +45,58 @@ const (
 	DefaultMaxImageBytes = 16 << 20
 	fetchTimeout         = 15 * time.Second
 	maxRedirects         = 5
+
+	// defaultUserAgent mimics a mainstream desktop browser. Many novel sites
+	// reject non-browser UAs outright with 403; a source may still override
+	// this through its "header" field (applied after the default).
+	defaultUserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+
+	// transientRetryLimit is the number of extra attempts for connection-
+	// level hiccups (EOF, reset) and retryable status codes (429/502/503/504).
+	transientRetryLimit = 2
 )
+
+// isTransientStatus reports whether a status code is worth retrying. These are
+// gateway/rate-limit hiccups that frequently clear on an immediate retry,
+// unlike a genuine 404/403 which will never succeed no matter how often tried.
+func isTransientStatus(code int) bool {
+	switch code {
+	case http.StatusTooManyRequests, http.StatusBadGateway,
+		http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+		return true
+	}
+	return false
+}
+
+// isTransientNetErr reports whether a transport error looks like a short-lived
+// connection hiccup rather than a permanent DNS/SSRF/parse failure.
+func isTransientNetErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	for _, token := range []string{"eof", "connection reset", "broken pipe", "unexpected eof"} {
+		if strings.Contains(msg, token) {
+			return true
+		}
+	}
+	// net.Error timeouts are occasionally transient too, but only the explicit
+	// "context deadline exceeded" is excluded (a real timeout should stay slow).
+	return false
+}
+
+// isCertVerifyError reports whether a transport error is an x509 certificate
+// verification failure — the cases a source author can only fix by disabling
+// verification for that site (self-signed / expired certificates).
+func isCertVerifyError(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "x509:") ||
+		strings.Contains(msg, "certificate signed by unknown authority") ||
+		strings.Contains(msg, "certificate has expired or is not yet valid")
+}
 
 func privateSourcesAllowed() bool {
 	value := strings.TrimSpace(os.Getenv("NOWEN_ALLOW_PRIVATE_SOURCES"))
@@ -165,24 +217,34 @@ func FetchDetailed(ctx context.Context, rawURL, referer string, maxBytes int64, 
 	if err := checkPublicHost(rawURL, usesProxy); err != nil {
 		return nil, err
 	}
-	client := &http.Client{
-		Timeout:   fetchTimeout,
-		Transport: netproxy.Transport(netproxy.ScopeSource),
-		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			if len(via) >= maxRedirects {
-				return fmt.Errorf("too many redirects")
-			}
-			return checkPublicHost(req.URL.String(), netproxy.UsesProxy(netproxy.ScopeSource, req.URL.Hostname()))
-		},
-	}
-
 	cc := cookieContext(ctx)
 	useCookies := cc.enabled && cc.sourceID != ""
 	host := hostOf(rawURL)
 
+	// makeClient wraps a transport with the shared timeout and the SSRF guard
+	// on redirects. The transport is a parameter so a TLS-verification failure
+	// can swap in an insecure clone for one retry without touching the shared,
+	// cached transport used by every other source.
+	makeClient := func(tr http.RoundTripper) *http.Client {
+		return &http.Client{
+			Timeout:   fetchTimeout,
+			Transport: tr,
+			CheckRedirect: func(req *http.Request, via []*http.Request) error {
+				if len(via) >= maxRedirects {
+					return fmt.Errorf("too many redirects")
+				}
+				return checkPublicHost(req.URL.String(), netproxy.UsesProxy(netproxy.ScopeSource, req.URL.Hostname()))
+			},
+		}
+	}
+	client := makeClient(netproxy.Transport(netproxy.ScopeSource))
+
 	// doRequest builds a fresh request each attempt. A POST body is a
 	// strings.Reader that cannot be replayed, so the retry must recreate it.
-	doRequest := func() (*http.Response, error) {
+	// extraCookies are the in-memory cookies picked up from a 403 challenge —
+	// they are presented on the retry even for sources that did not opt into
+	// persistent cookie storage.
+	doRequest := func(cl *http.Client, extraCookies []*http.Cookie) (*http.Response, error) {
 		method := http.MethodGet
 		var body io.Reader
 		if strings.EqualFold(strings.TrimSpace(opts.Method), http.MethodPost) {
@@ -193,7 +255,7 @@ func FetchDetailed(ctx context.Context, rawURL, referer string, maxBytes int64, 
 		if err != nil {
 			return nil, err
 		}
-		req.Header.Set("User-Agent", "NowenReader/1.0 (+source adapter)")
+		req.Header.Set("User-Agent", defaultUserAgent)
 		if referer != "" {
 			req.Header.Set("Referer", referer)
 		}
@@ -212,42 +274,83 @@ func FetchDetailed(ctx context.Context, rawURL, referer string, maxBytes int64, 
 		if method == http.MethodPost && req.Header.Get("Content-Type") == "" {
 			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		}
-		// Attach the source's persisted cookie jar unless the request already
-		// carries an explicit Cookie header (rules may set one deliberately).
-		if useCookies && req.Header.Get("Cookie") == "" {
-			if cookie := cookieHeaderFor(cc.sourceID, host); cookie != "" {
-				req.Header.Set("Cookie", cookie)
+		// Attach cookies unless the rules set an explicit Cookie header.
+		if req.Header.Get("Cookie") == "" {
+			var merged []*http.Cookie
+			if useCookies {
+				// Persisted jar cookies are stored as a header string; parse them
+				// back so challenge cookies can override individual names.
+				for _, part := range strings.Split(cookieHeaderFor(cc.sourceID, host), ";") {
+					if kv := strings.SplitN(strings.TrimSpace(part), "=", 2); len(kv) == 2 {
+						merged = append(merged, &http.Cookie{Name: kv[0], Value: kv[1]})
+					}
+				}
+			}
+			merged = mergeCookies(merged, extraCookies)
+			if len(merged) > 0 {
+				req.Header.Set("Cookie", cookiePairs(merged))
 			}
 		}
-		return client.Do(req)
+		return cl.Do(req)
 	}
 
-	resp, err := doRequest()
-	if err != nil {
-		return nil, err
-	}
-
-	// Opted-in sources remember any Set-Cookie the site hands down, so a
-	// session cookie issued on a normal response is available on the next one.
-	var challengeCookies []*http.Cookie
-	if useCookies {
-		challengeCookies = resp.Cookies()
-		if len(challengeCookies) > 0 {
-			storeSetCookies(cc.sourceID, host, challengeCookies)
-		}
-	}
-
-	// 403 + Set-Cookie is the challenge some sites use for light rate control:
-	// the first request is refused and hands back a session cookie, presenting
-	// it restores access. Only opted-in sources retry, and only once, so a
-	// genuinely forbidden page cannot loop.
-	if useCookies && resp.StatusCode == http.StatusForbidden && len(challengeCookies) > 0 {
-		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
-		resp.Body.Close()
-		resp, err = doRequest()
+	var (
+		resp            *http.Response
+		err             error
+		extraCookies    []*http.Cookie
+		transientTries  int
+		certRetried     bool
+		challengeDone   bool
+	)
+	for {
+		resp, err = doRequest(client, extraCookies)
 		if err != nil {
+			if isCertVerifyError(err) && !certRetried {
+				certRetried = true
+				client = makeClient(insecureTLSClone(netproxy.Transport(netproxy.ScopeSource)))
+				continue
+			}
+			if isTransientNetErr(err) && transientTries < transientRetryLimit {
+				transientTries++
+				if waitErr := sleepWithContext(ctx, retryBackoff(transientTries)); waitErr != nil {
+					return nil, waitErr
+				}
+				continue
+			}
 			return nil, err
 		}
+
+		// Any response may hand down cookies. Opted-in sources persist them for
+		// future requests; everyone else keeps them in memory for this call only.
+		cookies := resp.Cookies()
+		if useCookies && len(cookies) > 0 {
+			storeSetCookies(cc.sourceID, host, cookies)
+		}
+
+		// 403 + Set-Cookie is a light rate-control challenge: present the cookie
+		// and retry once. Now applies to all sources, in-memory; a genuine 403
+		// without a cookie, or a second 403, is reported as-is (no loop).
+		if resp.StatusCode == http.StatusForbidden && len(cookies) > 0 && !challengeDone {
+			challengeDone = true
+			extraCookies = mergeCookies(extraCookies, cookies)
+			_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+			resp.Body.Close()
+			continue
+		}
+
+		// Gateway/rate-limit hiccups clear on an immediate retry far more often
+		// than a 404/403 ever will. Cap attempts so a down site fails fast.
+		if isTransientStatus(resp.StatusCode) && transientTries < transientRetryLimit {
+			transientTries++
+			_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+			resp.Body.Close()
+			if waitErr := sleepWithContext(ctx, retryBackoff(transientTries)); waitErr != nil {
+				return nil, waitErr
+			}
+			continue
+		}
+
+		break
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
@@ -269,4 +372,65 @@ func FetchDetailed(ctx context.Context, rawURL, referer string, maxBytes int64, 
 		Status:      resp.StatusCode,
 		Header:      resp.Header,
 	}, nil
+}
+
+// insecureTLSClone returns a clone of tr that skips certificate verification.
+// Used only for a single retry after a genuine x509 verification failure, so
+// normal sites keep full verification; only self-signed / expired-certificate
+// sites fall back. The proxy and all other settings are preserved by Clone.
+func insecureTLSClone(tr *http.Transport) *http.Transport {
+	clone := tr.Clone()
+	if clone.TLSClientConfig == nil {
+		clone.TLSClientConfig = &tls.Config{}
+	}
+	clone.TLSClientConfig.InsecureSkipVerify = true
+	return clone
+}
+
+// mergeCookies combines persisted jar cookies with challenge cookies, with the
+// latter (newer) winning on name collisions. Name comparison is case-sensitive
+// per RFC 6265; duplicates are resolved in favour of the last value.
+func mergeCookies(base, extra []*http.Cookie) []*http.Cookie {
+	merged := make([]*http.Cookie, 0, len(base)+len(extra))
+	index := make(map[string]int, len(base)+len(extra))
+	for _, c := range append(append([]*http.Cookie{}, base...), extra...) {
+		if c == nil || c.Name == "" {
+			continue
+		}
+		if i, ok := index[c.Name]; ok {
+			merged[i] = c
+			continue
+		}
+		index[c.Name] = len(merged)
+		merged = append(merged, c)
+	}
+	return merged
+}
+
+// cookiePairs renders cookies into a Cookie request-header value.
+func cookiePairs(cookies []*http.Cookie) string {
+	parts := make([]string, 0, len(cookies))
+	for _, c := range cookies {
+		parts = append(parts, c.Name+"="+c.Value)
+	}
+	return strings.Join(parts, "; ")
+}
+
+// retryBackoff grows linearly with the attempt number (300ms, 600ms). Kept
+// short so a transient hiccup does not visibly stall reading, but non-zero to
+// give a briefly overloaded site room to recover.
+func retryBackoff(attempt int) time.Duration {
+	return time.Duration(attempt) * 300 * time.Millisecond
+}
+
+// sleepWithContext waits for d or aborts when ctx is cancelled.
+func sleepWithContext(ctx context.Context, d time.Duration) error {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
 }

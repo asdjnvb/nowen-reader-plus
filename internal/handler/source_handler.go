@@ -1136,6 +1136,25 @@ func (h *SourceHandler) ImportSources(c *gin.Context) {
 	c.JSON(http.StatusOK, result)
 }
 
+// ExportSources exports configured Legado sources back to the open-reader 3.0
+// book-source JSON format (admin only, enforced by the route group). Pass
+// ?group= to export one bucket, or group=__ungrouped__ for sources with no
+// group. The response is a JSON envelope so the frontend can trigger a
+// client-side download with a friendly file name.
+func (h *SourceHandler) ExportSources(c *gin.Context) {
+	group := c.Query("group")
+	sources, err := source.ExportLegadoSources(group)
+	if err != nil {
+		sourceError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"sources": sources,
+		"count":   len(sources),
+		"group":   group,
+	})
+}
+
 // UploadSources imports Legado book sources from a multipart .json file.
 func (h *SourceHandler) UploadSources(c *gin.Context) {
 	file, err := c.FormFile("file")

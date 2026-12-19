@@ -11,6 +11,8 @@ import {
   ChevronDown,
   ChevronRight,
   Database,
+  ExternalLink,
+  FileDown,
   FileUp,
   Globe2,
   Layers3,
@@ -34,6 +36,8 @@ import {
   deleteSourceInstance,
   clearSourceGroup,
   createSourceGroup,
+  downloadJSON,
+  exportLegadoSources,
   fetchSourceCacheStats,
   fetchSourceCatalog,
   fetchSourceGroups,
@@ -157,6 +161,27 @@ function formatStamp(iso?: string): string {
     hour: "2-digit",
     minute: "2-digit",
   });
+}
+
+/**
+ * 从书源的 baseUrl 得到可以安全在浏览器打开的站点首页。
+ * 导入书源里常见「没写协议」「末尾带 #🎃 这类书源标记」的情况，这里统一补全并去掉 fragment。
+ */
+function sourceHomepage(baseUrl?: string): string | null {
+  const raw = (baseUrl || "").trim();
+  if (!raw) return null;
+  const candidates = /^https?:\/\//i.test(raw) ? [raw] : [`https://${raw}`, `http://${raw}`];
+  for (const candidate of candidates) {
+    try {
+      const url = new URL(candidate);
+      if (url.protocol !== "http:" && url.protocol !== "https:") continue;
+      url.hash = "";
+      return url.toString();
+    } catch {
+      // 尝试下一个候选协议
+    }
+  }
+  return null;
 }
 
 function Toggle({
@@ -538,6 +563,9 @@ export function SourceManagementPanel() {
   const [importURL, setImportURL] = useState("");
   const [importFile, setImportFile] = useState<File | null>(null);
   const [importBusy, setImportBusy] = useState(false);
+  /** 导出书源：选中的分组 key，"" 表示全部，buckets 里空 key 表示未分组。 */
+  const [exportGroup, setExportGroup] = useState<string>(ALL_GROUPS);
+  const [exportBusy, setExportBusy] = useState(false);
   const [verifyResults, setVerifyResults] = useState<Record<string, VerifyResult>>({});
   const [verifyRunAt, setVerifyRunAt] = useState("");
   const [verifyBusyId, setVerifyBusyId] = useState<string | null>(null);
@@ -943,6 +971,29 @@ export function SourceManagementPanel() {
       toast.error(err instanceof Error ? err.message : "导入失败");
     } finally {
       setImportBusy(false);
+    }
+  };
+
+  const handleExport = async () => {
+    setExportBusy(true);
+    try {
+      // ALL_GROUPS 哨兵不传给后端（省略=全部）；真实分组的空 key 表示未分组，
+      // 用后端约定的 __ungrouped__ 哨兵。
+      const group = exportGroup === ALL_GROUPS ? undefined : (exportGroup || "__ungrouped__");
+      const result = await exportLegadoSources(group);
+      if (!result.count) {
+        toast.error("该分组下没有可导出的书源");
+        return;
+      }
+      const label = exportGroup === ALL_GROUPS ? "全部" : (exportGroup || "未分组");
+      const safe = label.replace(/[\\/:*?"<>|]/g, "_");
+      const stamp = new Date().toISOString().slice(0, 10);
+      downloadJSON(`书源-${safe}-${stamp}.json`, result.sources);
+      toast.success(`已导出 ${result.count} 个书源（${label}）`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "导出失败");
+    } finally {
+      setExportBusy(false);
     }
   };
 
@@ -1371,6 +1422,42 @@ export function SourceManagementPanel() {
             </div>
           </div>
 
+          {/* 导出书源：导入的逆操作，按分组导出为开源阅读 3.0 兼容 JSON。 */}
+          <div className="mt-5 border-t border-border/60 pt-4">
+            <div className="mb-3 flex items-center gap-2">
+              <FileDown className="h-4 w-4 text-accent" />
+              <h4 className="text-sm font-semibold text-foreground">导出书源</h4>
+            </div>
+            <p className="mb-3 text-xs leading-5 text-muted">
+              导出为开源阅读 3.0 书源 JSON，可重新导入本系统或阅读 App。按分组分别备份，规则与当前启用状态一并保留。
+            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                value={exportGroup}
+                onChange={(event) => setExportGroup(event.target.value)}
+                className="h-10 min-w-40 rounded-lg border border-border bg-background px-3 text-sm text-foreground outline-none focus:border-accent"
+              >
+                <option value={ALL_GROUPS}>全部分组（{instances.length}）</option>
+                {buckets
+                  .filter((bucket) => bucket.key !== ALL_GROUPS)
+                  .map((bucket) => (
+                    <option key={bucket.key} value={bucket.key}>
+                      {bucket.key ? bucket.label : "未分组"}（{bucket.items.length}）
+                    </option>
+                  ))}
+              </select>
+              <button
+                type="button"
+                disabled={exportBusy || instances.length === 0}
+                onClick={() => void handleExport()}
+                className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-border px-4 text-sm font-medium text-foreground transition-colors hover:bg-card-hover disabled:opacity-40"
+              >
+                {exportBusy ? <RefreshCw className="h-4 w-4 animate-spin" /> : <FileDown className="h-4 w-4" />}
+                导出书源
+              </button>
+            </div>
+          </div>
+
           {/* 内容缓存并入本区块：它只是导入之后顺带要维护的一件事。 */}
           <div className="mt-5 border-t border-border/60 pt-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1586,6 +1673,7 @@ export function SourceManagementPanel() {
                             const descriptor = providerMap.get(instance.provider);
                             const expanded = openSourceId === instance.id;
                             const result = verifyResults[instance.id];
+                            const homepage = sourceHomepage(instance.baseUrl);
                             return (
                               <div key={instance.id} className="rounded-lg border border-border/70 bg-card">
                                 <div className="flex flex-wrap items-center gap-2 px-2.5 py-2">
@@ -1651,6 +1739,28 @@ export function SourceManagementPanel() {
                                     <option value="__new__">+ 新建分组…</option>
                                   </select>
                                   <div className="flex items-center gap-1">
+                                    {homepage ? (
+                                      <a
+                                        href={homepage}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        title="在浏览器打开书源"
+                                        aria-label={`在浏览器打开 ${instance.name}`}
+                                        className="flex h-8 w-8 items-center justify-center rounded-lg text-muted transition-colors hover:bg-card-hover hover:text-foreground"
+                                      >
+                                        <ExternalLink className="h-4 w-4" />
+                                      </a>
+                                    ) : (
+                                      <button
+                                        type="button"
+                                        disabled
+                                        title="该书源没有可用的网址"
+                                        aria-label={`${instance.name} 没有可用的网址`}
+                                        className="flex h-8 w-8 items-center justify-center rounded-lg text-muted/40"
+                                      >
+                                        <ExternalLink className="h-4 w-4" />
+                                      </button>
+                                    )}
                                     <button
                                       type="button"
                                       disabled={verifyBusyId === instance.id}
@@ -1703,7 +1813,20 @@ export function SourceManagementPanel() {
                                 </div>
                                 {expanded && (
                                   <div className="space-y-2 border-t border-border/60 px-3 py-2">
-                                    <p className="break-all text-xs text-muted">{instance.baseUrl}</p>
+                                    {homepage ? (
+                                      <a
+                                        href={homepage}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        title="在浏览器打开书源"
+                                        className="inline-flex max-w-full items-center gap-1 text-xs text-accent hover:underline"
+                                      >
+                                        <span className="break-all">{instance.baseUrl}</span>
+                                        <ExternalLink className="h-3 w-3 shrink-0" />
+                                      </a>
+                                    ) : (
+                                      <p className="break-all text-xs text-muted">{instance.baseUrl || "未配置网址"}</p>
+                                    )}
                                     {descriptor && descriptor.capabilities.length > 0 && (
                                       <div className="flex flex-wrap gap-1.5">
                                         {descriptor.capabilities.map((capability) => (

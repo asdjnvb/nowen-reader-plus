@@ -564,6 +564,30 @@ export async function importLegadoFile(file: File): Promise<LegadoImportResult> 
   return apiClient.upload<LegadoImportResult>("/api/sources/import/file", form);
 }
 
+/** 导出书源：返回开源阅读 3.0 书源数组（可重新导入本系统或阅读 App）。
+ *  group 省略=全部；传分组名=该分组；传 "__ungrouped__"=未分组。 */
+export async function exportLegadoSources(group?: string): Promise<{
+  sources: Record<string, unknown>[];
+  count: number;
+  group: string;
+}> {
+  const query = group ? `?group=${encodeURIComponent(group)}` : "";
+  return apiClient.get(`/api/sources/export${query}`);
+}
+
+/** 触发浏览器下载 JSON 文件。 */
+export function downloadJSON(filename: string, data: unknown): void {
+  const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+}
+
 export interface SourceCacheStats {
   manifests: { entries: number; bytes: number };
   contents: { entries: number; bytes: number };

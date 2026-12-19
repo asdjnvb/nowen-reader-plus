@@ -53,6 +53,7 @@ func registerSourceRoutes(api *gin.RouterGroup) {
 		admin.DELETE("/instances/:id", handler.DeleteInstance)
 		admin.POST("/import", handler.ImportSources)
 		admin.POST("/import/file", handler.UploadSources)
+		admin.GET("/export", handler.ExportSources)
 		admin.POST("/instances/:id/verify", handler.VerifySource)
 		admin.POST("/verify", handler.VerifySources)
 		// Group maintenance: create, switch a whole bucket on/off, rename, delete.

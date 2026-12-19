@@ -869,3 +869,35 @@ ca36706 feat: 在线书源、元数据点击跳转、刮削增强与系列信息
 - **验证**：新增 `internal/source/chapter_options_suffix_test.go`（manifest 存干净 ref + 带后缀 Content 都能解出正文）。重新编译部署 5080，调 `DELETE /api/sources/cache` 清掉旧 manifest 缓存后端到端：`/chapter/0` 返回 200、2040 字正确中文，标题正确。
 - **注意**：书架里已缓存的旧 manifest 需清缓存或等刷新（`RefreshDetail` 也会删 manifest 缓存）才会换成干净 ref；本次已全局清缓存。
 - **部署**：只部署本机 5080，未提交 Git/NAS/GitHub。
+
+## 38. 书源导出功能（2026-12-19）
+
+- **需求**：用户要「增加书源导出功能」。确认口径：导出为开源阅读 3.0 兼容书源 JSON（可回灌本系统/阅读 App）、按分组导出、入口放在「导入书源」区块内。
+- **后端**：`internal/source/legado_import.go` 新增 `ExportLegadoSources(groupFilter)`——导入的逆操作：遍历 legado 实例，按当前分组过滤（`""`=全部，`__ungrouped__`=未分组），以存储的 `legadoJson` 为规则真源解析 `LegadoSource`，再用实例当前字段覆盖 name/url/enabled/group（这些可在 UI 单独改），保留未知字段。`internal/handler/source_handler.go` 新增 `ExportSources`，`routes_source.go` 在 admin 组加 `GET /api/sources/export?group=`，返回 `{sources,count,group}` 信封。
+- **前端**：`api/sources.ts` 加 `exportLegadoSources(group)` 与 `downloadJSON()`；`SourceManagementPanel.tsx` 在导入区块内加「导出书源」区（分组下拉复用 buckets + 导出按钮，浏览器下载 `书源-<分组>-<日期>.json`）；新增 `FileDown` 图标。分组哨兵 `ALL_GROUPS` 省略传参=全部，空 key 转为 `__ungrouped__`。
+- **测试**：`internal/source/legado_export_test.go` 覆盖 round-trip（规则/未知字段保留）、UI 字段覆盖（改名/停用）、分组与未分组过滤、导出为合法书源数组。`tsc --noEmit` 通过；`go test ./internal/source/ ./internal/handler/` 全过；`npm run build:all` 通过。
+- **端到端**（本机 5080）：全部导出 110 个（790KB）、未分组 1 个、「花火」分组 10 个且每条 `bookSourceGroup=花火`、规则字段齐全。新 bundle `index-9L9OsrSS.js`，health 200。
+- **部署**：本机 5080 已重启生效；Git 提交/NAS/GitHub 同步待用户确认。
+
+## 39. 请求层兼容性增强（2026-12-20）
+
+- **需求**：用户问「书源好多失败的能增加兼容性吗」。诊断 87 个失败源：403（29）、连接失败 EOF/网关（17）、TLS 证书/超时（6）可改善；域名失效 DNS（10）、规则不全（10）、HTTP 404（6）改不了只能换源。用户勾选全部四项增强，范围先本机 5080。
+- **根因**：请求层默认 UA 是 `NowenReader/1.0`（小说站普遍拦截 → 403 大头）；站点可达校验用裸 `Fetch` 不带书源 header；403+Set-Cookie 挑战只对开了 Cookie 存储的 2/110 个源生效；无瞬时错误重试；证书校验失败无降级。
+- **改动**（`internal/source/fetch.go` 为主）：
+  - 默认 UA 换主流 Chrome UA（`defaultUserAgent`），书源 header 仍可覆盖。
+  - 站点可达校验（`verify.go`）改 `FetchWithHeaders` 并带书源 header + cookie context。新增包级 `cookieStoreEnabled(instance)`/`legadoHeaderOf(instance)`，provider 方法复用。
+  - 403+Set-Cookie 挑战改为**所有源**内存重试一次（`extraCookies` 不落盘），仅 opt-in 源持久化；真 403 无 cookie 不重试。cookie 合并 `mergeCookies`（挑战 cookie 覆盖同名）。
+  - 瞬时状态码 429/502/503/504 + 网络 EOF/reset 退避重试（`transientRetryLimit=2`，线性 300ms/600ms），有上限快速失败。
+  - TLS 证书校验失败时降级：`insecureTLSClone` 克隆 transport 设 `InsecureSkipVerify=true`，仅重试一次；正常站点仍严格校验，只有自签/过期证书站点降级。
+  - SSRF 防护（checkPublicHost / Redirect guard）与 Cookie 持久化语义保持不变。
+- **测试**：`internal/source/fetch_compat_test.go` 新增 6 个测试（浏览器 UA、无 CookieStore 也能挑战重试、瞬时重试与上限、TLS 跳过、x509 错误识别）；更新 `cookie_challenge_test.go`（关闭存储时改为「内存重试但不持久化」）。全量 `go test ./internal/source/ ./internal/handler/` 通过。
+- **端到端**（本机 5080）：校验之前 403 的 kkbiquge 源，「站点可达」从 403 → HTTP 200（48143 字节）；其余源仍 403 系本机直连超时（000/301）或搜索规则失效，属改不了的类。health 200。
+- **部署**：仅本机 5080 已重启生效；未提交 Git / 未同步 NAS/GitHub（按用户本次选择）。
+
+## 40. 书源列表「在浏览器打开书源」（2026-12-20）
+
+- **需求**：用户要求「书源列表增加功能 在浏览器打开书源」。
+- **前端**：`frontend/src/components/SourceManagementPanel.tsx` 每本书源行的操作区新增外链按钮（`ExternalLink`），展开详情里的地址也改成可点击链接，均以 `target="_blank" rel="noopener noreferrer"` 打开新标签。
+- **URL 处理**：新增 `sourceHomepage()`：从实例的 `baseUrl` 读取站点首页，缺失协议时依次尝试 `https://` / `http://`，只接受 http(s)，并去掉导入书源常见的 `#🎃` / `##标记` 这类 fragment；无有效地址时按钮置灰并提示「该书源没有可用的网址」。
+- **验证**：`npx tsc --noEmit` 通过；构建并部署本机 5080 后，在书源列表可见新按钮，点击按规范化后的首页地址打开。
+- **部署**：仅本机 5080 已重启生效；未提交 Git / 未同步 NAS/GitHub。

@@ -61,7 +61,7 @@ func TestCookieChallengeRetry(t *testing.T) {
 	}
 }
 
-func TestCookieChallengeNotRetriedWhenDisabled(t *testing.T) {
+func TestCookieChallengeNotPersistedWhenDisabled(t *testing.T) {
 	requests := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests++
@@ -74,14 +74,18 @@ func TestCookieChallengeNotRetriedWhenDisabled(t *testing.T) {
 	clearSourceCookies(sourceID)
 	defer clearSourceCookies(sourceID)
 
-	// cookieStore disabled: plain 403, no retry.
+	// cookieStore disabled: the challenge is still retried in memory (so the
+	// source can recover), but the cookie must NOT be persisted to the jar.
 	ctx := WithCookieContext(context.Background(), sourceID, false)
 	_, err := FetchDetailed(ctx, server.URL, "", DefaultMaxPageBytes, nil, RequestOptions{})
 	if err == nil || err.Error() != "HTTP 403" {
 		t.Fatalf("err = %v, want HTTP 403", err)
 	}
-	if requests != 1 {
-		t.Fatalf("requests = %d, want 1 (no retry when disabled)", requests)
+	if requests != 2 {
+		t.Fatalf("requests = %d, want 2 (memory retry even when disabled)", requests)
+	}
+	if header := cookieHeaderFor(sourceID, hostOf(server.URL)); header != "" {
+		t.Fatalf("cookie was persisted despite cookieStore disabled: %q", header)
 	}
 }
 
