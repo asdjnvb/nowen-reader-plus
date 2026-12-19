@@ -900,4 +900,13 @@ ca36706 feat: 在线书源、元数据点击跳转、刮削增强与系列信息
 - **前端**：`frontend/src/components/SourceManagementPanel.tsx` 每本书源行的操作区新增外链按钮（`ExternalLink`），展开详情里的地址也改成可点击链接，均以 `target="_blank" rel="noopener noreferrer"` 打开新标签。
 - **URL 处理**：新增 `sourceHomepage()`：从实例的 `baseUrl` 读取站点首页，缺失协议时依次尝试 `https://` / `http://`，只接受 http(s)，并去掉导入书源常见的 `#🎃` / `##标记` 这类 fragment；无有效地址时按钮置灰并提示「该书源没有可用的网址」。
 - **验证**：`npx tsc --noEmit` 通过；构建并部署本机 5080 后，在书源列表可见新按钮，点击按规范化后的首页地址打开。
-- **部署**：仅本机 5080 已重启生效；未提交 Git / 未同步 NAS/GitHub。
+- **部署**：本机 5080 已重启生效；Git/NAS/GitHub 同步见第 41 节。
+
+## 41. Git 提交与 GitHub / NAS 同步（2026-12-20）
+
+- **提交**：`e07139a feat(source): 书源导出、请求兼容性增强与列表浏览器打开`，包含第 38~40 节全部改动（13 个文件，755 行新增）。
+- **验证**：`npx tsc --noEmit` 通过；`NOWEN_ALLOW_PRIVATE_SOURCES=1 go test ./internal/source/ ./internal/handler/` 全过。
+- **GitHub**：已推送到 `private/nowen-reader-plus`（`asdjnvb/nowen-reader-plus`），远端 `refs/heads/nowen-reader-plus` 已确认指向 `e07139a`。
+- **NAS**：重新构建 `linux/amd64` 静态二进制（41,672,864 字节，SHA-256 `08193a68…ce675`），与本地构建校验和一致；旧文件备份为 `backup/nowen-reader-20261220-browseropen` 及 `backup/nowen-reader`。替换 `/volume1/docker/nowen-reader-pro/nowen-reader` 后重启容器。
+- **验证**：容器 RUNNING，端口 `6681 → 3000` 正常；启动日志显示 `Version: nas, Commit: e07139a`，`Server started on http://localhost:3000/`。新前端块 `SourceManagementPanel-C6jqJdi6.js` 已嵌入二进制。
+
