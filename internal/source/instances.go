@@ -244,5 +244,8 @@ func DeleteInstance(id string) error {
 		return fmt.Errorf("source instance not found")
 	}
 	instances = kept
+	// Drop this source's persisted challenge cookies so a re-added source
+	// starts with a clean session rather than inheriting a stale one.
+	clearSourceCookies(id)
 	return persistInstancesLocked()
 }

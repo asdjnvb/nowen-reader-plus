@@ -50,6 +50,20 @@ func parseLegadoHeaders(raw string) map[string]string {
 	return headers
 }
 
+// cookieStoreEnabled reports whether this source opted into persistent cookie
+// storage. Off by default: sources that do not need a challenge cookie keep the
+// plain, cookie-free request path.
+func (p *LegadoProvider) cookieStoreEnabled() bool {
+	value := strings.TrimSpace(p.instance.Options["cookieStore"])
+	return value == "1" || strings.EqualFold(value, "true") || strings.EqualFold(value, "yes")
+}
+
+// requestContext tags a request with this source so the fetch layer can attach
+// its cookie jar and handle a 403 challenge.
+func (p *LegadoProvider) requestContext(ctx context.Context) context.Context {
+	return WithCookieContext(ctx, p.instance.ID, p.cookieStoreEnabled())
+}
+
 func newLegadoProvider(instance Instance) (Provider, error) {
 	raw := strings.TrimSpace(instance.Options["legadoJson"])
 	if raw == "" {
@@ -134,6 +148,14 @@ func (p *LegadoProvider) fetchAndContext(ctx context.Context, rawURL, referer st
 // fetchAndContextWith also expands {{key}}/{{page}} inside a POST body.
 func (p *LegadoProvider) fetchAndContextWith(ctx context.Context, rawURL, referer, query string, page int) (*evalContext, error) {
 	target, opts := splitURLAndOptions(rawURL)
+	return p.fetchAndContextOpts(ctx, target, opts, referer, query, page)
+}
+
+// fetchAndContextOpts is the shared fetch used by every rule-driven request.
+// It takes an already-split target + options so callers that hold a raw
+// ",{...}"-suffixed URL (notably chapter items) can strip the suffix before
+// resolving instead of resolving a URL with the options glued onto its path.
+func (p *LegadoProvider) fetchAndContextOpts(ctx context.Context, target string, opts RequestOptions, referer, query string, page int) (*evalContext, error) {
 	if target == "" {
 		return nil, fmt.Errorf("empty request URL")
 	}
@@ -141,7 +163,7 @@ func (p *LegadoProvider) fetchAndContextWith(ctx context.Context, rawURL, refere
 		opts.Body = fillRequestTemplate(opts.Body, query, page)
 	}
 	resolved := p.resolve(target)
-	data, contentType, err := FetchWithOptions(ctx, resolved, referer, DefaultMaxPageBytes, p.headers, opts)
+	data, contentType, err := FetchWithOptions(p.requestContext(ctx), resolved, referer, DefaultMaxPageBytes, p.headers, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -284,7 +306,7 @@ func (p *LegadoProvider) Search(ctx context.Context, query string, page int) ([]
 
 // fetchWithOptions runs one request whose options were resolved by the caller.
 func (p *LegadoProvider) fetchWithOptions(ctx context.Context, target, referer string, opts RequestOptions) (*evalContext, error) {
-	data, contentType, err := FetchWithOptions(ctx, target, referer, DefaultMaxPageBytes, p.headers, opts)
+	data, contentType, err := FetchWithOptions(p.requestContext(ctx), target, referer, DefaultMaxPageBytes, p.headers, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -452,6 +474,13 @@ func (p *LegadoProvider) Manifest(ctx context.Context, ref string) (*Manifest, e
 			if chapterRef == "" {
 				chapterRef = queryRule("@css:a@href", child).first()
 			}
+			// Strip Legado's ",{...}" request-option suffix (e.g. the
+			// `,{"webView":true}` that WebView-based sources append) before
+			// resolving. url.Parse would percent-encode the braces into the
+			// path, producing a chapter ref that 404s on fetch. The system
+			// renders text natively, so the webView flag is intentionally
+			// ignored; real options (POST/headers) are honoured at fetch time.
+			chapterRef = stripRequestOptions(chapterRef)
 			resolved := p.resolve(chapterRef)
 			if resolved != "" && seen[resolved] {
 				continue
@@ -545,8 +574,16 @@ func (p *LegadoProvider) resolveRelative(raw, base string) string {
 }
 
 func (p *LegadoProvider) Content(ctx context.Context, bookRef, itemRef string) (*Content, error) {
-	target := p.resolve(itemRef)
-	contentCtx, err := p.fetchAndContext(ctx, target, p.resolve(bookRef))
+	// A chapter ref may carry Legado's ",{...}" request-option suffix (e.g.
+	// `,{"webView":true}`). Resolving it verbatim glues the options onto the
+	// URL path and the upstream answers 404 — strip them first, then honour
+	// any real options (method/body/headers) on the fetch.
+	itemTarget, itemOpts := splitURLAndOptions(itemRef)
+	if itemTarget == "" {
+		return nil, fmt.Errorf("empty chapter URL")
+	}
+	target := p.resolve(itemTarget)
+	contentCtx, err := p.fetchAndContextOpts(ctx, itemTarget, itemOpts, p.resolve(bookRef), "", 0)
 	if err != nil {
 		return nil, err
 	}
@@ -642,7 +679,7 @@ func (p *LegadoProvider) Image(ctx context.Context, rawURL, referer string) ([]b
 	if referer == "" {
 		referer = p.source.BookSourceURL
 	}
-	return FetchWithHeaders(ctx, p.resolve(rawURL), referer, DefaultMaxImageBytes, p.headers)
+	return FetchWithHeaders(p.requestContext(ctx), p.resolve(rawURL), referer, DefaultMaxImageBytes, p.headers)
 }
 
 func init() {

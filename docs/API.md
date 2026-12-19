@@ -1509,6 +1509,36 @@ PUT /api/admin/user-groups/:id/library-access
 |:---|:---|:---|
 | GET | `/api/system/pdf-renderer` | PDF 渲染器状态 |
 
+## 书源校验与搜索健康
+
+书源校验（`POST /api/sources/instances/:id/verify`、`POST /api/sources/verify`）**只做诊断报告**，不再改动书源状态：校验失败不会自动停用书源、不会把书源移入「校验失败」分组、也不会写入健康记录。是否停用、删除或启用由用户根据报告里的错误类型自行决定。
+
+- `GET /api/sources/health` 仍返回每个书源的成功/失败次数、连续失败数、最近错误等诊断信息，但 `parked` 字段恒为 `false`：连续失败不再把书源踢出聚合搜索，所有已启用书源始终参与搜索（搜索健康页也不再提供「已暂停搜索」筛选）。
+- 前端校验报告按失败步骤推断错误类型（配置错误 / 站点不可达 / 站点失效 / 搜索·详情·目录·正文规则失效），在单个书源报告里给出处置建议与「停用 / 启用 / 编辑规则 / 删除」按钮（删除需二次确认）。
+- 搜索健康页顶部新增**「按错误类型批量处置」**：把未通过的书源按诊断标签归并，每组显示数量与建议，并提供「全部停用 / 全部启用 / 全部删除」批量按钮。批量停用只作用于该组仍启用的源、批量启用只作用于已停用的源；批量删除需二次确认，逐个删除并汇总成功/失败，最后统一刷新列表与校验结果。
+- 设置页「在线书源 → 书源列表」中，点书源的放大镜图标会在**该书源行内就地展开**测试搜索框（不再显示在列表最底部）；测试搜索结果可点击标题打开阅读（`/online/<virtualId>`），并可一键加入/移出书库。
+- 在线书源聚合搜索页的搜索结果采用**模块内存快照**：切换页面 / 进详情再返回 / 切别的导航页后再回来都会原地恢复（流式搜索每返回一组就即时保存，中途切走也不丢）；**刷新页面会清空结果**（JS 重新加载、内存快照释放）；只有全新打开一条深链（`/sources?q=xxx`，同一标签页首次加载）才自动搜索。显式点「搜索」/「刷新结果」/翻页始终走网络。
+
+## 在线书源 Cookie 挑战（频率风控）
+
+部分站点对高频访问下发一次**会话 Cookie 挑战**：首个请求返回 `403` 并设置 `Set-Cookie`，携带该 Cookie 重试即可恢复访问。书源系统现在支持自动应对，默认关闭、按书源开启：
+
+- **开关**：设置页「在线书源 → 编辑书源」新增「Cookie 存储」开关，写入 `Instance.Options["cookieStore"]="1"`（默认未设置 = 关闭）。关闭时请求链路与旧行为完全一致，不携带也不保存 Cookie。
+- **自动挑战**：开启后，出站请求（搜索/详情/目录/正文/图片，含 JS 规则里的 `java.ajax`）会携带该书源的 Cookie；遇到 `403 + Set-Cookie` 时保存 Cookie 并**自动重试一次**（POST body 重建），重试仍失败则原样报错。每个请求最多重试一次，防止循环。
+- **持久化**：Cookie 按 `书源 ID + 域名` 存入 `data/source-cookies.json`（与 `sources.json` 同目录），服务重启后仍有效；每个书源、每个域名相互隔离，过期 Cookie 自动清除。删除书源时一并清除其 Cookie。
+- **安全**：Cookie 只随对应书源的请求发送，不会跨书源借用；请求里若已显式设置 `Cookie` 头则不再覆盖。
+- 使用提示（同时显示在书源编辑页）：站点触发频率风控时会下发一次会话 Cookie 挑战（首个请求返回 403 并设置 Cookie，携带该 Cookie 后即可恢复）；在阅读 App 中如果遇到，可稍等约 30 秒重试，或开启该来源的 Cookie 存储。
+
+## 在线书源正文对称解密（`createSymmetricCrypto`）
+
+部分书源的正文/令牌被 AES 加密后以 base64 嵌在 HTML 里，靠 JS `CryptoJS` 解密后写入页面（如笔趣阁系克隆站 `{"webView":true}` + `#booktxthtml p@text`、书耽等）。这类站点此前因 JS 引擎的 `java.createSymmetricCrypto(...)` 是空壳（方法直接抛错）而抓空正文。现在已原生实现该 API，无需无头浏览器：
+
+- **接口**：`java.createSymmetricCrypto(transformation, keyBytes, ivBytes)` 返回一个对象，方法含 `decryptStr` / `decryptBase64` / `decryptHex` / `decrypt` 与 `encryptBase64` / `encryptBase64UrlSafe` / `encryptHex` / `encrypt`；`keyBytes`/`ivBytes` 为字节数组（用 `java.base64DecodeToByteArray(...)` 得到）。
+- **算法**：支持 `AES/CBC`、`AES/ECB`、`AES/CTR`、`AES/CFB`、`AES/OFB`；padding 支持 `PKCS5Padding`/`PKCS7Padding`、`ZeroPadding`、`NoPadding`/`ISO10126Padding`。密文入参优先按 base64、其次 hex、最后原样字符串解析。`decryptStr` 返回 UTF-8 明文。
+- **效果**：此前失效的加密正文书源（如书耽的 `AES/CBC/PKCS5Padding`）恢复；笔趣阁克隆站的 `AES/CBC/ZeroPadding` 正文可正常抓取，无需 WebView 渲染。
+- 实现位于 `internal/source/crypto_aes.go`，单测 `crypto_aes_test.go`（含真实站点密文样本）与 `jsengine_test.go`（JS 规则层往返）。
+- **实际书源规则范例**（倚天中文网 `kettlerunsports.org`）：正文页把正文写成 `$('#booktxthtml').html(x("<密文>","encryptedDatastr","<iv>"))`，其中 `x()` 为 AES-CBC/ZeroPadding、密文与 IV 为 base64、页面把 `+` / `/` 分别转义为 `\u002b` / `\/`。`ruleContent.content` 用 `@js:` 规则：正则取最长的 `x(密文,key,iv)` → 还原 JS 转义 → `java.createSymmetricCrypto("AES/CBC/ZeroPadding", java.strToBytes(key), java.base64DecodeToByteArray(iv)).decryptStr(密文)`。规则常量与回归测试见 `internal/source/kettle_rule_test.go`。该站同时开启「Cookie 存储」应对 403 挑战；搜索入口有 30 秒间隔限制（触发时返回 403，稍后重试即可，与正文解密无关）。
+
 ## 🔗 在线书源 → 本地书库导入
 
 把在线书的全部文字章节合并成一个本地文件写入指定书库目录，随后自动增量扫描入库。图片章节（漫画源）暂不支持。

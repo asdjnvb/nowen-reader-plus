@@ -358,8 +358,8 @@ func (h *SourceHandler) SetInstanceGroup(c *gin.Context) {
 }
 
 // SetInstanceEnabled switches a single source on or off. The verification
-// result view needs this: auto-reclassify parks a failed source, and an admin
-// must be able to overrule that per source without re-saving its whole rule set.
+// report lets an admin enable or disable a source per its error type without
+// re-saving the whole rule set.
 func (h *SourceHandler) SetInstanceEnabled(c *gin.Context) {
 	var payload struct {
 		Enabled bool `json:"enabled"`
@@ -1495,42 +1495,7 @@ func (h *SourceHandler) ClearCache(c *gin.Context) {
 // stage, so an admin can see whether the site is down or a rule broke.
 func (h *SourceHandler) VerifySource(c *gin.Context) {
 	result := h.manager.Verify(c.Request.Context(), c.Param("id"))
-	h.reclassifyAfterVerify([]source.VerifyResult{result})
 	c.JSON(http.StatusOK, result)
-}
-
-// reclassifyAfterVerify moves failed sources into the shared "校验失败" bucket,
-// switches them off, and pulls recovered ones back out — a broken source must
-// stop costing every search the fan-out wait, and must not stay off forever
-// just because nobody remembered to switch it on again.
-func (h *SourceHandler) reclassifyAfterVerify(results []source.VerifyResult) {
-	changed := false
-	for _, result := range results {
-		instance, ok, err := source.GetInstance(result.InstanceID)
-		if err != nil || !ok {
-			continue
-		}
-		previous := instance
-		if result.OK {
-			// Only auto-clear the bucket we own; a user-chosen group stays.
-			if instance.Group == source.FailedSourceGroup {
-				instance.Group = ""
-				instance.Enabled = true
-			}
-		} else {
-			instance.Group = source.FailedSourceGroup
-			instance.Enabled = false
-		}
-		if instance.Group == previous.Group && instance.Enabled == previous.Enabled {
-			continue
-		}
-		if _, err := source.SaveInstance(instance); err == nil {
-			changed = true
-		}
-	}
-	if changed {
-		h.manager.ClearSearchCache()
-	}
 }
 
 // VerifySources verifies all enabled instances, or the requested subset.
@@ -1547,12 +1512,7 @@ func (h *SourceHandler) VerifySources(c *gin.Context) {
 			return
 		}
 		for _, instance := range instances {
-			// Broken sources are switched off by reclassifyAfterVerify, so a
-			// blanket "verify all" has to include them or they could never be
-			// found alive again.
-			if instance.Enabled || instance.Group == source.FailedSourceGroup {
-				ids = append(ids, instance.ID)
-			}
+			ids = append(ids, instance.ID)
 		}
 	}
 	if len(ids) == 0 {
@@ -1560,6 +1520,5 @@ func (h *SourceHandler) VerifySources(c *gin.Context) {
 		return
 	}
 	results := h.manager.VerifyMany(c.Request.Context(), ids)
-	h.reclassifyAfterVerify(results)
 	c.JSON(http.StatusOK, gin.H{"results": results})
 }

@@ -275,6 +275,42 @@ func jsExport(value goja.Value) any {
 	return value.Export()
 }
 
+// jsBytes converts a JavaScript byte array (produced by base64DecodeToByteArray
+// or strToBytes as []int, or a plain string) into []byte for the crypto helpers.
+func jsBytes(value goja.Value) []byte {
+	if value == nil || goja.IsUndefined(value) || goja.IsNull(value) {
+		return nil
+	}
+	if s, ok := value.Export().(string); ok {
+		return []byte(s)
+	}
+	exported := value.Export()
+	switch arr := exported.(type) {
+	case []int:
+		out := make([]byte, len(arr))
+		for i, v := range arr {
+			out[i] = byte(v)
+		}
+		return out
+	case []interface{}:
+		out := make([]byte, 0, len(arr))
+		for _, v := range arr {
+			switch n := v.(type) {
+			case int64:
+				out = append(out, byte(n))
+			case int:
+				out = append(out, byte(n))
+			case float64:
+				out = append(out, byte(int(n)))
+			default:
+				out = append(out, 0)
+			}
+		}
+		return out
+	}
+	return nil
+}
+
 // jsResultValue turns the values produced by earlier rule steps into what the
 // script sees as `result`: a string for a single value, an array for several.
 func jsResultValue(vm *goja.Runtime, result []string) goja.Value {
@@ -526,16 +562,21 @@ func (s *jsScope) javaObject() *goja.Object {
 	set("t2s", func(raw string) string { return raw })
 	set("s2t", func(raw string) string { return raw })
 	set("createSymmetricCrypto", func(call goja.FunctionCall) goja.Value {
-		// Real decryption needs the AES/DES helpers a handful of sources use.
-		// Hand back an object whose methods throw, so the surrounding try/catch
-		// in the source behaves exactly as it would on an unsupported device.
+		transformation := call.Argument(0).String()
+		key := jsBytes(call.Argument(1))
+		iv := jsBytes(call.Argument(2))
+		c := newSymmetricCrypto(transformation, key, iv)
 		crypto := vm.NewObject()
-		unsupported := func(call goja.FunctionCall) goja.Value {
-			panic(vm.NewGoError(fmt.Errorf("createSymmetricCrypto is not supported")))
-		}
-		for _, name := range []string{"encrypt", "encryptHex", "encryptBase64", "encryptBase64UrlSafe", "decrypt", "decryptStr", "decryptHex", "decryptBase64"} {
-			_ = crypto.Set(name, unsupported)
-		}
+		// Legado's SymmetricCrypto surface. Bind concrete methods so a source
+		// can call decryptStr/decryptBase64/encryptBase64 directly.
+		_ = crypto.Set("encrypt", func(word string) string { return c.encrypt(word) })
+		_ = crypto.Set("encryptHex", func(word string) string { return c.encryptHex(word) })
+		_ = crypto.Set("encryptBase64", func(word string) string { return c.encryptBase64(word) })
+		_ = crypto.Set("encryptBase64UrlSafe", func(word string) string { return c.encryptBase64UrlSafe(word) })
+		_ = crypto.Set("decrypt", func(word string) string { return c.decrypt(word) })
+		_ = crypto.Set("decryptStr", func(word string) string { return c.decryptStr(word) })
+		_ = crypto.Set("decryptHex", func(word string) string { return c.decryptHex(word) })
+		_ = crypto.Set("decryptBase64", func(word string) string { return c.decryptBase64(word) })
 		return crypto
 	})
 	return obj
@@ -682,10 +723,12 @@ func (s *jsScope) fetchResult(target string, opts RequestOptions) (*FetchResult,
 	}
 	resolved := s.resolveURL(base)
 	var sourceHeaders map[string]string
+	fetchCtx := s.env.context()
 	if s.prov != nil {
 		sourceHeaders = s.prov.headers
+		fetchCtx = s.prov.requestContext(fetchCtx)
 	}
-	return FetchDetailed(s.env.context(), resolved, s.baseURL(), DefaultMaxPageBytes, sourceHeaders, opts)
+	return FetchDetailed(fetchCtx, resolved, s.baseURL(), DefaultMaxPageBytes, sourceHeaders, opts)
 }
 
 func withHeaders(opts RequestOptions, headers map[string]string) RequestOptions {

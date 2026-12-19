@@ -801,3 +801,71 @@ ca36706 feat: 在线书源、元数据点击跳转、刮削增强与系列信息
 - **效果**：默认封面稳定显示第一本书的封面；自定义封面上传/选图/恢复默认均正常。前端组件无需改动（仍用 `?v=coverKey` 规避缓存）。
 - **验证**：`go build ./...` 通过；本机 5080 重编译重启（health 200）。端到端实测：两个系列封面均直接 200 image/jpeg（不再 307）→ 上传自定义封面命中缓存（4095B）→ 恢复默认回退第一本书封面（58480B）。
 - **部署**：按约定只部署本机 5080，未提交 Git、未同步 NAS/GitHub。
+
+### 32. 书源校验/搜索健康与在线书源交互调整（2026-12-19）
+
+- **需求一｜搜索结果会话级保留**：在线书源聚合搜索页（`/sources`）切换页面/重挂载后结果不再被清空。`frontend/src/lib/source-search-cache.ts` 新增 `saveLastSnapshot/loadLastSnapshot/clearLastSnapshot`，用 sessionStorage 存「最近一次搜索结果」（无 TTL、页面关闭才清、下次搜索覆盖）。`sources/page.tsx` 搜索完成时同时写 localStorage 多快照与会话快照；挂载时若 URL 无 q、或 URL q/page/group 与会话快照一致，直接铺结果不发请求（深链/新关键词仍走真实搜索）。
+- **需求二｜校验不自动禁用、连续失败不暂停搜索**：
+  - `internal/source/verify.go` 的 `finalize()` 去掉失败写健康记录、成功 Reset 的副作用（校验只报告，不改运行状态），删除无用的 `failureReason()`。
+  - `internal/handler/source_handler.go` 删除 `reclassifyAfterVerify()`，VerifySource/VerifySources 不再自动停用或移动分组；「校验全部」改为校验全部实例（不再特殊包含「校验失败」分组）。
+  - `internal/source/health.go` 的 `cooling()` 恒返回 false，`ShouldSkipSource()` 因此恒 false——连续失败只作诊断记录，不再把书源踢出聚合搜索；健康记录仍保留 success/failure/consecutiveFailures/lastError。
+  - 前端 `SourceManagementPanel.tsx` 去掉「已暂停搜索」筛选与标签，更新所有「自动停用/自动进组」文案为「校验只报告」；健康页「连续失败 N 次」标注「不影响搜索」。
+  - 同步更新 `health_test.go`：`TestFailuresNeverParkSource`（失败不再暂停、记录仍累计）、`TestResetSourceHealth`（重置只清记录）。
+- **需求三｜校验报告按错误类型一键操作**：`VerifyReport` 新增 `diagnoseVerify()`，按失败步骤 key 与错误文案推断类型（配置错误 / 站点失效→删 / 站点不可达→停用 / 搜索·详情·目录·正文规则失效→编辑）；报告底部提供「停用/启用」「编辑规则」「删除」按钮，删除需二次确认，推荐动作高亮。两处调用（书源列表、搜索健康）都传入 instance 与回调。
+- **需求四（追加）｜测试搜索框行内展开**：点书源放大镜不再把测试搜索面板渲染到列表最底部，而是在该书源行内就地展开（`openTest` 同时展开该行）；删除底部独立面板。
+- **需求五（追加）｜测试搜索结果可交互**：结果标题可点击打开 `/online/<virtualId>` 阅读；每项新增「加入书库/移出书库」按钮（调 `setOnlineLibrary`，带 title/author/description/coverUrl/type）与独立「阅读」链接；本地维护 `testLibraryIds/testPendingIds` 即时反馈。
+- **验证**：`tsc -b`、`go build ./...`、相关单测全部通过；前端 `build:all` 成功（入口 `index-D22zAEmb.js`）。本机 5080 重编译重启（health 200，PID 59344）。端到端实测：健康接口 86 条记录 `parked` 全 false（含连续失败 8 次的源）；校验一个启用源（7979875c…，score 33 未通过）前后 enabled/group 完全不变。
+- **部署**：按约定只部署本机 5080，未提交 Git、未同步 NAS/GitHub。
+
+### 33. 搜索结果改为内存快照（切页保留 / 刷新清空）+ 按错误类型批量处置（2026-12-19）
+
+- **需求一｜搜索结果切页保留、刷新清空**：上一版用 sessionStorage 存快照，但只在流式 `onDone` 才写；搜索中途切走会 abort 流导致快照从未保存，且 sessionStorage 刷新后仍在（与「刷新清空」相悖）。
+  - `frontend/src/lib/source-search-cache.ts` 重写为**模块内存快照**（`lastSnapshot` 变量，不落 storage）：`saveLastSnapshot/loadLastSnapshot/clearLastSnapshot` 语义不变；新增 `consumeFirstBoot()`（sessionStorage 标记 `nowen.online.searchBooted`）区分「全新深链」与「刷新」。
+  - `sources/page.tsx`：`runSearch` 移除 localStorage 多快照命中分支，改为流式 `onGroup`/`onFailure`/`onDone` 每轮即时 `persist()` 写内存快照（中途切走也保住已见结果）；启动逻辑重写——有内存快照就无条件恢复（切页/返回），无快照时仅「标签页首次加载且 URL 带 q」才自动搜索，刷新（非首次）保持空列表；显式搜索/刷新结果/翻页始终走网络。移除 `skipCache` 选项。
+- **需求二｜校验报告按错误类型批量处置**：`SourceManagementPanel.tsx` 搜索健康页汇总卡片新增「按错误类型批量处置」区。
+  - `diagnosisBuckets` useMemo：按 `diagnoseVerify()` 标签把未通过的书源归并，分别记 enabled / disabled 列表与建议动作。
+  - `batchToggleDiagnosis()`：整批停用（仅 enabled）/ 启用（仅 disabled），逐个 `setSourceEnabled` + `patchInstance`，汇总成功数并刷新健康。
+  - `batchDeleteDiagnosis()`：二次确认后逐个 `deleteSourceInstance`，收集成功 id 统一清理校验结果/编辑器/测试态并 `load()`，汇总成功/失败。
+  - 新增 state `batchDiagnosisBusy` / `batchDeleteConfirm`；更新健康页说明文案。API/LOCAL_CHANGES 文档同步。
+- **验证**：`npx tsc --noEmit` 两次均通过（exit 0）。
+- **部署**：按约定只部署本机 5080，未提交 Git、未同步 NAS/GitHub。
+
+## 34. 在线书源 Cookie 挑战自动应对（2026-12-19，未提交）
+
+- **需求**：站点频率风控下发一次会话 Cookie 挑战（403 + Set-Cookie，携带后恢复）；用户要求实现完整机制（自动存 Cookie + 携带重试 + 按书源开关 + 持久化 + App 提示文案）。
+- **后端**：
+  - 新增 `internal/source/cookie_store.go`：按 `书源ID + 域名` 持久化 Cookie 到 `data/source-cookies.json`，线程安全；`cookieHeaderFor/storeSetCookies/clearSourceCookies`，过期自动清除、按名排序稳定输出。
+  - `internal/source/fetch.go`：新增 `WithCookieContext(ctx, sourceID, enabled)` 传递书源上下文；`FetchDetailed` 抽出 `doRequest`（每次重建请求/POST body），开启 Cookie 存储的书源请求自动携带 Cookie，遇 `403 + Set-Cookie` 保存并重试一次（最多一次），并记住任何响应下发的 Set-Cookie。显式 Cookie 头优先不覆盖。
+  - `internal/source/legado.go`：`LegadoProvider.cookieStoreEnabled()`（读 `instance.Options["cookieStore"]`，默认关）与 `requestContext()`；`fetchAndContextWith`/`fetchWithOptions`/`Image` 三处出站请求都带上上下文。
+  - `internal/source/jsengine.go`：`jsScope.fetchResult` 的 JS `java.ajax` 链路也带上书源 Cookie 上下文。
+  - `internal/source/instances.go`：`DeleteInstance` 删除书源时清除其持久化 Cookie。
+  - 单测 `internal/source/cookie_challenge_test.go`：验证 403 挑战重试一次、Cookie 持久化、第二次请求免 403，以及关闭开关不重试（`NOWEN_ALLOW_PRIVATE_SOURCES=1 go test ./internal/source/` 全通过）。
+- **前端**：`SourceManagementPanel.tsx` 书源编辑表单新增「Cookie 存储」开关与用户给的使用提示文案；`openEdit` 读取 `options.cookieStore === "1"`；`handleSave` 保留其它 options（如 allowedHosts）再写入/删除 cookieStore，避免整表覆盖。
+- **文档**：API.md 新增「在线书源 Cookie 挑战（频率风控）」章节。
+- **验证**：`npx tsc --noEmit` exit 0；`go test ./internal/source/` 全通过。
+- **部署**：按约定只部署本机 5080，未提交 Git、未同步 NAS/GitHub。
+
+## 35. 在线书源正文对称解密 createSymmetricCrypto（2026-12-19，未提交）
+
+- **背景**：用户问 kettlerunsports.org（实为"倚天中文网"笔趣阁克隆站）"获取失败"及正文 `webView:true` 能否修复。实测该站 403 Cookie 挑战（已由第 34 节解决）；正文页把 AES-CBC+ZeroPadding 密文 base64 塞进 `x("<data>","encryptedDatastr","<iv>")`，JS 解密后写入 `#booktxthtml`。结论：无需无头浏览器，Go 原生 AES 即可解；而 JS 引擎的 `createSymmetricCrypto` 此前是空壳（全部方法抛错），导致书耽等加密正文源失效。用户选"完整实现 AES"。
+- **后端**：新增 `internal/source/crypto_aes.go`：`newSymmetricCrypto(transformation,key,iv)` 解析 AES/CBC|ECB|CTR|CFB|OFB + PKCS5/7|Zero|No|ISO10126 padding，实现 encrypt/decrypt 的 str/base64/hex/urlsafe 方法；密文入参 base64 优先、hex 次之、原样兜底。`internal/source/jsengine.go`：`jsBytes()` 把 goja 的 `[]int`/`[]interface{}`/string 转 `[]byte`；`java.createSymmetricCrypto` 空壳替换为真实绑定，对齐 Legado SymmetricCrypto 接口。
+- **测试**：`crypto_aes_test.go`（真实站点密文解密出 5411 字正确中文 + PKCS5 往返 + 7 种模式往返）、`jsengine_test.go` 的 `TestJSRuleSymmetricCrypto`（goja 规则里调 decryptStr 往返）；`NOWEN_ALLOW_PRIVATE_SOURCES=1 go test ./internal/source/` 全过。
+- **文档**：API.md 新增「在线书源正文对称解密（createSymmetricCrypto）」章节。
+- **部署**：按约定只部署本机 5080，未提交 Git/NAS/GitHub。
+
+## 36. 倚天中文网书源正文规则接入 AES 解密（2026-12-19，未提交）
+
+- **背景**：第 35 节实现了 `createSymmetricCrypto` 通用 AES 能力，但用户反馈"这个书源还是没正文"——根因是书源本身 `ruleContent.content` 仍是老的 `@css:#booktxthtml p@text`（依赖 WebView 渲染的空容器），从未改成调用解密函数。能力有了，规则没接上。
+- **修复**：更新 `.cache/sources.json` 中「倚天中文网」(`6a1498ea-be46-4e57-9da7-3d0de87983ce`) 的 `ruleContent.content` 为 `@js:` 规则：从章节页 HTML 正则提取最长的 `x("密文","key","iv")`（正文那段密文最长），还原 `\u002b`/`\/` JS 转义，再 `java.createSymmetricCrypto("AES/CBC/ZeroPadding", java.strToBytes(key), java.base64DecodeToByteArray(iv)).decryptStr(密文)` 得到正文；保留原 `nextContentUrl` 续页规则；更新 bookSourceComment。改前已备份 `.cache/sources.json.bak-kettle-*`。
+- **验证**：新增自包含回归测试 `internal/source/kettle_rule_test.go`（用 `testdata/biquge_aes_cipher.txt` 密文构造含 JS 转义的 x() 页面，验证规则解出 2043 字正确中文）。重启 5080 后走真实 HTTP 端到端：正文接口返回 2043 字 / 40 段正常中文，Cookie 挑战自动处理成功。
+- **说明**：搜索接口仍会偶发 403，是该站"搜索 30 秒间隔"频率限制（书源注释已注明），与正文解密无关，稍后重试即可。
+- **部署**：按约定只部署本机 5080（重启生效），未提交 Git/NAS/GitHub。
+
+## 37. 章节 URL 的 ,{...} 选项后缀导致在线书章节 404（2026-12-19，未提交）
+
+- **背景**：用户反馈"5080 里还是加载失败"。日志显示阅读在线书 `/xs/95340/` 时 `/api/comics/online:.../chapter/0`、`/chapter/1` 全返回 404，但书源层 `/content/` 接口正常。根因：书源 `ruleToc.chapterUrl` 里 `##$##,{"webView":true}` 给每个章节 URL 追加了选项后缀，manifest 生成时 `p.resolve(chapterRef)` 把大括号 URL 编码成 `%7B%22webView%22:true%7D` 存进 ref；阅读时把该编码串当 URL 请求 → 404。系统不支持 WebView，正文靠 AES 解密，这个后缀纯属噪音。
+- **修复**（`internal/source/legado.go`）：① manifest 生成章节 ref 时先 `stripRequestOptions(chapterRef)` 再 resolve，存干净 URL；② `LegadoProvider.Content`  likewise 先 `splitURLAndOptions(itemRef)` 剥后缀再 resolve（兜底兼容历史 ref），并用新增的 `fetchAndContextOpts` 把真实选项（POST/headers）带上请求；③ 抽出 `fetchAndContextOpts` 供 `fetchAndContextWith` 复用。
+- **影响面**：统计 110 个书源，仅「倚天中文网」「找书神器a」「爱丽丝书屋」「红袖添香」4 个用 webView 后缀，无书源依赖章节 URL 的 POST 选项，剥离安全。`splitURLAndOptions` 对单引号 `,{'webView': true}` 也返回正确 target（JSON 解析失败时忽略选项），一并覆盖。
+- **验证**：新增 `internal/source/chapter_options_suffix_test.go`（manifest 存干净 ref + 带后缀 Content 都能解出正文）。重新编译部署 5080，调 `DELETE /api/sources/cache` 清掉旧 manifest 缓存后端到端：`/chapter/0` 返回 200、2040 字正确中文，标题正确。
+- **注意**：书架里已缓存的旧 manifest 需清缓存或等刷新（`RefreshDetail` 也会删 manifest 缓存）才会换成干净 ref；本次已全局清缓存。
+- **部署**：只部署本机 5080，未提交 Git/NAS/GitHub。

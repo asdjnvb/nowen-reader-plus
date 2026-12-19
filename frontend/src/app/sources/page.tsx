@@ -28,8 +28,9 @@ import { loadSourceCatalogCache, saveSourceCatalogCache } from "@/lib/source-cat
 import { UNGROUPED_FILTER, loadGroupPref, matchesGroupFilter, saveGroupPref } from "@/lib/source-group-pref";
 import { deriveGroupInfo } from "@/lib/source-groups";
 import {
-  loadSearchSnapshot,
-  saveSearchSnapshot,
+  consumeFirstBoot,
+  loadLastSnapshot,
+  saveLastSnapshot,
   type SearchSnapshot,
 } from "@/lib/source-search-cache";
 import {
@@ -220,7 +221,7 @@ export default function OnlineSourcesPage() {
   }, []);
 
   const runSearch = useCallback(
-    (keyword: string, targetPage: number, group = groupFilter, options: { skipCache?: boolean } = {}) => {
+    (keyword: string, targetPage: number, group = groupFilter) => {
       const trimmed = keyword.trim();
       if (!trimmed) return;
 
@@ -230,34 +231,30 @@ export default function OnlineSourcesPage() {
       // Cancel a previous stream so two searches never write into the same list.
       streamAbortRef.current?.();
 
-      // Refresh / back navigation: replay the last result set instead of
-      // clearing the grid and re-querying every site. The snapshot expires
-      // after 30 minutes, and 刷新结果 explicitly bypasses it.
-      if (!options.skipCache) {
-        const snapshot = loadSearchSnapshot(trimmed, targetPage, group);
-        if (snapshot) {
-          restoreSnapshot(snapshot);
-          const params = new URLSearchParams({ q: trimmed });
-          if (targetPage > 1) params.set("page", String(targetPage));
-          if (group) params.set("group", group);
-          replaceUrl(`/sources?${params.toString()}`);
-          return;
-        }
-      }
-
       // Group results by key so late-arriving sources can enrich an existing
       // card instead of replacing the whole list. Ordering is by how many
       // sources carry the work (most first), so a card climbs the grid as more
       // sites confirm it; ties fall back to title for a predictable layout.
       const byKey = new Map<string, SourceBookGroup>();
       const failures: SourceSearchFailure[] = [];
-      const flush = () => {
-        const next = Array.from(byKey.values()).sort((a, b) => {
+      const sorted = () =>
+        Array.from(byKey.values()).sort((a, b) => {
           const bySources = b.sources.length - a.sources.length;
           if (bySources !== 0) return bySources;
           return a.title.localeCompare(b.title, "zh");
         });
-        setGroups(next);
+      // 每返回一组就即时写内存快照：中途切走/关闭流时，已看到的结果也能恢复。
+      const persist = () => {
+        saveLastSnapshot({
+          query: trimmed,
+          page: targetPage,
+          group,
+          groups: sorted(),
+          failures: [...failures],
+        });
+      };
+      const flush = () => {
+        setGroups(sorted());
       };
       const inLibrary = new Set<string>();
 
@@ -300,29 +297,19 @@ export default function OnlineSourcesPage() {
           }
           setLibraryIds(new Set(inLibrary));
           flush();
+          persist();
         },
         onFailure: (failure) => {
           failures.push(failure);
           setFailures((prev) => [...prev, failure]);
+          persist();
         },
         onDone: () => {
           flush();
           setLoading(false);
           const at = Date.now();
           setResultsAt(at);
-          // A cancelled stream (new search or navigation) must not overwrite
-          // the newer snapshot with a partial list.
-          saveSearchSnapshot({
-            query: trimmed,
-            page: targetPage,
-            group,
-            groups: Array.from(byKey.values()).sort((a, b) => {
-              const bySources = b.sources.length - a.sources.length;
-              if (bySources !== 0) return bySources;
-              return a.title.localeCompare(b.title, "zh");
-            }),
-            failures: [...failures],
-          });
+          persist();
         },
         onError: (error) => {
           toast.error(error.message || "搜索失败");
@@ -330,34 +317,55 @@ export default function OnlineSourcesPage() {
         },
       });
     },
-    [toast, replaceUrl, groupFilter, restoreSnapshot],
+    [toast, replaceUrl, groupFilter],
   );
 
   const handleSearch = useCallback(
     (event?: React.FormEvent) => {
       event?.preventDefault();
-      // 明确点「搜索」是一次刷新意图，直接走网络（服务端结果快照仍会秒回）。
-      void runSearch(query, 1, groupFilter, { skipCache: true });
+      // 明确点「搜索」是一次新的搜索意图，直接走网络。
+      void runSearch(query, 1, groupFilter);
     },
     [query, runSearch, groupFilter],
   );
 
-  // Deep link: /sources?q=剑来&page=1 re-shows the aggregated search on load.
-  // A fresh browser snapshot is replayed as-is, so refreshing the page or
-  // coming back from a book detail keeps the grid instead of re-searching.
+  // 页面切换（搜索页 ↔ 发现页、进详情再返回、切别的导航页再回来）时组件会
+  // 重新挂载，但模块内存里的快照还在：直接铺结果，不重新请求任何书源。
+  // 刷新页面会重新加载 JS，内存快照清空，此时即使 URL 带 q 也保持空列表；
+  // 只有全新打开一条深链（/sources?q=xxx）才自动发起一次搜索。
   const bootstrappedRef = useRef(false);
   useEffect(() => {
     if (bootstrappedRef.current) return;
     bootstrappedRef.current = true;
+    const firstBoot = consumeFirstBoot();
     const params = new URLSearchParams(window.location.search);
     const keyword = (params.get("q") || "").trim();
-    if (!keyword) return;
+
+    const last = loadLastSnapshot();
+    if (last) {
+      // 同一标签页内切回来：无条件恢复最近一次结果。
+      restoreSnapshot(last);
+      setQuery(last.query);
+      if (last.group) setGroupFilter(last.group);
+      if (!keyword) {
+        // 切页把 q 从 URL 抹掉了，补回去，保持链接可分享。
+        const next = new URLSearchParams({ q: last.query });
+        if (last.page > 1) next.set("page", String(last.page));
+        if (last.group) next.set("group", last.group);
+        replaceUrl(`/sources?${next.toString()}`);
+      }
+      return;
+    }
+
+    // 无快照：刷新（非首次）保持空；全新深链才搜索。
+    if (!keyword || !firstBoot) return;
     const group = (params.get("group") || "").trim();
     setQuery(keyword);
     if (group) setGroupFilter(group);
     const parsed = Number.parseInt(params.get("page") || "1", 10);
-    void runSearch(keyword, Number.isFinite(parsed) && parsed > 0 ? parsed : 1, group);
-  }, [runSearch]);
+    const targetPage = Number.isFinite(parsed) && parsed > 0 ? parsed : 1;
+    void runSearch(keyword, targetPage, group);
+  }, [runSearch, restoreSnapshot, replaceUrl, groupFilter]);
 
   const groupMembership = useCallback(
     (group: SourceBookGroup) => {
@@ -644,7 +652,7 @@ export default function OnlineSourcesPage() {
                       )}
                       <button
                         type="button"
-                        onClick={() => void runSearch(submittedQuery, page, groupFilter, { skipCache: true })}
+                        onClick={() => void runSearch(submittedQuery, page, groupFilter)}
                         disabled={loading}
                         className="ml-auto inline-flex items-center gap-1 rounded-lg border border-border px-2.5 py-1 text-[11px] text-muted transition hover:border-accent hover:text-accent disabled:opacity-40"
                       >

@@ -1,10 +1,12 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import {
   Activity,
   AlertTriangle,
   BookOpen,
+  Check,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
@@ -12,6 +14,7 @@ import {
   FileUp,
   Globe2,
   Layers3,
+  Loader2,
   MinusCircle,
   Pencil,
   PlayCircle,
@@ -43,6 +46,7 @@ import {
   resetSourceHealth,
   searchSource,
   setGroupEnabled,
+  setOnlineLibrary,
   setSourceEnabled,
   setSourceGroup,
   updateSourceInstance,
@@ -58,6 +62,8 @@ import {
   type VerifyResult,
 } from "@/api/sources";
 import { useToast } from "@/components/Toast";
+import { apiPath } from "@/lib/base-path";
+import { onlineComicId } from "@/lib/online-id";
 import { loadSourceCatalogCache, saveSourceCatalogCache } from "@/lib/source-catalog-cache";
 import { groupBuckets } from "@/lib/source-groups";
 import { loadVerifySnapshot, saveVerifySnapshot } from "@/lib/source-verify-cache";
@@ -70,6 +76,7 @@ interface FormState {
   adult: boolean;
   group: string;
   sourceJson: string;
+  cookieStore: boolean;
 }
 
 const EMPTY_FORM: FormState = {
@@ -79,6 +86,7 @@ const EMPTY_FORM: FormState = {
   adult: false,
   group: "",
   sourceJson: "",
+  cookieStore: false,
 };
 
 /** 书源列表的「只看某个分组」筛选值。 */
@@ -114,7 +122,6 @@ const HEALTH_FILTERS = [
   { id: "warning", label: "有警告" },
   { id: "ok", label: "通过" },
   { id: "unchecked", label: "未校验" },
-  { id: "parked", label: "已暂停搜索" },
 ] as const;
 
 type HealthFilter = (typeof HEALTH_FILTERS)[number]["id"];
@@ -185,8 +192,50 @@ function Toggle({
   );
 }
 
-/** 校验报告：逐项显示站点、搜索、详情、目录、正文的结果。 */
-function VerifyReport({ result }: { result: VerifyResult }) {
+/**
+ * 根据失败步骤推断错误类型，给出处置建议。
+ * 站点/配置类问题通常无法靠改规则救回，建议停用或删除；
+ * 搜索/详情/目录/正文类问题是规则失效，建议编辑修复。
+ */
+function diagnoseVerify(result: VerifyResult): { label: string; hint: string; action: "disable" | "edit" | "delete" } | null {
+  if (result.ok) return null;
+  const failed = result.steps.find((step) => !step.ok && !step.skipped);
+  const message = (failed?.message || result.error || "").toLowerCase();
+  switch (failed?.key) {
+    case "config":
+      return { label: "配置错误", hint: "书源规则无法解析，建议编辑修正或删除重建", action: "edit" };
+    case "site":
+      if (/404|410|域名|不存在|not found/.test(message)) {
+        return { label: "站点失效", hint: "站点疑似已下线，建议删除", action: "delete" };
+      }
+      return { label: "站点不可达", hint: "站点临时无响应，建议先停用，稍后再校验", action: "disable" };
+    case "search":
+      return { label: "搜索规则失效", hint: "站点可达但搜索没匹配到，建议编辑搜索规则", action: "edit" };
+    case "detail":
+      return { label: "详情规则失效", hint: "搜索可用但详情解析失败，建议编辑详情规则", action: "edit" };
+    case "manifest":
+      return { label: "目录规则失效", hint: "目录解析失败，建议编辑目录规则", action: "edit" };
+    case "content":
+      return { label: "正文规则失效", hint: "正文解析失败，建议编辑正文规则", action: "edit" };
+    default:
+      return { label: "校验未通过", hint: "建议编辑规则或停用该书源", action: "disable" };
+  }
+}
+
+interface VerifyReportProps {
+  result: VerifyResult;
+  instance: SourceInstance;
+  onToggle: (instance: SourceInstance) => void;
+  onDelete: (id: string) => void;
+  onEdit: (instance: SourceInstance) => void;
+  toggleBusy: boolean;
+  saving: boolean;
+}
+
+/** 校验报告：逐项显示结果，并按错误类型给出一键停用/删除/启用/编辑。 */
+function VerifyReport({ result, instance, onToggle, onDelete, onEdit, toggleBusy, saving }: VerifyReportProps) {
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const diagnosis = diagnoseVerify(result);
   return (
     <div className="mt-2 rounded-lg border border-border/60 bg-background p-3">
       <div className="flex flex-wrap items-center gap-2 text-xs">
@@ -227,6 +276,88 @@ function VerifyReport({ result }: { result: VerifyResult }) {
           </li>
         ))}
       </ul>
+
+      {/* 按错误类型给一键处置；校验通过且已启用的源不显示。 */}
+      {(diagnosis || !instance.enabled) && (
+        <div className="mt-3 border-t border-border/60 pt-3">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px]">
+            {diagnosis ? (
+              <>
+                <span className="font-medium text-rose-600 dark:text-rose-300">{diagnosis.label}</span>
+                <span className="text-muted/80">{diagnosis.hint}</span>
+              </>
+            ) : (
+              <span className="text-muted/80">校验通过，可启用该书源</span>
+            )}
+          </div>
+          <div className="mt-2 flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              disabled={toggleBusy}
+              onClick={() => onToggle(instance)}
+              className={`inline-flex items-center gap-1 rounded border px-2 py-1 text-[11px] transition disabled:opacity-40 ${
+                (!instance.enabled) || (diagnosis && diagnosis.action === "disable")
+                  ? "border-accent text-accent hover:bg-accent/10"
+                  : "border-border text-muted hover:border-accent hover:text-accent"
+              }`}
+              title={instance.enabled ? "停用该书源" : "启用该书源"}
+            >
+              {toggleBusy ? <RefreshCw className="h-3.5 w-3.5 animate-spin" /> : instance.enabled ? <PowerOff className="h-3.5 w-3.5" /> : <PlayCircle className="h-3.5 w-3.5" />}
+              {instance.enabled ? "停用" : "启用"}
+            </button>
+            <button
+              type="button"
+              onClick={() => onEdit(instance)}
+              className={`inline-flex items-center gap-1 rounded border px-2 py-1 text-[11px] transition ${
+                diagnosis?.action === "edit"
+                  ? "border-accent text-accent hover:bg-accent/10"
+                  : "border-border text-muted hover:border-accent hover:text-accent"
+              }`}
+              title="编辑书源规则"
+            >
+              <Pencil className="h-3.5 w-3.5" />
+              编辑规则
+            </button>
+            {confirmDelete ? (
+              <span className="inline-flex items-center gap-1">
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => onDelete(instance.id)}
+                  className={`inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] font-medium text-white transition disabled:opacity-40 ${
+                    diagnosis?.action === "delete" ? "bg-rose-600 hover:bg-rose-600/90" : "bg-rose-600/80 hover:bg-rose-600"
+                  }`}
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  确认删除
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmDelete(false)}
+                  className="flex h-6 w-6 items-center justify-center rounded text-muted hover:bg-card-hover hover:text-foreground"
+                  title="取消"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </span>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setConfirmDelete(true)}
+                className={`inline-flex items-center gap-1 rounded border px-2 py-1 text-[11px] transition ${
+                  diagnosis?.action === "delete"
+                    ? "border-rose-500 text-rose-600 hover:bg-rose-500/10"
+                    : "border-border text-muted hover:border-rose-500 hover:text-rose-600"
+                }`}
+                title="删除这个书源"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                删除
+              </button>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -310,6 +441,19 @@ function SourceEditorSection({ editingId, initial, saving, onSubmit, onCancel }:
         />
       </div>
 
+      <div className="mt-4 rounded-lg border border-border/60 bg-background/50 p-3">
+        <Toggle
+          checked={form.cookieStore}
+          onChange={(value) => updateForm("cookieStore", value)}
+          label="Cookie 存储"
+          description="开启后，本站下发的会话 Cookie 会被记住，用于应对频率风控。"
+        />
+        <p className="mt-2 text-xs leading-5 text-muted">
+          使用提示：站点触发频率风控时会下发一次会话 Cookie 挑战（首个请求返回 403 并设置 Cookie，携带该 Cookie 后即可恢复）。
+          在阅读 App 中如果遇到，可稍等约 30 秒重试，或开启该来源的 Cookie 存储。
+        </p>
+      </div>
+
       <label className="mt-5 block text-sm text-foreground">
         分组
         <input
@@ -320,7 +464,7 @@ function SourceEditorSection({ editingId, initial, saving, onSubmit, onCancel }:
           className="mt-2 h-10 w-full rounded-lg border border-border bg-background px-3 text-sm outline-none focus:border-accent"
         />
         <span className="mt-1 block text-xs text-muted">
-          搜索和发现页可按分组筛选书源；校验失败的书源会自动归入「校验失败」分组。
+          搜索和发现页可按分组筛选书源；校验只报告结果，不会自动停用书源或改动分组。
         </span>
       </label>
 
@@ -373,7 +517,11 @@ export function SourceManagementPanel() {
   const [cacheBusy, setCacheBusy] = useState(false);
   /** 正在编辑的书源：id 为空串表示新增。表单状态放在 SourceEditorSection 里，
    *  这里只保留「打开哪一份」，避免按键时整页重渲染。 */
-  const [editor, setEditor] = useState<{ id: string; initial: FormState } | null>(null);
+  const [editor, setEditor] = useState<{
+    id: string;
+    initial: FormState;
+    options?: Record<string, string>;
+  } | null>(null);
   const [saving, setSaving] = useState(false);
   const [deleteId, setDeleteId] = useState<string | null>(null);
   const [testId, setTestId] = useState<string | null>(null);
@@ -381,6 +529,9 @@ export function SourceManagementPanel() {
   const [testResults, setTestResults] = useState<SourceBook[]>([]);
   const [tested, setTested] = useState(false);
   const [testBusy, setTestBusy] = useState(false);
+  /** 测试搜索结果：本地维护书库状态与正在加入的书，避免每次都回源查询。 */
+  const [testLibraryIds, setTestLibraryIds] = useState<Set<string>>(() => new Set());
+  const [testPendingIds, setTestPendingIds] = useState<Set<string>>(() => new Set());
   const [testError, setTestError] = useState("");
   const [importTab, setImportTab] = useState<"json" | "url" | "file">("json");
   const [importJSON, setImportJSON] = useState("");
@@ -398,6 +549,10 @@ export function SourceManagementPanel() {
   const [health, setHealth] = useState<SourceHealthInfo[]>([]);
   const [groupBusy, setGroupBusy] = useState<string | null>(null);
   const [toggleBusyId, setToggleBusyId] = useState<string | null>(null);
+  /** 校验报告「按错误类型批量处置」：当前正在处理的类型 key，null 表示空闲。 */
+  const [batchDiagnosisBusy, setBatchDiagnosisBusy] = useState<string | null>(null);
+  /** 批量删除的二次确认：记录正在确认的错误类型 key。 */
+  const [batchDeleteConfirm, setBatchDeleteConfirm] = useState<string | null>(null);
   /** 书源列表当前选中的分组；ALL_GROUPS 表示看全部。 */
   const [groupTab, setGroupTab] = useState<string>(ALL_GROUPS);
   /** 折叠状态：默认全收起，27 个分组 × 108 个源一次铺开太长。 */
@@ -534,7 +689,7 @@ export function SourceManagementPanel() {
     }
   };
 
-  /** 校验失败的源被连带停用了；这里一步把它们放回来（启用 + 移出分组）。 */
+  /** 把历史遗留「校验失败」分组里的源一步恢复（启用 + 移出分组）。校验本身不再自动停用。 */
   const restoreFailedGroup = async (name: string, total: number) => {
     if (!window.confirm(`把「${name}」里的 ${total} 个书源重新启用，并移回未分组？`)) return;
     setGroupBusy(name);
@@ -563,7 +718,7 @@ export function SourceManagementPanel() {
     }
   };
 
-  /** 单个书源启停：校验结果里让管理员可以推翻「自动停用」的判断。 */
+  /** 单个书源启停：校验报告里按错误类型由管理员决定是否启用/停用。 */
   const toggleSource = async (instance: SourceInstance) => {
     setToggleBusyId(instance.id);
     try {
@@ -666,7 +821,9 @@ export function SourceManagementPanel() {
         adult: Boolean(instance.adult),
         group: instance.group || "",
         sourceJson: instance.options?.legadoJson || "",
+        cookieStore: instance.options?.cookieStore === "1",
       },
+      options: instance.options,
     });
     setDeleteId(null);
     setTestId(null);
@@ -695,6 +852,15 @@ export function SourceManagementPanel() {
       toast.error("书源 JSON 格式不正确");
       return;
     }
+    // Preserve adapter options we do not expose in this form (e.g. allowedHosts)
+    // instead of replacing the whole map on every save.
+    const nextOptions: Record<string, string> = { ...(editor?.options || {}) };
+    nextOptions.legadoJson = form.sourceJson.trim();
+    if (form.cookieStore) {
+      nextOptions.cookieStore = "1";
+    } else {
+      delete nextOptions.cookieStore;
+    }
     const payload: SourceInstancePayload = {
       provider: "legado",
       name: form.name.trim(),
@@ -702,7 +868,7 @@ export function SourceManagementPanel() {
       enabled: form.enabled,
       adult: form.adult,
       group: form.group.trim(),
-      options: { legadoJson: form.sourceJson.trim() },
+      options: nextOptions,
     };
     setSaving(true);
     try {
@@ -790,6 +956,9 @@ export function SourceManagementPanel() {
     try {
       const books = await searchSource(testId, testQuery.trim(), 1);
       setTestResults(books);
+      setTestLibraryIds(
+        new Set(books.filter((book) => book.inLibrary).map((book) => onlineComicId(testId, book.id))),
+      );
       setTested(true);
     } catch (err) {
       setTestResults([]);
@@ -803,11 +972,49 @@ export function SourceManagementPanel() {
   const openTest = (instance: SourceInstance) => {
     setTab("list");
     setTestId(instance.id);
+    // 测试搜索框现在内嵌在该书源行里，展开它才能看到。
+    setOpenSourceId(instance.id);
     setTestQuery("");
     setTestResults([]);
+    setTestLibraryIds(new Set());
+    setTestPendingIds(new Set());
     setTestError("");
     setTested(false);
     setEditor(null);
+  };
+
+  /** 测试搜索结果一键加入 / 移出书库（在线书库）。 */
+  const handleTestToggleLibrary = async (instanceId: string, book: SourceBook) => {
+    const virtualId = onlineComicId(instanceId, book.id);
+    if (testPendingIds.has(virtualId)) return;
+    setTestPendingIds((prev) => new Set(prev).add(virtualId));
+    try {
+      const inLibrary = testLibraryIds.has(virtualId);
+      const response = await setOnlineLibrary(virtualId, {
+        inLibrary: !inLibrary,
+        title: book.title,
+        author: book.author,
+        description: book.description,
+        coverUrl: book.coverUrl,
+        type: book.type,
+      });
+      const nowIn = response.inLibrary;
+      setTestLibraryIds((prev) => {
+        const next = new Set(prev);
+        if (nowIn) next.add(virtualId);
+        else next.delete(virtualId);
+        return next;
+      });
+      toast.success(nowIn ? "已加入书库" : "已从书库移除");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "操作失败，请重试");
+    } finally {
+      setTestPendingIds((prev) => {
+        const next = new Set(prev);
+        next.delete(virtualId);
+        return next;
+      });
+    }
   };
 
   const handleVerify = async (instance: SourceInstance) => {
@@ -891,11 +1098,9 @@ export function SourceManagementPanel() {
       warning: 0,
       ok: 0,
       unchecked: 0,
-      parked: 0,
     };
     healthRows.forEach((row) => {
       counts[row.status] += 1;
-      if (row.record?.parked) counts.parked += 1;
     });
     return counts;
   }, [healthRows]);
@@ -904,7 +1109,6 @@ export function SourceManagementPanel() {
     const keyword = healthQuery.trim().toLowerCase();
     return healthRows
       .filter((row) => {
-        if (healthFilter === "parked") return Boolean(row.record?.parked);
         if (healthFilter !== "all" && row.status !== healthFilter) return false;
         return true;
       })
@@ -931,6 +1135,105 @@ export function SourceManagementPanel() {
       passed: results.length - failed - warned,
     };
   }, [verifyResults]);
+
+  /**
+   * 校验汇总：把未通过的书源按错误类型归并，供「按错误类型批量处置」使用。
+   * 每组记下诊断标签、建议动作、涉及的书源及其当前启用状态——批量停用只
+   * 作用于仍启用的，批量启用只作用于已停用的，避免无意义的重复请求。
+   */
+  const diagnosisBuckets = useMemo(() => {
+    const byLabel = new Map<string, {
+      label: string;
+      hint: string;
+      action: "disable" | "edit" | "delete";
+      enabled: SourceInstance[];
+      disabled: SourceInstance[];
+    }>();
+    instances.forEach((instance) => {
+      const result = verifyResults[instance.id];
+      if (!result) return;
+      const diagnosis = diagnoseVerify(result);
+      if (!diagnosis) return;
+      let bucket = byLabel.get(diagnosis.label);
+      if (!bucket) {
+        bucket = {
+          label: diagnosis.label,
+          hint: diagnosis.hint,
+          action: diagnosis.action,
+          enabled: [],
+          disabled: [],
+        };
+        byLabel.set(diagnosis.label, bucket);
+      }
+      (instance.enabled ? bucket.enabled : bucket.disabled).push(instance);
+    });
+    return Array.from(byLabel.values()).sort((a, b) => {
+      const aTotal = a.enabled.length + a.disabled.length;
+      const bTotal = b.enabled.length + b.disabled.length;
+      return bTotal - aTotal || a.label.localeCompare(b.label, "zh");
+    });
+  }, [instances, verifyResults]);
+
+  /** 按错误类型批量启停：只处理该类型下需要改变状态的书源。 */
+  const batchToggleDiagnosis = async (bucket: (typeof diagnosisBuckets)[number], enabled: boolean) => {
+    const targets = enabled ? bucket.disabled : bucket.enabled;
+    if (targets.length === 0) return;
+    setBatchDiagnosisBusy(bucket.label);
+    let changed = 0;
+    try {
+      for (const instance of targets) {
+        try {
+          await setSourceEnabled(instance.id, enabled);
+          patchInstance(instance.id, (item) => ({ ...item, enabled }));
+          changed += 1;
+        } catch (err) {
+          toast.error(`「${instance.name}」操作失败：${err instanceof Error ? err.message : "未知错误"}`);
+        }
+      }
+      if (changed > 0) {
+        toast.success(`已${enabled ? "启用" : "停用"} ${changed} 个「${bucket.label}」书源`);
+        setHealth(await fetchSourceHealth().catch(() => health));
+      }
+    } finally {
+      setBatchDiagnosisBusy(null);
+    }
+  };
+
+  /** 按错误类型批量删除：逐个删，失败的不影响已成功的，最后统一刷新列表。 */
+  const batchDeleteDiagnosis = async (bucket: (typeof diagnosisBuckets)[number]) => {
+    const targets = [...bucket.enabled, ...bucket.disabled];
+    if (targets.length === 0) return;
+    setBatchDiagnosisBusy(bucket.label);
+    setBatchDeleteConfirm(null);
+    let deleted = 0;
+    const removedIds: string[] = [];
+    try {
+      for (const instance of targets) {
+        try {
+          await deleteSourceInstance(instance.id);
+          removedIds.push(instance.id);
+          deleted += 1;
+        } catch (err) {
+          toast.error(`「${instance.name}」删除失败：${err instanceof Error ? err.message : "未知错误"}`);
+        }
+      }
+      if (removedIds.length > 0) {
+        const next = { ...verifyResults };
+        let removedAt = verifyRunAt;
+        removedIds.forEach((id) => {
+          delete next[id];
+          if (testId === id) setTestId(null);
+          if (editor?.id === id) closeEditor();
+          if (verifyOpenId === id) setVerifyOpenId(null);
+        });
+        rememberVerify(next, removedAt || new Date().toISOString());
+        await load();
+        toast.success(`已删除 ${deleted} 个「${bucket.label}」书源`);
+      }
+    } finally {
+      setBatchDiagnosisBusy(null);
+    }
+  };
 
   const hasAdultInstance = instances.some((instance) => instance.adult);
   const failedCount = summary.failed;
@@ -1170,7 +1473,7 @@ export function SourceManagementPanel() {
             {!loading && groups.length === 0 && instances.length > 0 && (
               <div className="rounded-lg border border-dashed border-border px-4 py-3 text-[11px] leading-5 text-muted">
                 还没有分组。在下面任意书源右侧的分组下拉里选「+ 新建分组…」就能建一个；搜索页和发现页可以各自选一个分组，
-                选择会记在本地。校验失败的书源会自动进入「校验失败」分组并被停用。
+                选择会记在本地。校验只报告结果，不会自动停用书源或改动分组。
               </div>
             )}
 
@@ -1215,7 +1518,7 @@ export function SourceManagementPanel() {
                           {bucket.key === "校验失败" && (
                             <span className="inline-flex shrink-0 items-center gap-1 rounded bg-amber-500/10 px-2 py-0.5 text-[11px] text-amber-600 dark:text-amber-300">
                               <AlertTriangle className="h-3 w-3" />
-                              自动进组并停用
+                              历史校验失败
                             </span>
                           )}
                           {failing > 0 && (
@@ -1413,7 +1716,122 @@ export function SourceManagementPanel() {
                                         ))}
                                       </div>
                                     )}
-                                    {result && <VerifyReport result={result} />}
+                                    {result && (
+                                      <VerifyReport
+                                        result={result}
+                                        instance={instance}
+                                        onToggle={toggleSource}
+                                        onDelete={handleDelete}
+                                        onEdit={openEdit}
+                                        toggleBusy={toggleBusyId === instance.id}
+                                        saving={saving}
+                                      />
+                                    )}
+                                    {testId === instance.id && (
+                                      <div className="rounded-lg border border-border bg-background/60 p-3">
+                                        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                                          <div className="flex items-center gap-2">
+                                            <Search className="h-4 w-4 text-accent" />
+                                            <span className="text-xs font-semibold text-foreground">测试搜索</span>
+                                          </div>
+                                          <button
+                                            type="button"
+                                            onClick={() => setTestId(null)}
+                                            aria-label="关闭测试"
+                                            className="flex h-7 w-7 items-center justify-center rounded-lg text-muted transition-colors hover:bg-card-hover hover:text-foreground"
+                                          >
+                                            <X className="h-4 w-4" />
+                                          </button>
+                                        </div>
+                                        <div className="flex gap-2">
+                                          <input
+                                            value={testQuery}
+                                            onChange={(event) => setTestQuery(event.target.value)}
+                                            onKeyDown={(event) => {
+                                              if (event.key === "Enter") void runTest();
+                                            }}
+                                            placeholder="输入书名关键词"
+                                            className="h-10 min-w-0 flex-1 rounded-lg border border-border bg-background px-3 text-sm outline-none focus:border-accent"
+                                          />
+                                          <button
+                                            type="button"
+                                            disabled={testBusy}
+                                            onClick={runTest}
+                                            className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-accent px-4 text-sm font-medium text-white transition-colors hover:bg-accent/90 disabled:opacity-40"
+                                          >
+                                            {testBusy ? <RefreshCw className="h-4 w-4 animate-spin" /> : <Search className="h-4 w-4" />}
+                                            搜索
+                                          </button>
+                                        </div>
+                                        {testError && (
+                                          <p className="mt-3 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs leading-5 text-rose-600 dark:text-rose-300">
+                                            {testError}
+                                          </p>
+                                        )}
+                                        {tested && !testError && (
+                                          <div className="mt-3">
+                                            {testResults.length === 0 ? (
+                                              <p className="rounded-lg border border-dashed border-border px-4 py-6 text-center text-xs text-muted">
+                                                没有找到匹配的作品
+                                              </p>
+                                            ) : (
+                                              <ul className="divide-y divide-border/60 overflow-hidden rounded-lg border border-border">
+                                                {testResults.slice(0, 10).map((book, index) => {
+                                                  const virtualId = onlineComicId(testId || "", book.id);
+                                                  const readHref = `/online/${virtualId}`;
+                                                  const inLibrary = testLibraryIds.has(virtualId);
+                                                  const pending = testPendingIds.has(virtualId);
+                                                  return (
+                                                    <li key={`${book.id}-${index}`} className="flex flex-wrap items-center gap-2 bg-background px-3 py-2.5">
+                                                      <Link
+                                                        href={readHref}
+                                                        className="flex min-w-0 flex-1 items-center gap-2 text-left transition hover:text-accent"
+                                                        title="打开阅读"
+                                                      >
+                                                        <BookOpen className="h-4 w-4 shrink-0 text-muted" />
+                                                        <span className="min-w-0 flex-1 truncate text-sm text-foreground">{book.title}</span>
+                                                        {book.author && <span className="shrink-0 text-xs text-muted">{book.author}</span>}
+                                                        <span className="shrink-0 rounded bg-card px-2 py-0.5 text-xs text-muted">
+                                                          {book.type === "comic" ? "漫画" : "小说"}
+                                                        </span>
+                                                      </Link>
+                                                      <div className="flex shrink-0 items-center gap-1.5">
+                                                        <button
+                                                          type="button"
+                                                          disabled={pending}
+                                                          onClick={() => void handleTestToggleLibrary(testId || "", book)}
+                                                          aria-pressed={inLibrary}
+                                                          className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] transition disabled:opacity-60 ${
+                                                            inLibrary
+                                                              ? "border-accent/40 bg-accent/10 text-accent hover:bg-accent/15"
+                                                              : "border-border text-muted hover:border-accent hover:text-accent"
+                                                          }`}
+                                                        >
+                                                          {pending ? (
+                                                            <Loader2 className="h-3 w-3 animate-spin" />
+                                                          ) : inLibrary ? (
+                                                            <Check className="h-3 w-3" />
+                                                          ) : (
+                                                            <Plus className="h-3 w-3" />
+                                                          )}
+                                                          {inLibrary ? "已在书库" : "加入书库"}
+                                                        </button>
+                                                        <Link
+                                                          href={readHref}
+                                                          className="inline-flex items-center rounded-lg border border-border px-2 py-1 text-[11px] text-muted transition hover:border-accent hover:text-accent"
+                                                        >
+                                                          阅读
+                                                        </Link>
+                                                      </div>
+                                                    </li>
+                                                  );
+                                                })}
+                                              </ul>
+                                            )}
+                                          </div>
+                                        )}
+                                      </div>
+                                    )}
                                   </div>
                                 )}
                               </div>
@@ -1429,73 +1847,6 @@ export function SourceManagementPanel() {
           </section>
           )}
 
-          {testId && (
-            <section className="rounded-lg border border-border bg-card p-5">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-2">
-                  <Search className="h-4 w-4 text-accent" />
-                  <h3 className="text-sm font-semibold text-foreground">
-                    测试搜索：{instances.find((instance) => instance.id === testId)?.name || ""}
-                  </h3>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setTestId(null)}
-                  aria-label="关闭测试"
-                  className="flex h-8 w-8 items-center justify-center rounded-lg text-muted transition-colors hover:bg-card-hover hover:text-foreground"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              </div>
-              <div className="mt-3 flex gap-2">
-                <input
-                  value={testQuery}
-                  onChange={(event) => setTestQuery(event.target.value)}
-                  onKeyDown={(event) => {
-                    if (event.key === "Enter") void runTest();
-                  }}
-                  placeholder="输入书名关键词"
-                  className="h-10 min-w-0 flex-1 rounded-lg border border-border bg-background px-3 text-sm outline-none focus:border-accent"
-                />
-                <button
-                  type="button"
-                  disabled={testBusy}
-                  onClick={runTest}
-                  className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-accent px-4 text-sm font-medium text-white transition-colors hover:bg-accent/90 disabled:opacity-40"
-                >
-                  {testBusy ? <RefreshCw className="h-4 w-4 animate-spin" /> : <Search className="h-4 w-4" />}
-                  搜索
-                </button>
-              </div>
-              {testError && (
-                <p className="mt-3 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs leading-5 text-rose-600 dark:text-rose-300">
-                  {testError}
-                </p>
-              )}
-              {tested && !testError && (
-                <div className="mt-3">
-                  {testResults.length === 0 ? (
-                    <p className="rounded-lg border border-dashed border-border px-4 py-6 text-center text-xs text-muted">
-                      没有找到匹配的作品
-                    </p>
-                  ) : (
-                    <ul className="divide-y divide-border/60 overflow-hidden rounded-lg border border-border">
-                      {testResults.slice(0, 10).map((book, index) => (
-                        <li key={`${book.id}-${index}`} className="flex items-center gap-3 bg-background px-3 py-2.5">
-                          <BookOpen className="h-4 w-4 shrink-0 text-muted" />
-                          <span className="min-w-0 flex-1 truncate text-sm text-foreground">{book.title}</span>
-                          {book.author && <span className="shrink-0 text-xs text-muted">{book.author}</span>}
-                          <span className="shrink-0 rounded bg-card px-2 py-0.5 text-xs text-muted">
-                            {book.type === "comic" ? "漫画" : "小说"}
-                          </span>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </div>
-              )}
-            </section>
-          )}
         </>
       )}
 
@@ -1522,8 +1873,8 @@ export function SourceManagementPanel() {
               </button>
             </div>
             <p className="mt-2 text-xs leading-5 text-muted">
-              一次校验会逐个访问站点、搜索、拉详情与目录，跑完把每个源的结果留在这里。校验未通过的源会自动进入「校验失败」分组并停用；
-              若你确认它其实可用，可以在这张表里单独启用、改分组或重试。
+              一次校验会逐个访问站点、搜索、拉详情与目录，跑完把每个源的结果留在这里。校验只报告结果，不会自动停用书源或暂停搜索；
+              下方「按错误类型批量处置」把同类问题的源归在一起，可整批停用、启用或删除，也可在这张表里逐个改分组或重试。
             </p>
             <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
               {([
@@ -1547,6 +1898,99 @@ export function SourceManagementPanel() {
                   className="h-full rounded-full bg-accent transition-all"
                   style={{ width: `${Math.round((verifyProgress.done / verifyProgress.total) * 100)}%` }}
                 />
+              </div>
+            )}
+
+            {/* 按错误类型批量处置：把同类问题的书源归在一起，一次停用/启用/删除。 */}
+            {diagnosisBuckets.length > 0 && (
+              <div className="mt-4 border-t border-border/60 pt-3">
+                <div className="flex items-center gap-2">
+                  <ShieldAlert className="h-4 w-4 text-rose-500" />
+                  <h4 className="text-xs font-semibold text-foreground">按错误类型批量处置</h4>
+                  <span className="text-[11px] text-muted/70">
+                    共 {diagnosisBuckets.reduce((sum, bucket) => sum + bucket.enabled.length + bucket.disabled.length, 0)} 个未通过的书源
+                  </span>
+                </div>
+                <div className="mt-2 space-y-2">
+                  {diagnosisBuckets.map((bucket) => {
+                    const total = bucket.enabled.length + bucket.disabled.length;
+                    const busy = batchDiagnosisBusy === bucket.label;
+                    const deleting = batchDeleteConfirm === bucket.label;
+                    return (
+                      <div
+                        key={bucket.label}
+                        className="rounded-lg border border-border/60 bg-background px-3 py-2.5"
+                      >
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                          <span className="rounded bg-rose-500/10 px-1.5 py-0.5 text-[11px] font-medium text-rose-600 dark:text-rose-300">
+                            {bucket.label}
+                          </span>
+                          <span className="text-[11px] text-muted">{total} 个</span>
+                          <span className="text-[11px] text-muted/70">{bucket.hint}</span>
+                          <span className="ml-auto text-[10px] text-muted/60">
+                            启用 {bucket.enabled.length} · 停用 {bucket.disabled.length}
+                          </span>
+                        </div>
+                        <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                          {bucket.enabled.length > 0 && (
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => void batchToggleDiagnosis(bucket, false)}
+                              className="inline-flex items-center gap-1 rounded border border-border px-2 py-1 text-[11px] text-muted transition hover:border-rose-500 hover:text-rose-600 disabled:opacity-40"
+                            >
+                              <PowerOff className="h-3.5 w-3.5" />
+                              {busy ? "处理中…" : `全部停用（${bucket.enabled.length}）`}
+                            </button>
+                          )}
+                          {bucket.disabled.length > 0 && (
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => void batchToggleDiagnosis(bucket, true)}
+                              className="inline-flex items-center gap-1 rounded border border-border px-2 py-1 text-[11px] text-muted transition hover:border-accent hover:text-accent disabled:opacity-40"
+                            >
+                              <PlayCircle className="h-3.5 w-3.5" />
+                              {busy ? "处理中…" : `全部启用（${bucket.disabled.length}）`}
+                            </button>
+                          )}
+                          {deleting ? (
+                            <span className="inline-flex items-center gap-1">
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => void batchDeleteDiagnosis(bucket)}
+                                className="inline-flex items-center gap-1 rounded bg-rose-600 px-2 py-1 text-[11px] font-medium text-white transition hover:bg-rose-600/90 disabled:opacity-40"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                                {busy ? "删除中…" : `确认删除 ${total} 个`}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => setBatchDeleteConfirm(null)}
+                                className="flex h-6 w-6 items-center justify-center rounded text-muted hover:bg-card-hover hover:text-foreground"
+                                title="取消"
+                              >
+                                <X className="h-3.5 w-3.5" />
+                              </button>
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => setBatchDeleteConfirm(bucket.label)}
+                              className="inline-flex items-center gap-1 rounded border border-border px-2 py-1 text-[11px] text-muted transition hover:border-rose-500 hover:text-rose-600 disabled:opacity-40"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                              全部删除（{total}）
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
             )}
           </div>
@@ -1679,7 +2123,7 @@ export function SourceManagementPanel() {
                             type="button"
                             disabled={groupBusy === instance.id}
                             onClick={() => void reviveSource(record)}
-                            title="清空连续失败记录，让它重新参与搜索"
+                            title="清空连续失败记录（仅诊断信息，书源始终参与搜索）"
                             className="inline-flex items-center gap-1 rounded border border-border px-2 py-1 text-[11px] text-muted transition hover:border-accent hover:text-accent disabled:opacity-40"
                           >
                             <RefreshCw className="h-3.5 w-3.5" />
@@ -1728,16 +2172,11 @@ export function SourceManagementPanel() {
                         )}
                       </div>
                     </div>
-                    {(record?.parked || (record?.consecutiveFailures ?? 0) > 0 || (note && !expanded)) && (
+                    {((record?.consecutiveFailures ?? 0) > 0 || (note && !expanded)) && (
                       <div className="flex flex-wrap items-center gap-x-2 gap-y-1 px-3 pb-2 text-[11px] leading-5">
                         {record && record.consecutiveFailures > 0 && (
                           <span className="shrink-0 text-amber-600 dark:text-amber-300">
-                            连续失败 {record.consecutiveFailures} 次
-                          </span>
-                        )}
-                        {record?.parked && (
-                          <span className="shrink-0 rounded bg-rose-500/10 px-1.5 py-0.5 text-rose-600 dark:text-rose-300">
-                            已暂停搜索
+                            连续失败 {record.consecutiveFailures} 次（不影响搜索）
                           </span>
                         )}
                         {note && !expanded && (
@@ -1757,7 +2196,15 @@ export function SourceManagementPanel() {
                           </p>
                         )}
                         {result ? (
-                          <VerifyReport result={result} />
+                          <VerifyReport
+                            result={result}
+                            instance={instance}
+                            onToggle={toggleSource}
+                            onDelete={handleDelete}
+                            onEdit={openEdit}
+                            toggleBusy={toggleBusyId === instance.id}
+                            saving={saving}
+                          />
                         ) : (
                           <p className="rounded-lg border border-dashed border-border px-3 py-4 text-center text-[11px] text-muted">
                             这个源还没有校验结果，点上面的「校验」或右上角「校验全部」

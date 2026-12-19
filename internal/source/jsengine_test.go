@@ -2,6 +2,7 @@ package source
 
 import (
 	"context"
+	"encoding/base64"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -224,5 +225,26 @@ func TestJSRuleGetStringReadsPage(t *testing.T) {
 	got := queryRule(`@js: "作者：" + java.getString("class.author@text")`, ctx)
 	if len(got) != 1 || got[0] != "作者：天蚕土豆" {
 		t.Fatalf("java.getString: got %v", got)
+	}
+}
+
+// TestJSRuleSymmetricCrypto covers the Legado createSymmetricCrypto API used
+// by encrypted-chapter sources (书耽, biquge clones). It must decrypt in a
+// real goja rule, not just at the Go helper level.
+func TestJSRuleSymmetricCrypto(t *testing.T) {
+	key := []byte("0123456789abcdef")
+	iv := []byte("abcdef0123456789")
+	c := newSymmetricCrypto("AES/CBC/PKCS5Padding", key, iv)
+	plain := "第一章 测试正文"
+	enc := c.encryptBase64(plain)
+
+	keyB64 := base64.StdEncoding.EncodeToString(key)
+	ivB64 := base64.StdEncoding.EncodeToString(iv)
+	rule := `<js> java.createSymmetricCrypto("AES/CBC/PKCS5Padding", java.base64DecodeToByteArray("` + keyB64 + `"), java.base64DecodeToByteArray("` + ivB64 + `")).decryptStr("` + enc + `") </js>`
+
+	ctx := newEvalContext("text/html", "", "https://example.com/")
+	got := queryRule(rule, ctx)
+	if len(got) != 1 || got[0] != plain {
+		t.Fatalf("createSymmetricCrypto decrypt via JS rule: got %v want %q", got, plain)
 	}
 }

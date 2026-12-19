@@ -11,14 +11,15 @@ import (
 	"github.com/nowen-reader/nowen-reader/internal/config"
 )
 
-// healthFailureThreshold is how many consecutive *real* errors make a source
-// count as broken. "no books found" is deliberately not an error: the rules
-// ran, the site simply has no copy of that book.
+// healthFailureThreshold is the consecutive-failure count shown in the UI as
+// a hint. It no longer parks a source: by user request, a failing source stays
+// in the aggregated fan-out and is only acted on explicitly (disable/delete/
+// enable) based on the reported error type. "no books found" is still not an
+// error — the rules ran, the site simply has no copy of that book.
 const healthFailureThreshold = 3
 
-// healthCooldown keeps a broken source out of the aggregated fan-out for a
-// while. Verify and detail lookups ignore the cooldown, so a repaired source
-// can come back the moment it answers.
+// healthCooldown is retained for record-keeping only; it no longer removes a
+// source from search. Kept as a variable so existing tests/tunables compile.
 var healthCooldown = 6 * time.Hour
 
 // SourceHealth is the running record for one source instance. Every search
@@ -34,16 +35,11 @@ type SourceHealth struct {
 	AvgLatencyMS        int    `json:"avgLatencyMs,omitempty"`
 }
 
-// cooling reports whether the source is currently parked out of the fan-out.
+// cooling always reports false: a source is never auto-parked out of the
+// fan-out. Health records are kept purely as diagnostics so the UI can show
+// the last error and offer an explicit disable/delete/enable action.
 func (h SourceHealth) cooling(now time.Time) bool {
-	if h.ConsecutiveFailures < healthFailureThreshold || h.LastFailAt == "" {
-		return false
-	}
-	failedAt, err := time.Parse(time.RFC3339, h.LastFailAt)
-	if err != nil {
-		return false
-	}
-	return now.Sub(failedAt) < healthCooldown
+	return false
 }
 
 var (

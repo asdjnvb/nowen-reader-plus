@@ -16,27 +16,30 @@ func useTempHealth(t *testing.T) {
 	})
 }
 
-func TestParkedAfterConsecutiveRealFailures(t *testing.T) {
+// 按用户要求：连续失败不再把书源踢出搜索（不自动暂停）。健康记录仍照常累计，
+// 仅作为诊断信息供前端按错误类型做「停用/删除/启用」决策。
+func TestFailuresNeverParkSource(t *testing.T) {
 	useTempHealth(t)
 	id := "instance-a"
 	for i := 0; i < healthFailureThreshold; i++ {
-		if ShouldSkipSource(id) {
-			t.Fatalf("parked after %d failures, threshold is %d", i, healthFailureThreshold)
-		}
 		RecordSourceResult(id, false, 10*time.Millisecond, errors.New("dial tcp: connection refused"))
-	}
-	if !ShouldSkipSource(id) {
-		t.Fatal("three real failures in a row should park the source")
-	}
-	// A single good answer brings it straight back.
-	RecordSourceResult(id, true, 120*time.Millisecond, nil)
-	if ShouldSkipSource(id) {
-		t.Fatal("a successful request must un-park the source")
+		if ShouldSkipSource(id) {
+			t.Fatalf("source was parked after %d failures; auto-park must stay disabled", i+1)
+		}
 	}
 	record, ok := HealthOf(id)
 	if !ok {
 		t.Fatal("health record missing")
 	}
+	if record.ConsecutiveFailures != healthFailureThreshold {
+		t.Fatalf("consecutive failures = %d, want %d", record.ConsecutiveFailures, healthFailureThreshold)
+	}
+	// 一次成功后计数归零，记录功能保持正常。
+	RecordSourceResult(id, true, 120*time.Millisecond, nil)
+	if ShouldSkipSource(id) {
+		t.Fatal("a source must never be parked")
+	}
+	record, _ = HealthOf(id)
 	if record.ConsecutiveFailures != 0 {
 		t.Fatalf("consecutive failures = %d, want 0", record.ConsecutiveFailures)
 	}
@@ -87,12 +90,12 @@ func TestResetSourceHealth(t *testing.T) {
 	for i := 0; i < healthFailureThreshold; i++ {
 		RecordSourceResult(id, false, time.Second, errors.New("timeout"))
 	}
-	if !ShouldSkipSource(id) {
-		t.Fatal("precondition failed")
+	if _, ok := HealthOf(id); !ok {
+		t.Fatal("precondition: health record missing")
 	}
 	ResetSourceHealth(id)
-	if ShouldSkipSource(id) {
-		t.Fatal("reset must put the source back into the fan-out")
+	if _, ok := HealthOf(id); ok {
+		t.Fatal("reset must clear the health record")
 	}
 }
 

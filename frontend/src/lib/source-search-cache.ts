@@ -1,17 +1,13 @@
 import type { SourceBookGroup, SourceSearchFailure } from "@/api/sources";
 
 /**
- * Aggregated search results are cached in the browser so that refreshing the
- * page or navigating back from a book detail still shows what the user just
- * searched, instead of clearing the list and re-querying every site.
+ * 最近一次搜索结果只放在模块内存里（不落 localStorage / sessionStorage）：
  *
- * The snapshot is only a view cache: it lives for a short while, and pressing
- * "搜索" or "刷新结果" always goes to the network.
+ * - 切换页面（搜索页 ↔ 发现页、进书详情再返回、切到别的导航页）时组件会
+ *   重新挂载，但 JS 模块不重新加载，内存快照仍在，结果原地恢复；
+ * - 刷新页面 / 关闭标签会重新加载 JS，内存快照清空，搜索结果随之清空；
+ * - 流式搜索每返回一组就即时保存，所以中途切走也不会丢掉已看到的结果。
  */
-const PREFIX = "nowen.online.searchSnapshot.v1.";
-export const SEARCH_SNAPSHOT_TTL_MS = 30 * 60 * 1000;
-const MAX_SNAPSHOTS = 6;
-
 export interface SearchSnapshot {
   query: string;
   page: number;
@@ -22,88 +18,41 @@ export interface SearchSnapshot {
   at: number;
 }
 
-function keyOf(query: string, page: number, group: string): string {
-  return `${PREFIX}${query.trim()}|${page}|${group}`;
-}
+let lastSnapshot: SearchSnapshot | null = null;
 
-function isSnapshot(value: unknown): value is SearchSnapshot {
-  if (!value || typeof value !== "object") return false;
-  const candidate = value as Partial<SearchSnapshot>;
-  return (
-    typeof candidate.query === "string" &&
-    typeof candidate.page === "number" &&
-    typeof candidate.at === "number" &&
-    Array.isArray(candidate.groups)
-  );
-}
-
-function prune(): void {
-  if (typeof window === "undefined") return;
-  try {
-    const entries: { key: string; at: number }[] = [];
-    for (let i = 0; i < window.localStorage.length; i += 1) {
-      const key = window.localStorage.key(i);
-      if (!key || !key.startsWith(PREFIX)) continue;
-      try {
-        const parsed = JSON.parse(window.localStorage.getItem(key) || "null") as unknown;
-        if (!isSnapshot(parsed) || Date.now() - parsed.at > SEARCH_SNAPSHOT_TTL_MS) {
-          window.localStorage.removeItem(key);
-          continue;
-        }
-        entries.push({ key, at: parsed.at });
-      } catch {
-        window.localStorage.removeItem(key);
-      }
-    }
-    entries.sort((left, right) => right.at - left.at);
-    entries.slice(MAX_SNAPSHOTS).forEach((entry) => window.localStorage.removeItem(entry.key));
-  } catch {
-    // A full or disabled storage only costs the cache, never the search.
-  }
-}
-
-/** Read a still-fresh snapshot for one query/page/group combination. */
-export function loadSearchSnapshot(query: string, page: number, group = ""): SearchSnapshot | null {
-  if (typeof window === "undefined" || !query.trim()) return null;
-  try {
-    const raw = window.localStorage.getItem(keyOf(query, page, group));
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as unknown;
-    if (!isSnapshot(parsed)) return null;
-    if (Date.now() - parsed.at > SEARCH_SNAPSHOT_TTL_MS) {
-      window.localStorage.removeItem(keyOf(query, page, group));
-      return null;
-    }
-    return parsed;
-  } catch {
-    return null;
-  }
-}
-
-/** Store one finished result set. Failures are kept so the hint survives too. */
-export function saveSearchSnapshot(snapshot: Omit<SearchSnapshot, "at">): void {
+/** 保存最近一次搜索结果，供页面切换后恢复；只有真正发起搜索才会覆盖。 */
+export function saveLastSnapshot(snapshot: Omit<SearchSnapshot, "at">): void {
   if (typeof window === "undefined" || !snapshot.query.trim()) return;
-  try {
-    const payload: SearchSnapshot = { ...snapshot, at: Date.now() };
-    window.localStorage.setItem(keyOf(snapshot.query, snapshot.page, snapshot.group), JSON.stringify(payload));
-    prune();
-  } catch {
-    // Quota errors are expected with many large result sets; drop the oldest.
-    prune();
-  }
+  lastSnapshot = { ...snapshot, at: Date.now() };
 }
 
-/** Drop every stored snapshot (used when the user asks for fresh results). */
-export function clearSearchSnapshots(): void {
-  if (typeof window === "undefined") return;
+/** 读取最近一次搜索结果。刷新页面后模块重新加载，这里返回 null。 */
+export function loadLastSnapshot(): SearchSnapshot | null {
+  if (typeof window === "undefined") return null;
+  return lastSnapshot;
+}
+
+/** 清除最近一次搜索结果。 */
+export function clearLastSnapshot(): void {
+  lastSnapshot = null;
+}
+
+// ---------------------------------------------------------------------------
+// 首次加载标记
+//
+// sessionStorage 在刷新后仍在、关标签才消失。用它区分「首次带 q 打开」（深链，
+// 需要自动搜索）和「刷新」（内存快照已清，此时即使 URL 带 q 也保持空列表）。
+// ---------------------------------------------------------------------------
+const BOOT_KEY = "nowen.online.searchBooted";
+
+/** 返回本次标签页是否首次加载搜索页，并打上标记。 */
+export function consumeFirstBoot(): boolean {
+  if (typeof window === "undefined") return false;
   try {
-    const keys: string[] = [];
-    for (let i = 0; i < window.localStorage.length; i += 1) {
-      const key = window.localStorage.key(i);
-      if (key && key.startsWith(PREFIX)) keys.push(key);
-    }
-    keys.forEach((key) => window.localStorage.removeItem(key));
+    const first = !window.sessionStorage.getItem(BOOT_KEY);
+    window.sessionStorage.setItem(BOOT_KEY, "1");
+    return first;
   } catch {
-    // Ignore: an unreadable storage has nothing worth clearing.
+    return false;
   }
 }

@@ -14,6 +14,31 @@ import (
 	"github.com/nowen-reader/nowen-reader/internal/netproxy"
 )
 
+// cookieContextKey carries the current source instance id through the request
+// context so FetchDetailed can attach the source's persisted cookie jar and
+// handle a 403 + Set-Cookie challenge. Only sources with cookieStore enabled
+// set these values; everyone else keeps the plain, cookie-free behaviour.
+type cookieContextKey struct{}
+
+type cookieContextValue struct {
+	sourceID string
+	enabled  bool
+}
+
+// WithCookieContext marks a request as belonging to one source and whether
+// that source opted into persistent cookie storage.
+func WithCookieContext(ctx context.Context, sourceID string, enabled bool) context.Context {
+	return context.WithValue(ctx, cookieContextKey{}, cookieContextValue{sourceID: sourceID, enabled: enabled})
+}
+
+func cookieContext(ctx context.Context) cookieContextValue {
+	if ctx == nil {
+		return cookieContextValue{}
+	}
+	value, _ := ctx.Value(cookieContextKey{}).(cookieContextValue)
+	return value
+}
+
 const (
 	DefaultMaxPageBytes  = 8 << 20
 	DefaultMaxImageBytes = 16 << 20
@@ -150,38 +175,79 @@ func FetchDetailed(ctx context.Context, rawURL, referer string, maxBytes int64, 
 			return checkPublicHost(req.URL.String(), netproxy.UsesProxy(netproxy.ScopeSource, req.URL.Hostname()))
 		},
 	}
-	method := http.MethodGet
-	var body io.Reader
-	if strings.EqualFold(strings.TrimSpace(opts.Method), http.MethodPost) {
-		method = http.MethodPost
-		body = strings.NewReader(opts.Body)
+
+	cc := cookieContext(ctx)
+	useCookies := cc.enabled && cc.sourceID != ""
+	host := hostOf(rawURL)
+
+	// doRequest builds a fresh request each attempt. A POST body is a
+	// strings.Reader that cannot be replayed, so the retry must recreate it.
+	doRequest := func() (*http.Response, error) {
+		method := http.MethodGet
+		var body io.Reader
+		if strings.EqualFold(strings.TrimSpace(opts.Method), http.MethodPost) {
+			method = http.MethodPost
+			body = strings.NewReader(opts.Body)
+		}
+		req, err := http.NewRequestWithContext(ctx, method, rawURL, body)
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("User-Agent", "NowenReader/1.0 (+source adapter)")
+		if referer != "" {
+			req.Header.Set("Referer", referer)
+		}
+		for name, value := range headers {
+			if strings.TrimSpace(name) == "" {
+				continue
+			}
+			req.Header.Set(name, value)
+		}
+		for name, value := range opts.Headers {
+			if strings.TrimSpace(name) == "" {
+				continue
+			}
+			req.Header.Set(name, value)
+		}
+		if method == http.MethodPost && req.Header.Get("Content-Type") == "" {
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		}
+		// Attach the source's persisted cookie jar unless the request already
+		// carries an explicit Cookie header (rules may set one deliberately).
+		if useCookies && req.Header.Get("Cookie") == "" {
+			if cookie := cookieHeaderFor(cc.sourceID, host); cookie != "" {
+				req.Header.Set("Cookie", cookie)
+			}
+		}
+		return client.Do(req)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, rawURL, body)
+
+	resp, err := doRequest()
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("User-Agent", "NowenReader/1.0 (+source adapter)")
-	if referer != "" {
-		req.Header.Set("Referer", referer)
-	}
-	for name, value := range headers {
-		if strings.TrimSpace(name) == "" {
-			continue
+
+	// Opted-in sources remember any Set-Cookie the site hands down, so a
+	// session cookie issued on a normal response is available on the next one.
+	var challengeCookies []*http.Cookie
+	if useCookies {
+		challengeCookies = resp.Cookies()
+		if len(challengeCookies) > 0 {
+			storeSetCookies(cc.sourceID, host, challengeCookies)
 		}
-		req.Header.Set(name, value)
 	}
-	for name, value := range opts.Headers {
-		if strings.TrimSpace(name) == "" {
-			continue
+
+	// 403 + Set-Cookie is the challenge some sites use for light rate control:
+	// the first request is refused and hands back a session cookie, presenting
+	// it restores access. Only opted-in sources retry, and only once, so a
+	// genuinely forbidden page cannot loop.
+	if useCookies && resp.StatusCode == http.StatusForbidden && len(challengeCookies) > 0 {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+		resp.Body.Close()
+		resp, err = doRequest()
+		if err != nil {
+			return nil, err
 		}
-		req.Header.Set(name, value)
-	}
-	if method == http.MethodPost && req.Header.Get("Content-Type") == "" {
-		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
