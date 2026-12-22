@@ -6,6 +6,7 @@ import '../../core/api.dart';
 import '../../core/download_service.dart';
 import '../../core/export_service.dart';
 import '../../core/haptics.dart';
+import '../../core/orientation.dart';
 import '../../core/session_scope.dart';
 import '../../core/theme.dart';
 import '../../widgets/cover.dart';
@@ -637,6 +638,15 @@ class _SeriesDetailPageState extends State<SeriesDetailPage> {
   Widget build(BuildContext context) {
     final c = context.colors;
     final detail = _detail;
+    // 卷网格列数随屏宽走：手机 3 列，平板横屏自动摊成更多列
+    final gridWidth = MediaQuery.sizeOf(context).width - 32;
+    final volCols = adaptiveColumns(
+      gridWidth,
+      minTileWidth: 112,
+      min: 3,
+      max: 8,
+    );
+    final volTileWidth = (gridWidth - (volCols - 1) * 10) / volCols;
 
     if (_loading && detail == null) {
       return Scaffold(
@@ -951,11 +961,10 @@ class _SeriesDetailPageState extends State<SeriesDetailPage> {
                   // 3 列网格：格子宽度随屏宽走，高度按 2:3 封面 + 两行文字算，
                   // 避免不同分辨率下文字被压掉。
                   gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                    crossAxisCount: 3,
+                    crossAxisCount: volCols,
                     crossAxisSpacing: 10,
                     mainAxisSpacing: 12,
-                    mainAxisExtent:
-                        (MediaQuery.sizeOf(context).width - 52) / 3 * 1.5 + 54,
+                    mainAxisExtent: volTileWidth * 1.5 + 54,
                   ),
                   delegate: SliverChildBuilderDelegate((context, index) {
                     final volume = volumes[index];

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/api.dart';
+import '../../core/app_config.dart';
 import '../../core/offline_library.dart';
 import '../../core/session_scope.dart';
 import '../../core/theme.dart';
@@ -16,7 +17,10 @@ class ConnectPage extends StatefulWidget {
 }
 
 class _ConnectPageState extends State<ConnectPage> {
-  final TextEditingController _urlController = TextEditingController();
+  final TextEditingController _hostController = TextEditingController();
+  final TextEditingController _portController = TextEditingController(
+    text: kDefaultServerPort,
+  );
   bool _prefilled = false;
   bool _busy = false;
   String? _error;
@@ -53,22 +57,32 @@ class _ConnectPageState extends State<ConnectPage> {
     // InheritedWidget 只能在 didChangeDependencies 之后读，initState 里读会抛异常
     if (!_prefilled) {
       _prefilled = true;
-      _urlController.text = SessionScope.of(context).config.baseUrl ?? '';
+      final parts = splitServerAddress(
+        SessionScope.of(context).config.baseUrl,
+      );
+      _hostController.text = parts.host;
+      _portController.text = parts.port;
     }
   }
 
   @override
   void dispose() {
-    _urlController.dispose();
+    _hostController.dispose();
+    _portController.dispose();
     super.dispose();
   }
 
   Future<void> _connect() async {
     FocusScope.of(context).unfocus();
     final session = SessionScope.of(context);
-    final raw = _urlController.text.trim();
-    if (raw.isEmpty) {
+    final host = _hostController.text.trim();
+    if (host.isEmpty) {
       setState(() => _error = '先填一个服务器地址');
+      return;
+    }
+    final raw = composeServerAddress(host, _portController.text);
+    if (raw == null) {
+      setState(() => _error = '地址或端口格式不对，端口应为 1–65535 的数字');
       return;
     }
 
@@ -105,22 +119,56 @@ class _ConnectPageState extends State<ConnectPage> {
             children: <Widget>[
               const BrandHeader(subtitle: '先连上你的书库服务器，之后所有内容都从它来。'),
               const SizedBox(height: 36),
-              const FieldLabel('服务器地址'),
-              TextField(
-                controller: _urlController,
-                keyboardType: TextInputType.url,
-                autocorrect: false,
-                enableSuggestions: false,
-                style: TextStyle(fontSize: 15, color: c.ink),
-                decoration: appInputDecoration(
-                  context,
-                  hint: '192.168.1.10:6681',
-                ),
-                onSubmitted: (_) => _connect(),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        const FieldLabel('服务器地址 / IP'),
+                        TextField(
+                          controller: _hostController,
+                          keyboardType: TextInputType.url,
+                          autocorrect: false,
+                          enableSuggestions: false,
+                          style: TextStyle(fontSize: 15, color: c.ink),
+                          decoration: appInputDecoration(
+                            context,
+                            hint: '192.168.1.10',
+                          ),
+                          onSubmitted: (_) => _connect(),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  SizedBox(
+                    width: 96,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        const FieldLabel('端口'),
+                        TextField(
+                          controller: _portController,
+                          keyboardType: TextInputType.number,
+                          autocorrect: false,
+                          enableSuggestions: false,
+                          style: TextStyle(fontSize: 15, color: c.ink),
+                          decoration: appInputDecoration(
+                            context,
+                            hint: kDefaultServerPort,
+                          ),
+                          onSubmitted: (_) => _connect(),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
               ),
               const SizedBox(height: 10),
               Text(
-                '局域网填 IP:端口；外网访问填你的域名或内网穿透地址。',
+                '局域网填 IP，端口默认 6681；外网访问填域名或内网穿透地址（https 可清空端口）。',
                 style: TextStyle(fontSize: 12, color: c.sub, height: 1.5),
               ),
               if (err != null) ...<Widget>[

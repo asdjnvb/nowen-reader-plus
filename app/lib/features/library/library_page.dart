@@ -650,19 +650,26 @@ class _LibraryPageState extends State<LibraryPage> {
     _toast('已删除阅读记录');
   }
 
-  Future<void> _fetch({required bool reset}) async {
+  Future<void> _fetch({
+    required bool reset,
+    bool silent = false,
+    int? upToPage,
+  }) async {
     final session = SessionScope.of(context);
     final seq = ++_seq;
     final targetPage = reset ? 1 : _page + 1;
+    final endPage = upToPage ?? targetPage;
 
-    setState(() {
-      if (reset) {
-        _loading = true;
-        _error = null;
-      } else {
-        _loadingMore = true;
-      }
-    });
+    if (!silent) {
+      setState(() {
+        if (reset) {
+          _loading = true;
+          _error = null;
+        } else {
+          _loadingMore = true;
+        }
+      });
+    }
 
     try {
       final api = session.api;
@@ -671,17 +678,31 @@ class _LibraryPageState extends State<LibraryPage> {
       final fetchFilter = _onlineMode
           ? _filter.copyWith(libraryIds: const <String>[])
           : _filter;
-      final result = await api.comics(
-        page: targetPage,
-        pageSize: 30,
-        filter: fetchFilter,
-        // 书架按系列折叠：同系列合成一条，点进去才是单卷
-        seriesView: !_onlineMode,
-        contentTypeOverride: _onlineMode ? 'online' : null,
-        directoryPath: _dirPath.isEmpty ? null : _dirPath,
-      );
       final headers = await api.cookieHeaders();
-      if (!mounted || seq != _seq) return;
+
+      // 静默刷新返回书架时，按已加载页数把 1..N 页重新拉一遍，
+      // 列表条数不变，滚动位置才不会被截断回顶部
+      final collected = <ComicBrief>[];
+      ComicPage? last;
+      var loadedPage = targetPage;
+      for (var p = targetPage; p <= endPage; p++) {
+        final r = await api.comics(
+          page: p,
+          pageSize: 30,
+          filter: fetchFilter,
+          // 书架按系列折叠：同系列合成一条，点进去才是单卷
+          seriesView: !_onlineMode,
+          contentTypeOverride: _onlineMode ? 'online' : null,
+          directoryPath: _dirPath.isEmpty ? null : _dirPath,
+        );
+        if (!mounted || seq != _seq) return;
+        last = r;
+        loadedPage = p;
+        collected.addAll(r.items);
+        if (!r.hasMore || r.items.isEmpty) break;
+      }
+      if (last == null) return;
+      final result = last;
 
       // 按 id 去重：翻页时后端数据有新增会导致同一条出现在两页
       final merged = <String, ComicBrief>{};
@@ -690,14 +711,14 @@ class _LibraryPageState extends State<LibraryPage> {
           merged[c.id] = c;
         }
       }
-      for (final c in result.items) {
+      for (final c in collected) {
         merged[c.id] = c;
       }
 
       setState(() {
         _items = merged.values.toList(growable: false);
         _total = result.total;
-        _page = targetPage;
+        _page = loadedPage;
         _hasMore = result.hasMore && result.items.isNotEmpty;
         _headers = headers;
         _loading = false;
@@ -711,6 +732,8 @@ class _LibraryPageState extends State<LibraryPage> {
         session.handleUnauthorized();
         return;
       }
+      // 静默刷新失败就保持原列表，别把已展示的书换成错误页
+      if (silent) return;
       setState(() {
         _error = e.message;
         _loading = false;
@@ -718,6 +741,7 @@ class _LibraryPageState extends State<LibraryPage> {
       });
     } catch (e) {
       if (!mounted || seq != _seq) return;
+      if (silent) return;
       setState(() {
         _error = '加载失败：$e';
         _loading = false;
@@ -824,9 +848,13 @@ class _LibraryPageState extends State<LibraryPage> {
     if (_onlyKindFilter) _loadContinue();
   }
 
-  /// 从详情页返回后，进度和收藏可能变了，静默对一次
+  /// 从详情页返回后，进度和收藏可能变了，静默对一次。
+  /// 不能整页 reset：那会清空列表、掉回第一页、滚动位置被截到顶部。
+  /// 静默刷新不会卸载列表，ScrollPosition 自己保留偏移，不要再手动 jumpTo：
+  /// 原先挂在网络请求之后的跳转会把你滑动后的位置拽回原处。
   Future<void> _onResume() async {
-    await _fetch(reset: true);
+    final pages = _page < 1 ? 1 : _page;
+    await _fetch(reset: true, silent: true, upToPage: pages);
     await _loadContinue();
   }
 

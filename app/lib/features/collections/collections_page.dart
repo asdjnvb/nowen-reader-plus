@@ -193,9 +193,10 @@ class _CollectionsPageState extends State<CollectionsPage> {
             SliverPadding(
               padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
               sliver: SliverGrid(
-                // 2 列大卡：和系列页的 3 列小卡拉开区别，一眼能看出是另一种东西
-                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                  crossAxisCount: 2,
+                // 2 列大卡：和系列页的 3 列小卡拉开区别，一眼能看出是另一种东西。
+                // 平板横屏下按最大格宽自动摊成多列。
+                gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+                  maxCrossAxisExtent: 240,
                   mainAxisSpacing: 16,
                   crossAxisSpacing: 12,
                   childAspectRatio: 0.58,

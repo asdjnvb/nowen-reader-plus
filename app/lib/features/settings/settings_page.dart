@@ -367,9 +367,13 @@ class _SettingsPageState extends State<SettingsPage> {
           const SizedBox(width: 4),
         ],
       ),
-      body: ListView(
-        padding: const EdgeInsets.only(top: 2, bottom: 26),
-        children: <Widget>[
+      // 平板横屏时不把卡片拉满整屏，限宽居中更好读
+      body: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 760),
+          child: ListView(
+            padding: const EdgeInsets.only(top: 2, bottom: 26),
+            children: <Widget>[
           _profileCard(c, dark, user, config.baseUrl),
 
           // ── 我的阅读 ────────────────────────────────────────────
@@ -718,6 +722,8 @@ class _SettingsPageState extends State<SettingsPage> {
             ),
           ),
         ],
+          ),
+        ),
       ),
     );
   }

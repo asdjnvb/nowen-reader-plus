@@ -3,6 +3,7 @@ import 'dart:ui' show Color;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/compress_settings.dart';
+import '../../core/orientation.dart';
 
 export '../../core/compress_settings.dart' show ComicQuality;
 
@@ -194,9 +195,18 @@ class ComicSettings {
           (sp.getInt(_kPrecacheForward) ?? def.precacheForward).clamp(1, 10),
       volumePrecache:
           (sp.getInt(_kVolumePrecache) ?? def.volumePrecache).clamp(0, 10),
-      orientation: ComicOrientation.fromName(sp.getString(_kOrientation)),
+      orientation: _savedOrientation(sp.getString(_kOrientation)),
       volumeKeys: sp.getBool(_kVolumeKeys) ?? def.volumeKeys,
     );
+  }
+
+  /// 没保存过方向偏好时：平板默认「自动旋转」（方便横屏看跨页），手机仍默认竖屏
+  static ComicOrientation _savedOrientation(String? saved) {
+    if (saved != null &&
+        ComicOrientation.values.any((e) => e.name == saved)) {
+      return ComicOrientation.fromName(saved);
+    }
+    return isTabletDevice() ? ComicOrientation.auto : ComicOrientation.portrait;
   }
 
   Future<void> save() async {

@@ -324,7 +324,12 @@ class _StatsPageState extends State<StatsPage> {
       body: RefreshIndicator(
         onRefresh: _load,
         color: c.accent,
-        child: _buildBody(c),
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 820),
+            child: _buildBody(c),
+          ),
+        ),
       ),
     );
   }

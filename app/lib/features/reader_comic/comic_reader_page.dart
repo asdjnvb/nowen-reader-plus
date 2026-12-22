@@ -8,6 +8,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/api.dart';
 import '../../core/offline_library.dart';
+import '../../core/orientation.dart';
 import '../../core/progress_sync.dart';
 import '../../core/haptics.dart';
 import '../../core/session_scope.dart';
@@ -409,17 +410,13 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
     _stripCtrl.dispose();
     _focus.dispose();
     _keyChannel.setMethodCallHandler(null);
-    // 退出阅读器：交还音量键，并把屏幕方向锁回全局竖屏
+    // 退出阅读器：交还音量键，屏幕方向恢复 App 默认策略（手机竖屏 / 平板可横竖）
     unawaited(() async {
       try {
         await _keyChannel.invokeMethod<void>('setCapture', false);
       } catch (_) {}
     }());
-    unawaited(
-      SystemChrome.setPreferredOrientations(<DeviceOrientation>[
-        DeviceOrientation.portraitUp,
-      ]),
-    );
+    unawaited(applyAppOrientations());
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     super.dispose();
   }

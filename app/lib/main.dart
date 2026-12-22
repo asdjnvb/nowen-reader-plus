@@ -2,12 +2,12 @@ import 'dart:async';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import 'app.dart';
 import 'core/app_config.dart';
 import 'core/app_log.dart';
 import 'core/notice_center.dart';
+import 'core/orientation.dart';
 import 'core/progress_sync.dart';
 import 'core/ui_prefs.dart';
 
@@ -26,9 +26,7 @@ Future<void> main() async {
         logError('Platform', error, stack);
         return false;
       };
-      await SystemChrome.setPreferredOrientations(<DeviceOrientation>[
-        DeviceOrientation.portraitUp,
-      ]);
+      await applyAppOrientations();
       final config = await AppConfig.load();
       await UiPrefs.load();
       await NoticeCenter.load();

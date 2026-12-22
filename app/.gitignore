@@ -47,12 +47,8 @@ app.*.map.json
 # Widget Preview related
 .widget_preview/
 
-# ===== 提交到本仓库时的额外排除 =====
-# 本地产出：APK / AAB / 调试截图 / 构建日志
+# Local build artifacts & temp
 *.apk
-*.aab
-/*.png
+.tmp/
 .shots/
-/.tmp/
-pubadd.log
-build-emu*.log
+pubspec.lock

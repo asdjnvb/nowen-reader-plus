@@ -24,4 +24,22 @@ void main() {
     expect(normalizeBaseUrl('https://x.com/nowen/'), 'https://x.com/nowen');
     expect(normalizeBaseUrl('  '), isNull);
   });
+
+  test('地址与端口拆合', () {
+    expect(splitServerAddress(null), (host: '', port: '6681'));
+    expect(
+      splitServerAddress('http://192.168.1.10:6681'),
+      (host: 'http://192.168.1.10', port: '6681'),
+    );
+    expect(
+      splitServerAddress('https://x.com/nowen'),
+      (host: 'https://x.com/nowen', port: ''),
+    );
+    expect(composeServerAddress('192.168.1.10', '6681'), 'http://192.168.1.10:6681');
+    expect(composeServerAddress('https://x.com', ''), 'https://x.com');
+    expect(composeServerAddress('192.168.1.10:99', '6681'), 'http://192.168.1.10:6681');
+    expect(composeServerAddress('', '6681'), isNull);
+    expect(composeServerAddress('192.168.1.10', 'abc'), isNull);
+    expect(composeServerAddress('192.168.1.10', '70000'), isNull);
+  });
 }

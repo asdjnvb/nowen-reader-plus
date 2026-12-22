@@ -148,6 +148,51 @@ String? normalizeBaseUrl(String raw) {
   return '$scheme://${uri.host}$port$path';
 }
 
+/// 默认端口：服务端默认监听 6681
+const String kDefaultServerPort = '6681';
+
+/// 已保存的根地址 → 拆成「地址」「端口」两个输入框的值
+({String host, String port}) splitServerAddress(String? baseUrl) {
+  final raw = (baseUrl ?? '').trim();
+  if (raw.isEmpty) return (host: '', port: kDefaultServerPort);
+  final keepScheme = raw.contains('://');
+  final uri = Uri.tryParse(keepScheme ? raw : 'http://$raw');
+  if (uri == null || uri.host.isEmpty) {
+    return (host: raw, port: kDefaultServerPort);
+  }
+  var path = uri.path;
+  while (path.endsWith('/')) {
+    path = path.substring(0, path.length - 1);
+  }
+  final host = keepScheme
+      ? '${uri.scheme}://${uri.host}$path'
+      : '${uri.host}$path';
+  final port = uri.hasPort ? '${uri.port}' : '';
+  return (host: host, port: port);
+}
+
+/// 「地址」+「端口」两个输入框 → 完整根地址；无法解析返回 null。
+/// 端口留空表示不带端口；地址里若误粘贴了 `host:port`，以端口输入框为准。
+String? composeServerAddress(String hostInput, String portInput) {
+  var host = hostInput.trim();
+  if (host.isEmpty) return null;
+  final portText = portInput.trim();
+  if (portText.isNotEmpty) {
+    final p = int.tryParse(portText);
+    if (p == null || p < 1 || p > 65535) return null;
+  }
+  if (!host.contains('://')) host = 'http://$host';
+  final uri = Uri.tryParse(host);
+  if (uri == null || uri.host.isEmpty) return null;
+  final scheme = uri.scheme == 'https' ? 'https' : 'http';
+  var path = uri.path;
+  while (path.endsWith('/')) {
+    path = path.substring(0, path.length - 1);
+  }
+  final port = portText.isEmpty ? '' : ':$portText';
+  return '$scheme://${uri.host}$port$path';
+}
+
 /// 0 = 跟随系统，1 = 浅色，2 = 深色（对应 ThemeMode 的声明顺序）
 ThemeMode _parseThemeMode(int? raw) => switch (raw) {
   1 => ThemeMode.light,

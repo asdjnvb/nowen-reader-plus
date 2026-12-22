@@ -151,7 +151,11 @@ class _HomeShellState extends State<HomeShell> {
           top: false,
           child: SizedBox(
             height: 52,
-            child: Row(
+            // 平板横屏下底栏不拉满整条屏宽，居中限宽
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 560),
+                child: Row(
               children: <Widget>[
                 _Tab(
                   icon: Icons.home_outlined,
@@ -186,6 +190,8 @@ class _HomeShellState extends State<HomeShell> {
                   colors: c,
                 ),
               ],
+            ),
+              ),
             ),
           ),
         ),

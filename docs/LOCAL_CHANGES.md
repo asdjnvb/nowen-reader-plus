@@ -957,3 +957,9 @@ ca36706 feat: 在线书源、元数据点击跳转、刮削增强与系列信息
 - **需求**：书架顶部「目录分类」大封面预览区默认太高，希望调小或默认折叠。
 - **实现**：`frontend/src/app/books/page.tsx` 新增 `directoryPreviewOpen` 状态（默认 `false`，折叠），展开/收起选择写入 `localStorage` 的 `booksDirectoryPreviewOpen`（`"1"` 展开）；标题行右侧新增「展开/收起」按钮（`aria-expanded`、`aria-controls="books-directory-preview"`，`ChevronDown/ChevronUp` 图标）；折叠时只隐藏封面网格，目录面包屑、返回上级/全部作品、分类数量、「查看全部 N 个分类」弹窗入口保持可见，并显示「已折叠，点「展开」查看封面」提示。原有弹窗 `DirectoryCategoryDialog` 与目录筛选逻辑不变。
 - **验证**：`npx tsc --noEmit`、`npm run build:all` 通过；构建块 `page-WfYUCZFZ.js`（含 `booksDirectoryPreviewOpen`）；本机 5080 重启后 `/api/health` 200、新构建块 `/assets/page-WfYUCZFZ.js` 200（备份 `backup/nowen-server-20261223-before-dirfold.exe`）。未提交 Git / 未同步 NAS/GitHub。
+
+## 48. App v1.0.22 源码同步与本项目同步记录（2026-12-23）
+
+- **Web/NAS 同步**：`a449d2a feat(web): 书架打开漫画返回定位、目录分类预览默认折叠`（第 46~47 节）已推送 `private/nowen-reader-plus`；NAS 交叉编译静态二进制 `41,676,960` 字节（SHA-256 `e0e98c75…cdca`），旧文件备份为 `backup/nowen-reader-20261223-shelfold`，替换后重启容器，启动日志 `Version: nas, Commit: a449d2a`，6681 端口正常。
+- **App 同步**：从 `D:/nowen/nowen-reader-app` 同步 18 个修改文件 + 新增 `app/lib/core/orientation.dart` 至主仓库 `app/`，版本 `v1.0.22`（pubspec `1.0.0+23`）。主要变化：服务器连接页地址与端口拆分为两个输入框（默认端口 6681）、屏幕方向设置 `orientation.dart`、平板横屏底栏/设置页限宽居中、多项页面适配与阅读体验优化；测试新增「地址与端口拆合」。
+- **验证**：`flutter test --no-pub` 29 项全部通过；APK `NowenReader-PRO-v1.0.22.apk`（25,062,938 字节）已在本机构建。

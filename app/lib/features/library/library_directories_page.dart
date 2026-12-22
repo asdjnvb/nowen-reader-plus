@@ -248,8 +248,8 @@ class _LibraryDirectoriesPageState extends State<LibraryDirectoriesPage> {
             shrinkWrap: true,
             physics: const NeverScrollableScrollPhysics(),
             padding: EdgeInsets.zero,
-            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-              crossAxisCount: 2,
+            gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+              maxCrossAxisExtent: 220,
               mainAxisSpacing: 10,
               crossAxisSpacing: 10,
               mainAxisExtent: 74,

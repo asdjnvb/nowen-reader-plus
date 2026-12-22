@@ -330,8 +330,8 @@ class _DiscoverPageState extends State<DiscoverPage> {
                 else
                   SliverGrid(
                     gridDelegate:
-                        const SliverGridDelegateWithFixedCrossAxisCount(
-                          crossAxisCount: 3,
+                        const SliverGridDelegateWithMaxCrossAxisExtent(
+                          maxCrossAxisExtent: 130,
                           crossAxisSpacing: 10,
                           mainAxisSpacing: 14,
                           childAspectRatio: 0.62,

@@ -330,13 +330,16 @@ class AppearancePage extends StatelessWidget {
       );
 
   Widget _accentGrid(AppConfig config, String current, AppColors c) =>
-      GridView.count(
+      GridView(
         shrinkWrap: true,
         physics: const NeverScrollableScrollPhysics(),
-        crossAxisCount: 3,
-        mainAxisSpacing: 9,
-        crossAxisSpacing: 9,
-        childAspectRatio: 1.62,
+        // 3 列起，宽屏（平板横屏）自动多列
+        gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+          maxCrossAxisExtent: 150,
+          mainAxisSpacing: 9,
+          crossAxisSpacing: 9,
+          childAspectRatio: 1.62,
+        ),
         children: <Widget>[
           for (final p in accentPalettes)
             GestureDetector(
