@@ -924,7 +924,7 @@ ca36706 feat: 在线书源、元数据点击跳转、刮削增强与系列信息
 - **页面**：`frontend/src/app/comic/[id]/page.tsx` 的「原作」输入框右侧新增选择按钮（`aria-label="从已有原作选择"`）；进入元数据编辑时静默请求 `GET /api/publishers`，失败忽略不影响编辑；仍可手输新建，保存逻辑未改。
 
 - **验证**：`npx tsc --noEmit`、`npm run build:all` 通过；构建产物 `page-BZaT4bE9.js` 含「选择原作」与实时联想；带登录会话请求 `/api/publishers` 返回 75 条原作及引用数；本机 5080 重启后 health 200，新前端块 `page-BZaT4bE9.js`、`page-CU-hT2Pj.js` 均 200。
-- **部署**：仅本机 5080；未提交 Git / 未同步 NAS/GitHub。
+- **部署**：本机 5080 已重启生效；Git/NAS/GitHub 同步见第 45 节。
 
 ## 44. 元数据编辑「原作」输入实时联想下拉（2026-12-23）
 
@@ -932,3 +932,12 @@ ca36706 feat: 在线书源、元数据点击跳转、刮削增强与系列信息
 - **实现**：`frontend/src/app/comic/[id]/page.tsx` 基于 `publisherOptions` 做大小写不敏感的包含匹配，引用数降序（同数量按名称）排序，最多 8 项；输入框 `role="combobox"` + 下拉 `role="listbox"`，支持 ArrowDown/ArrowUp 高亮、Enter 选中、Escape 关闭；鼠标悬停高亮、点击回填；无匹配时提示「保存时将按新原作写入」；`onBlur` 延迟 120ms 关闭以兼容点击。
 - **兼容**：仍可手输新建，保存逻辑未改；`startEditMetadata` 时重置下拉状态；选择弹层（第 43 节）保留。
 - **验证**：`npx tsc --noEmit`、`npm run build:all` 通过；本机 5080 health 200。
+
+## 45. Git 提交、GitHub/NAS 同步与 App v1.0.18 发布（2026-12-23）
+
+- **Web 提交**：`774ca98 feat(web): 关于页清理与 GitHub 地址替换、元数据原作选择器与实时联想`（第 42~44 节）。
+- **App 同步**：`f0c67e0 feat(app): 同步安卓客户端最新源码至 v1.0.18`，把 `D:/nowen/nowen-reader-app` 源码同步到 `app/`（42 个文件，+3713/-418）：版本号改为 `v主.次.build`、检查更新、设置备份与恢复、诊断日志、触觉反馈、书签管理、音量键翻页、屏幕方向、原作选择弹层、系列/合集分类标签、快捷方式与 `nowen://` 深链、下载通知、空状态优化与新增 3 个测试文件；不包含构建产物/备份/截图。
+- **验证**：App `flutter test --no-pub` 28 项全部通过。
+- **GitHub**：两个提交已推送到 `private/nowen-reader-plus`；新建 Release `app-1.0.18`（`https://github.com/asdjnvb/nowen-reader-plus/releases/tag/app-1.0.18`），附件 `NowenReader-PRO-v1.0.18.apk`（24,997,402 字节，SHA-256 `1a8c835d…12e5c8`）和 `SHA256SUMS.txt`；确认 latest Release 指向该版本、APK 可下载（206）。
+- **NAS**：交叉编译 `linux/amd64` 静态二进制（41,672,864 字节，SHA-256 `337cdc85…a7866`），远端校验一致；旧文件备份为 `backup/nowen-reader-20261223-web`。替换 `/volume1/docker/nowen-reader-pro/nowen-reader` 后重启容器。
+- **验证**：容器 `RUNNING`，端口 `6681 → 3000` 正常；启动日志显示 `Version: nas, Commit: f0c67e0`、`Server started on http://localhost:3000/`；新前端块 `page-BZaT4bE9.js`（含「选择原作」与 GitHub 地址）已嵌入二进制。
