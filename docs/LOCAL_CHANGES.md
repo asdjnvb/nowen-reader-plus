@@ -910,3 +910,25 @@ ca36706 feat: 在线书源、元数据点击跳转、刮削增强与系列信息
 - **NAS**：重新构建 `linux/amd64` 静态二进制（41,672,864 字节，SHA-256 `08193a68…ce675`），与本地构建校验和一致；旧文件备份为 `backup/nowen-reader-20261220-browseropen` 及 `backup/nowen-reader`。替换 `/volume1/docker/nowen-reader-pro/nowen-reader` 后重启容器。
 - **验证**：容器 RUNNING，端口 `6681 → 3000` 正常；启动日志显示 `Version: nas, Commit: e07139a`，`Server started on http://localhost:3000/`。新前端块 `SourceManagementPanel-C6jqJdi6.js` 已嵌入二进制。
 
+## 42. 设置→关于页清理与 GitHub 链接替换（2026-12-23）
+
+- **需求**：删除设置→关于里的原作者内容（Nowen 开源实验室/公众号、更新日志、意见与 Bug 反馈、QQ 群、支持作者赞赏）及页脚 `Made with ❤️ by Nowen`，GitHub 按钮改为用户仓库。
+- **前端**：`frontend/src/app/settings/page.tsx` 的 `AboutPanel` 移除上述卡片、二维码资源、联系方式、赞助状态与 footer；保留版本信息卡、技术栈、本地 API Docs；GitHub 按钮指向 `https://github.com/asdjnvb/nowen-reader-plus`；清理不再使用的 `Heart`/`ChevronDown`/`Mail` 导入。
+- **未改**：README/NOTICE 中按派生声明要求保留的上游署名链接；其他设置子页未动。
+- **验证**：`npx tsc --noEmit`、`npm run build:all` 通过；构建产物不再包含 `cropflre/nowen-reader`、`Made with`、`nowenlab@qq.com`、`nowen-note`；本机 5080 health 200。
+
+## 43. 元数据编辑「原作」选择器同步到 Web（2026-12-23）
+
+- **背景**：App 元数据编辑页（`metadata_edit_page.dart`）已有「原作」单选选择器，本次同步到 Web 漫画详情页的元数据编辑。
+- **组件**：新增 `frontend/src/components/PublisherPickerDialog.tsx`，基于 `ModalDialog`：顶部搜索框；已有原作按引用数降序（同数量按名称）排序并截断前 80 项，超出提示继续输入缩小范围；点一项回填并关闭；空态区分「还没有已有原作」与「没有匹配……」。
+- **页面**：`frontend/src/app/comic/[id]/page.tsx` 的「原作」输入框右侧新增选择按钮（`aria-label="从已有原作选择"`）；进入元数据编辑时静默请求 `GET /api/publishers`，失败忽略不影响编辑；仍可手输新建，保存逻辑未改。
+
+- **验证**：`npx tsc --noEmit`、`npm run build:all` 通过；构建产物 `page-BZaT4bE9.js` 含「选择原作」与实时联想；带登录会话请求 `/api/publishers` 返回 75 条原作及引用数；本机 5080 重启后 health 200，新前端块 `page-BZaT4bE9.js`、`page-CU-hT2Pj.js` 均 200。
+- **部署**：仅本机 5080；未提交 Git / 未同步 NAS/GitHub。
+
+## 44. 元数据编辑「原作」输入实时联想下拉（2026-12-23）
+
+- **需求**：在「原作」输入框输入时实时显示联想候选下拉。
+- **实现**：`frontend/src/app/comic/[id]/page.tsx` 基于 `publisherOptions` 做大小写不敏感的包含匹配，引用数降序（同数量按名称）排序，最多 8 项；输入框 `role="combobox"` + 下拉 `role="listbox"`，支持 ArrowDown/ArrowUp 高亮、Enter 选中、Escape 关闭；鼠标悬停高亮、点击回填；无匹配时提示「保存时将按新原作写入」；`onBlur` 延迟 120ms 关闭以兼容点击。
+- **兼容**：仍可手输新建，保存逻辑未改；`startEditMetadata` 时重置下拉状态；选择弹层（第 43 节）保留。
+- **验证**：`npx tsc --noEmit`、`npm run build:all` 通过；本机 5080 health 200。

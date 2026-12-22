@@ -59,6 +59,7 @@ import ForbiddenPage from "@/components/ForbiddenPage";
 import OnlineImportDialog from "@/components/OnlineImportDialog";
 import ComicShareDialog from "@/components/ComicShareDialog";
 import ModalDialog from "@/components/ModalDialog";
+import PublisherPickerDialog, { type PublisherOption } from "@/components/PublisherPickerDialog";
 import { fetchAccessibleLibraries, type Library as ApiLibrary } from "@/api/libraries";
 import { useToast } from "@/components/Toast";
 import { MetadataScrapePanel } from "@/components/MetadataScrapePanel";
@@ -437,6 +438,27 @@ export default function ComicDetailPage() {
   // 元数据编辑表单里的「文件名」（文件漫画只编辑主体名、扩展名固定；图片文件夹漫画编辑整个文件夹名）
   const [metaFileName, setMetaFileName] = useState("");
 
+  // 元数据编辑里的「原作」选择器：列表仅作辅助，接口失败不影响编辑与保存
+  const [publisherOptions, setPublisherOptions] = useState<PublisherOption[]>([]);
+  const [publisherOptionsLoading, setPublisherOptionsLoading] = useState(false);
+  const [publisherPickerOpen, setPublisherPickerOpen] = useState(false);
+  const [publisherSuggestOpen, setPublisherSuggestOpen] = useState(false);
+  const [publisherSuggestIndex, setPublisherSuggestIndex] = useState(-1);
+
+  // 输入「原作」时实时联想：按包含匹配，引用数多的在前，最多 8 项
+  const publisherQuery = (metaForm.publisher || "").trim();
+  const publisherSuggestions = useMemo(() => {
+    const q = publisherQuery.toLowerCase();
+    if (!q) return [];
+    return publisherOptions
+      .filter((item) => item.name.toLowerCase().includes(q) && item.name !== publisherQuery)
+      .sort((a, b) => {
+        const byCount = b.count - a.count;
+        return byCount !== 0 ? byCount : a.name.localeCompare(b.name, "zh-CN");
+      })
+      .slice(0, 8);
+  }, [publisherOptions, publisherQuery]);
+
   // 转移书库弹窗
   const [moveLibraryOpen, setMoveLibraryOpen] = useState(false);
   const [moveLibraries, setMoveLibraries] = useState<ApiLibrary[]>([]);
@@ -496,9 +518,40 @@ export default function ComicDetailPage() {
       });
       setMetaFileName(splitComicFileName(comic.relativePath || comic.filename || "").stem);
       setGenreDraft("");
+      setPublisherSuggestOpen(false);
+      setPublisherSuggestIndex(-1);
       setEditingMetadata(true);
     }
   }, [comic]);
+
+  // 进入元数据编辑时静默拉取已有原作；列表仅作辅助，失败不影响编辑
+  useEffect(() => {
+    if (!editingMetadata) return;
+    let cancelled = false;
+    setPublisherOptionsLoading(true);
+    fetch(apiPath("/api/publishers"))
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (cancelled || !data) return;
+        const raw = (Array.isArray(data.publishers) ? data.publishers : []) as Array<{ name?: unknown; count?: unknown }>;
+        const list: PublisherOption[] = raw
+          .map((item) => ({
+            name: typeof item?.name === "string" ? item.name.trim() : "",
+            count: typeof item?.count === "number" ? item.count : 0,
+          }))
+          .filter((item: PublisherOption) => item.name.length > 0);
+        setPublisherOptions(list);
+      })
+      .catch(() => {
+        /* 辅助选择，失败忽略 */
+      })
+      .finally(() => {
+        if (!cancelled) setPublisherOptionsLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [editingMetadata]);
 
   // 把草稿里的类型（可一次多个，逗号分隔）并入已选列表并去重
   const commitGenreDraft = useCallback(
@@ -1561,7 +1614,106 @@ export default function ComicDetailPage() {
                     </div>
                     <div>
                       <label className="mb-1 block text-xs text-muted">{t.metadata?.publisher || "Publisher"}</label>
-                      <input type="text" value={metaForm.publisher || ""} onChange={(e) => setMetaForm({ ...metaForm, publisher: e.target.value })} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); handleSaveMetadata(); } }} className="w-full rounded-lg bg-background px-3 py-1.5 text-sm text-foreground outline-none ring-1 ring-border/60 focus:ring-accent/50" />
+                      <div className="flex items-center gap-1.5">
+                        <div className="relative min-w-0 flex-1">
+                          <input
+                            type="text"
+                            value={metaForm.publisher || ""}
+                            onChange={(e) => {
+                              setMetaForm({ ...metaForm, publisher: e.target.value });
+                              setPublisherSuggestOpen(true);
+                              setPublisherSuggestIndex(-1);
+                            }}
+                            onFocus={() => {
+                              if ((metaForm.publisher || "").trim()) setPublisherSuggestOpen(true);
+                            }}
+                            onBlur={() => {
+                              window.setTimeout(() => {
+                                setPublisherSuggestOpen(false);
+                                setPublisherSuggestIndex(-1);
+                              }, 120);
+                            }}
+                            onKeyDown={(e) => {
+                              if (e.key === "ArrowDown" && publisherSuggestOpen && publisherSuggestions.length > 0) {
+                                e.preventDefault();
+                                setPublisherSuggestIndex((idx) => (idx >= publisherSuggestions.length - 1 ? 0 : idx + 1));
+                              } else if (e.key === "ArrowUp" && publisherSuggestOpen && publisherSuggestions.length > 0) {
+                                e.preventDefault();
+                                setPublisherSuggestIndex((idx) => (idx <= 0 ? publisherSuggestions.length - 1 : idx - 1));
+                              } else if (e.key === "Escape" && publisherSuggestOpen) {
+                                e.preventDefault();
+                                setPublisherSuggestOpen(false);
+                                setPublisherSuggestIndex(-1);
+                              } else if (e.key === "Enter") {
+                                if (publisherSuggestOpen && publisherSuggestIndex >= 0 && publisherSuggestions[publisherSuggestIndex]) {
+                                  e.preventDefault();
+                                  setMetaForm({ ...metaForm, publisher: publisherSuggestions[publisherSuggestIndex].name });
+                                  setPublisherSuggestOpen(false);
+                                  setPublisherSuggestIndex(-1);
+                                  return;
+                                }
+                                e.preventDefault();
+                                handleSaveMetadata();
+                              }
+                            }}
+                            placeholder="手输或输入关键词联想已有原作"
+                            role="combobox"
+                            aria-expanded={publisherSuggestOpen}
+                            aria-controls="publisher-suggest-list"
+                            aria-autocomplete="list"
+                            aria-activedescendant={publisherSuggestIndex >= 0 ? `publisher-suggest-${publisherSuggestIndex}` : undefined}
+                            autoComplete="off"
+                            spellCheck={false}
+                            className="w-full rounded-lg bg-background px-3 py-1.5 text-sm text-foreground outline-none ring-1 ring-border/60 focus:ring-accent/50"
+                          />
+                          {publisherSuggestOpen && publisherQuery.length > 0 && (
+                            <div
+                              id="publisher-suggest-list"
+                              role="listbox"
+                              className="absolute left-0 right-0 top-full z-30 mt-1 max-h-60 overflow-y-auto rounded-lg border border-border bg-card py-1 shadow-xl"
+                            >
+                              {publisherSuggestions.length === 0 ? (
+                                <p className="px-3 py-2.5 text-xs text-muted">没有匹配的已有原作，保存时将按新原作写入</p>
+                              ) : (
+                                publisherSuggestions.map((item, idx) => {
+                                  const active = idx === publisherSuggestIndex;
+                                  return (
+                                    <button
+                                      key={item.name}
+                                      id={`publisher-suggest-${idx}`}
+                                      type="button"
+                                      role="option"
+                                      aria-selected={active}
+                                      onMouseDown={(e) => e.preventDefault()}
+                                      onMouseEnter={() => setPublisherSuggestIndex(idx)}
+                                      onClick={() => {
+                                        setMetaForm((prev) => ({ ...prev, publisher: item.name }));
+                                        setPublisherSuggestOpen(false);
+                                        setPublisherSuggestIndex(-1);
+                                      }}
+                                      className={`flex w-full items-center justify-between gap-2 px-3 py-1.5 text-left text-sm transition-colors ${
+                                        active ? "bg-accent/10 text-accent" : "text-foreground hover:bg-card-hover"
+                                      }`}
+                                    >
+                                      <span className="min-w-0 flex-1 truncate">{item.name}</span>
+                                      <span className="shrink-0 text-[11px] text-muted">{item.count} 本</span>
+                                    </button>
+                                  );
+                                })
+                              )}
+                            </div>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setPublisherPickerOpen(true)}
+                          title="从已有原作选择"
+                          aria-label="从已有原作选择"
+                          className="flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-lg bg-background text-muted ring-1 ring-border/60 transition-colors hover:text-foreground hover:ring-accent/50"
+                        >
+                          <ChevronDown className="h-4 w-4" />
+                        </button>
+                      </div>
                     </div>
                     <div>
                       <label className="mb-1 block text-xs text-muted">{t.metadata?.year || "Year"}</label>
@@ -2408,6 +2560,16 @@ export default function ComicDetailPage() {
           </div>
         </div>
       </ModalDialog>
+
+      {/* 元数据编辑：已有原作单选选择器 */}
+      <PublisherPickerDialog
+        open={publisherPickerOpen}
+        onClose={() => setPublisherPickerOpen(false)}
+        options={publisherOptions}
+        loading={publisherOptionsLoading}
+        selected={metaForm.publisher || ""}
+        onPick={(name) => setMetaForm((prev) => ({ ...prev, publisher: name }))}
+      />
     </div>
   );
 }
