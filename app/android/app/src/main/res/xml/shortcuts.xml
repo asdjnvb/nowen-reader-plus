@@ -9,8 +9,8 @@
         <intent
             android:action="android.intent.action.VIEW"
             android:data="nowen://continue"
-            android:targetPackage="com.nowen.reader.pro"
-            android:targetClass="com.nowen.reader.pro.MainActivity" />
+            android:targetPackage="com.nowen.reader.plus"
+            android:targetClass="com.nowen.reader.plus.MainActivity" />
     </shortcut>
     <shortcut
         android:shortcutId="search"
@@ -21,8 +21,8 @@
         <intent
             android:action="android.intent.action.VIEW"
             android:data="nowen://search"
-            android:targetPackage="com.nowen.reader.pro"
-            android:targetClass="com.nowen.reader.pro.MainActivity" />
+            android:targetPackage="com.nowen.reader.plus"
+            android:targetClass="com.nowen.reader.plus.MainActivity" />
     </shortcut>
     <shortcut
         android:shortcutId="offline_shelf"
@@ -33,7 +33,7 @@
         <intent
             android:action="android.intent.action.VIEW"
             android:data="nowen://offline"
-            android:targetPackage="com.nowen.reader.pro"
-            android:targetClass="com.nowen.reader.pro.MainActivity" />
+            android:targetPackage="com.nowen.reader.plus"
+            android:targetClass="com.nowen.reader.plus.MainActivity" />
     </shortcut>
 </shortcuts>

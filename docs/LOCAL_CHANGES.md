@@ -963,3 +963,15 @@ ca36706 feat: 在线书源、元数据点击跳转、刮削增强与系列信息
 - **Web/NAS 同步**：`a449d2a feat(web): 书架打开漫画返回定位、目录分类预览默认折叠`（第 46~47 节）已推送 `private/nowen-reader-plus`；NAS 交叉编译静态二进制 `41,676,960` 字节（SHA-256 `e0e98c75…cdca`），旧文件备份为 `backup/nowen-reader-20261223-shelfold`，替换后重启容器，启动日志 `Version: nas, Commit: a449d2a`，6681 端口正常。
 - **App 同步**：从 `D:/nowen/nowen-reader-app` 同步 18 个修改文件 + 新增 `app/lib/core/orientation.dart` 至主仓库 `app/`，版本 `v1.0.22`（pubspec `1.0.0+23`）。主要变化：服务器连接页地址与端口拆分为两个输入框（默认端口 6681）、屏幕方向设置 `orientation.dart`、平板横屏底栏/设置页限宽居中、多项页面适配与阅读体验优化；测试新增「地址与端口拆合」。
 - **验证**：`flutter test --no-pub` 29 项全部通过；APK `NowenReader-PRO-v1.0.22.apk`（25,062,938 字节）已在本机构建。
+- **GitHub Release**：`app-1.0.22`（`https://github.com/asdjnvb/nowen-reader-plus/releases/tag/app-1.0.22`），附件 `NowenReader-PRO-v1.0.22.apk`（25,062,938 字节，SHA-256 `f051d0dc694f93571852f386e41c4b081f72e196ef0bf64a9588f3a074f76734`）与 `SHA256SUMS.txt`；latest 指向该版本，APK 下载返回 206。
+
+## 49. App 更名为 NowenReader Plus 并出包 v1.0.23（2026-12-23）
+
+- **需求**：下一版本 App 后缀由 PRO 改为 Plus（`NowenReader Plus` / `NowenReader-Plus`），内部相关内容一并更改；用户确认连包名一起全改。
+- **改名范围**（`D:/nowen/nowen-reader-app` 并同步主仓库 `app/`）：
+  - 显示名：`NowenReader PRO` → `NowenReader Plus`（AndroidManifest `android:label`、`lib/app.dart` 窗口标题、`lib/widgets/ui.dart`、关于页与设置页文案）。
+  - 产物与标识：`NowenReader-PRO-` → `NowenReader-Plus-`（`build.sh`、README）、User-Agent `NowenReader-Plus`、备份标签 `nowen-reader-plus-backup`。
+  - 包名：`pubspec.yaml` `nowen_reader_plus`、全部 Dart import、`com.nowen.reader.plus`（`build.gradle.kts` namespace/applicationId、Kotlin 目录 `com/nowen/reader/plus/MainActivity.kt`、桌面快捷方式 `shortcuts.xml`）；Windows 工程 `nowen_reader_plus`。
+  - **注意**：包名变更使 Plus 与 PRO 成为两个独立 Android 应用，无法覆盖安装，需卸载旧 PRO 版。
+- **验证**：`flutter pub get --offline`、`flutter test --no-pub` 29 项全过；`./build.sh`（PUB_OFFLINE=1）出包 `NowenReader-Plus-v1.0.23.apk`（25,062,942 字节，SHA-256 `6acb5c9e…476`）；无线 adb 安装到小米手机成功（`com.nowen.reader.plus`，versionCode 23）。
+- **GitHub Release**：`app-1.0.23`（`https://github.com/asdjnvb/nowen-reader-plus/releases/tag/app-1.0.23`），附件 `NowenReader-Plus-v1.0.23.apk` + `SHA256SUMS.txt`，latest 指向该版本，下载 206。

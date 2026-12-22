@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'package:nowen_reader_pro/core/backup_service.dart';
+import 'package:nowen_reader_plus/core/backup_service.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();

@@ -1,7 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:nowen_reader_pro/core/models.dart';
-import 'package:nowen_reader_pro/features/reader_novel/novel_doc.dart';
-import 'package:nowen_reader_pro/features/reader_novel/novel_settings.dart';
+import 'package:nowen_reader_plus/core/models.dart';
+import 'package:nowen_reader_plus/features/reader_novel/novel_doc.dart';
+import 'package:nowen_reader_plus/features/reader_novel/novel_settings.dart';
 
 const _sample = '''
   <html><head><style>p{color:red}</style></head><body>

@@ -716,7 +716,7 @@ class _SettingsPageState extends State<SettingsPage> {
             padding: const EdgeInsets.only(top: 12),
             child: Center(
               child: Text(
-                'NowenReader PRO for Android · ${AppVersion.full}',
+                'NowenReader Plus for Android · ${AppVersion.full}',
                 style: TextStyle(fontSize: 10.5, color: c.muted),
               ),
             ),
@@ -870,7 +870,7 @@ class _SettingsPageState extends State<SettingsPage> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
             Text(
-              'NowenReader PRO',
+              'NowenReader Plus',
               style: TextStyle(fontSize: 14, color: c.ink),
             ),
             const SizedBox(height: 6),

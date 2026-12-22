@@ -69,7 +69,7 @@ flutter pub get
 ./build.sh emulator     # 模拟器包（android-x64）
 ./build.sh all          # 通用包（真机 + 模拟器，体积约 2 倍）
 
-adb install -r NowenReader-PRO-m1.apk
+adb install -r NowenReader-Plus-m1.apk
 ```
 
 `build.sh` 支持用 `JAVA_HOME` / `PUB_CACHE` / `FLUTTER` 环境变量覆盖默认值。

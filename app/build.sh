@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# 构建 NowenReader PRO 安卓客户端的 APK。
+# 构建 NowenReader Plus 安卓客户端的 APK。
 #
-# 产物命名：NowenReader-PRO-v{主}.{次}.{build}{ABI后缀}.apk（如 v1.0.12.apk）
+# 产物命名：NowenReader-Plus-v{主}.{次}.{build}{ABI后缀}.apk（如 v1.0.12.apk）
 # 版本号唯一真源是 pubspec.yaml 的 version（如 1.0.0+12）：
 #   - 主/次版本 1.0 由人工维护（大版本手动改）
 #   - build 号 +1 每次出包自动递增，并作为显示版本第三段（v1.0.12 → v1.0.13）
@@ -106,7 +106,7 @@ esac
 
 suffix=""
 [ -n "$abi" ] && suffix="-$abi"
-out="./NowenReader-PRO-${ver_tag}${suffix}.apk"
+out="./NowenReader-Plus-${ver_tag}${suffix}.apk"
 cp build/app/outputs/flutter-apk/app-release.apk "$out"
 
 # 出包成功后递增 build 号，为下一次出包做准备。

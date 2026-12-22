@@ -1,7 +1,7 @@
-name: nowen_reader_pro
+name: nowen_reader_plus
 description: "A new Flutter project."
 publish_to: 'none'
-version: 1.0.0+23
+version: 1.0.0+24
 
 environment:
   sdk: ^3.13.7

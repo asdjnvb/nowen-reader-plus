@@ -21,7 +21,7 @@ class BackupException implements Exception {
 class BackupService {
   BackupService._();
 
-  static const String appTag = 'nowen-reader-pro-backup';
+  static const String appTag = 'nowen-reader-plus-backup';
   static const List<String> _prefixes = <String>[
     'ui.',
     'comic.reader.',

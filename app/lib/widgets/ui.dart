@@ -35,7 +35,7 @@ class BrandHeader extends StatelessWidget {
         ),
         const SizedBox(height: 20),
         Text(
-          'NowenReader PRO',
+          'NowenReader Plus',
           style: TextStyle(
             fontSize: 24,
             fontWeight: FontWeight.w600,

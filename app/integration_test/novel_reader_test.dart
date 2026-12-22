@@ -1,10 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
-import 'package:nowen_reader_pro/core/app_config.dart';
-import 'package:nowen_reader_pro/core/session.dart';
-import 'package:nowen_reader_pro/core/session_scope.dart';
-import 'package:nowen_reader_pro/features/reader_novel/novel_reader_page.dart';
+import 'package:nowen_reader_plus/core/app_config.dart';
+import 'package:nowen_reader_plus/core/session.dart';
+import 'package:nowen_reader_plus/core/session_scope.dart';
+import 'package:nowen_reader_plus/features/reader_novel/novel_reader_page.dart';
 
 /// 真机/模拟器上的端到端验证。
 ///

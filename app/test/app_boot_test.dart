@@ -1,8 +1,8 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'package:nowen_reader_pro/app.dart';
-import 'package:nowen_reader_pro/core/app_config.dart';
+import 'package:nowen_reader_plus/app.dart';
+import 'package:nowen_reader_plus/core/app_config.dart';
 
 void main() {
   testWidgets('首次启动应停在连接页，且不抛任何异常', (WidgetTester tester) async {

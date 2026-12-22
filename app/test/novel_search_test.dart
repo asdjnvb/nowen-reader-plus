@@ -1,7 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:nowen_reader_pro/core/models.dart';
-import 'package:nowen_reader_pro/features/reader_novel/novel_doc.dart';
-import 'package:nowen_reader_pro/features/reader_novel/novel_settings.dart';
+import 'package:nowen_reader_plus/core/models.dart';
+import 'package:nowen_reader_plus/features/reader_novel/novel_doc.dart';
+import 'package:nowen_reader_plus/features/reader_novel/novel_settings.dart';
 
 /// 造一章足够长的正文：8 段，每段都塞两个关键词，确保跨页命中也能算对页码。
 const _html = '''

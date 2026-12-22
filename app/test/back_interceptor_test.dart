@@ -1,6 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:nowen_reader_pro/core/back_exit.dart';
+import 'package:nowen_reader_plus/core/back_exit.dart';
 
 void main() {
   tearDown(() {

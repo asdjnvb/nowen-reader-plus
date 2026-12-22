@@ -330,7 +330,7 @@ class _NowenReaderAppState extends State<NowenReaderApp>
         builder: (context, mode, _) => ValueListenableBuilder<String>(
           valueListenable: widget.config.accent,
           builder: (context, accentId, _) => MaterialApp.router(
-            title: 'NowenReader PRO',
+            title: 'NowenReader Plus',
             debugShowCheckedModeBanner: false,
             // 界面文案全是中文，系统级控件（文本选择工具条的剪切/复制/粘贴/
             // 全选/分享/朗读、日期选择器、返回语义）也必须跟着中文走。

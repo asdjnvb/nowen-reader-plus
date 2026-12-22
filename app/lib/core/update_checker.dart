@@ -47,7 +47,7 @@ class UpdateChecker {
             Uri.parse('https://api.github.com/repos/$repo/releases/latest'),
           )
           .timeout(const Duration(seconds: 8));
-      request.headers.set('User-Agent', 'NowenReader-PRO');
+      request.headers.set('User-Agent', 'NowenReader-Plus');
       request.headers.set('Accept', 'application/vnd.github+json');
       final response = await request.close().timeout(
         const Duration(seconds: 10),
