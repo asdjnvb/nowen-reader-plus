@@ -12,6 +12,7 @@ class UiPrefs {
 
   static const String _kCoverProgress = 'ui.showCoverProgress';
   static const String _kOnlineEnabled = 'ui.onlineEnabled';
+  static const String _kHaptics = 'ui.haptics';
 
   /// 封面上那条紫色阅读进度是否显示
   static final ValueNotifier<bool> coverProgress = ValueNotifier<bool>(true);
@@ -20,11 +21,15 @@ class UiPrefs {
   /// 设置里的在线书源入口、发现页都收起来，当作纯本地阅读器用。
   static final ValueNotifier<bool> onlineEnabled = ValueNotifier<bool>(true);
 
+  /// 触觉反馈（翻页、收藏、长按、保存等轻震动）
+  static final ValueNotifier<bool> haptics = ValueNotifier<bool>(true);
+
   /// 启动时读一次。没存过就是默认开启（老用户升级后行为不变）
   static Future<void> load() async {
     final sp = await SharedPreferences.getInstance();
     coverProgress.value = sp.getBool(_kCoverProgress) ?? true;
     onlineEnabled.value = sp.getBool(_kOnlineEnabled) ?? true;
+    haptics.value = sp.getBool(_kHaptics) ?? true;
   }
 
   static Future<void> setCoverProgress(bool value) async {
@@ -38,5 +43,11 @@ class UiPrefs {
     onlineEnabled.value = value;
     final sp = await SharedPreferences.getInstance();
     await sp.setBool(_kOnlineEnabled, value);
+  }
+
+  static Future<void> setHaptics(bool value) async {
+    haptics.value = value;
+    final sp = await SharedPreferences.getInstance();
+    await sp.setBool(_kHaptics, value);
   }
 }

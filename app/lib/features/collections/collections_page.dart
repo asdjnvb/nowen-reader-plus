@@ -5,6 +5,7 @@ import '../../core/api.dart';
 import '../../core/session_scope.dart';
 import '../../core/theme.dart';
 import '../../widgets/cover.dart';
+import '../../widgets/empty_state.dart';
 
 /// 合集（原型 P2 顶栏那个「合集」图标进来的那一层）。
 ///
@@ -145,31 +146,27 @@ class _CollectionsPageState extends State<CollectionsPage> {
     }
     if (_error != null) {
       return ListView(
-        padding: const EdgeInsets.fromLTRB(24, 64, 24, 24),
         children: <Widget>[
-          Icon(Icons.cloud_off, size: 34, color: c.sub),
-          const SizedBox(height: 14),
-          Text('合集没拉到：$_error', style: TextStyle(fontSize: 14, color: c.ink)),
-          const SizedBox(height: 14),
-          Center(
-            child: TextButton(onPressed: _load, child: const Text('重试')),
+          EmptyState(
+            icon: Icons.cloud_off_rounded,
+            title: '合集没拉到',
+            message: '$_error',
+            error: true,
+            action: TextButton(onPressed: _load, child: const Text('重试')),
           ),
         ],
       );
     }
     if (_all.isEmpty) {
       return ListView(
-        padding: const EdgeInsets.fromLTRB(24, 64, 24, 24),
         children: <Widget>[
-          Icon(Icons.collections_bookmark_outlined, size: 34, color: c.sub),
-          const SizedBox(height: 14),
-          Text('还没有合集', style: TextStyle(fontSize: 15, color: c.ink)),
-          const SizedBox(height: 8),
-          Text(
-            '合集和系列不是一回事：系列是同一部作品的各卷，合集是你自己在网页端'
-            '「合集管理」里挑出来的一组，可以混装不同作品。'
-            '建好之后这里就会出现。',
-            style: TextStyle(fontSize: 13, color: c.sub, height: 1.7),
+          EmptyState(
+            icon: Icons.collections_bookmark_outlined,
+            title: '还没有合集',
+            message:
+                '合集和系列不是一回事：系列是同一部作品的各卷，合集是你自己在网页端'
+                '「合集管理」里挑出来的一组，可以混装不同作品。'
+                '建好之后这里就会出现。',
           ),
         ],
       );

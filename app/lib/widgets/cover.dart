@@ -23,7 +23,6 @@ class CoverImage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
-    final placeholder = Container(color: c.line.withValues(alpha: 0.55));
 
     return ClipRRect(
       borderRadius: BorderRadius.circular(radius),
@@ -31,14 +30,61 @@ class CoverImage extends StatelessWidget {
         imageUrl: url,
         httpHeaders: headers,
         fit: fit,
-        fadeInDuration: const Duration(milliseconds: 160),
-        placeholder: (_, _) => placeholder,
+        fadeInDuration: const Duration(milliseconds: 200),
+        placeholder: (_, _) => const _ShimmerBox(),
         errorWidget: (_, _, _) => Container(
           color: c.line.withValues(alpha: 0.55),
           alignment: Alignment.center,
           child: Icon(Icons.broken_image_outlined, size: 18, color: c.sub),
         ),
       ),
+    );
+  }
+}
+
+/// 封面加载骨架屏：灰底上一道淡紫高光从左往右扫，比纯灰块更像「正在加载」，
+/// 图片加载完 placeholder 被替换后动画自动停止并释放。
+class _ShimmerBox extends StatefulWidget {
+  const _ShimmerBox();
+
+  @override
+  State<_ShimmerBox> createState() => _ShimmerBoxState();
+}
+
+class _ShimmerBoxState extends State<_ShimmerBox>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1350),
+  )..repeat();
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final base = c.line.withValues(alpha: 0.5);
+    return AnimatedBuilder(
+      animation: _ctrl,
+      builder: (context, child) {
+        // 高光从左侧外扫到右侧外
+        final x = -1.6 + _ctrl.value * 3.2;
+        return DecoratedBox(
+          decoration: BoxDecoration(
+            color: base,
+            gradient: LinearGradient(
+              begin: Alignment(x - 1, 0),
+              end: Alignment(x + 1, 0),
+              colors: <Color>[base, c.accent.withValues(alpha: 0.14), base],
+              stops: const <double>[0.25, 0.5, 0.75],
+            ),
+          ),
+        );
+      },
     );
   }
 }

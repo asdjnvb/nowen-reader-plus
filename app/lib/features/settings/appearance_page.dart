@@ -39,7 +39,9 @@ class AppearancePage extends StatelessWidget {
             onPressed: () async {
               await config.saveThemeMode(ThemeMode.system);
               await config.saveAccent('indigo');
-              if (context.mounted) _toast(context, '已重置为跟随系统 · 靛蓝');
+              if (context.mounted) {
+                _toast(context, '已重置为跟随系统 · ${accentById('indigo').name}');
+              }
             },
             child: Text('重置', style: TextStyle(fontSize: 13, color: c.sub)),
           ),

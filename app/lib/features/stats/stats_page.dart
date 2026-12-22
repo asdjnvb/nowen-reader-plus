@@ -713,6 +713,9 @@ class _WeekCard extends StatelessWidget {
                           fontWeight: FontWeight.w600,
                           color: c.ink,
                           letterSpacing: -0.6,
+                          fontFeatures: const <FontFeature>[
+                            FontFeature.tabularFigures(),
+                          ],
                         ),
                       ),
                       Text(
@@ -726,6 +729,9 @@ class _WeekCard extends StatelessWidget {
                           fontWeight: FontWeight.w600,
                           color: c.ink,
                           letterSpacing: -0.6,
+                          fontFeatures: const <FontFeature>[
+                            FontFeature.tabularFigures(),
+                          ],
                         ),
                       ),
                       Text(' 分', style: TextStyle(fontSize: 14, color: c.sub)),

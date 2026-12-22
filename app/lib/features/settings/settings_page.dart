@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/api.dart';
+import '../../core/app_log.dart';
 import '../../core/app_version.dart';
 import '../../core/cache_usage.dart';
 import '../../core/models.dart';
@@ -9,9 +11,12 @@ import '../../core/notice_center.dart';
 import '../../core/novel_cache.dart';
 import '../../core/offline_library.dart';
 import '../../core/session_scope.dart';
+import '../../core/system_bridge.dart';
 import '../../core/theme.dart';
 import '../../core/ui_prefs.dart';
+import '../../core/update_checker.dart';
 import '../reader_comic/comic_settings.dart';
+import 'backup_sheet.dart';
 import '../../widgets/ui.dart';
 
 /// P11 设置总页。
@@ -62,6 +67,9 @@ class _SettingsPageState extends State<SettingsPage> {
   ComicSettings _comic = const ComicSettings();
 
   bool _started = false;
+
+  /// 正在检查更新，防止连点
+  bool _checkingUpdate = false;
 
   @override
   void didChangeDependencies() {
@@ -297,9 +305,6 @@ class _SettingsPageState extends State<SettingsPage> {
       );
   }
 
-  /// 未实现的功能统一走这里，说清楚「是没做，不是坏了」
-  void _todo(String what) => _toast('$what 还没做');
-
   String _fmtBytes(int bytes) => formatCacheBytes(bytes);
 
   /// 千分位，账户卡上的藏书数要用
@@ -509,6 +514,14 @@ class _SettingsPageState extends State<SettingsPage> {
                   );
                 },
               ),
+              _SetRow(
+                icon: Icons.download_for_offline_outlined,
+                tone: _Tone.indigo,
+                dark: dark,
+                label: '漫画下载',
+                hint: '内置哔咔 / 禁漫漫画源，可搜索并下载到本机；不受「在线功能」开关影响',
+                onTap: () => context.push('/search?mode=download'),
+              ),
             ],
           ),
 
@@ -527,6 +540,20 @@ class _SettingsPageState extends State<SettingsPage> {
                   trailing: UiSwitch(
                     value: on,
                     onChanged: UiPrefs.setCoverProgress,
+                  ),
+                ),
+              ),
+              ValueListenableBuilder<bool>(
+                valueListenable: UiPrefs.haptics,
+                builder: (context, on, _) => _SetRow(
+                  icon: Icons.vibration_rounded,
+                  tone: _Tone.teal,
+                  dark: dark,
+                  label: '触觉反馈',
+                  hint: on ? '翻页、收藏、长按与保存时的轻震动' : '已关闭，所有触觉反馈不再触发',
+                  trailing: UiSwitch(
+                    value: on,
+                    onChanged: UiPrefs.setHaptics,
                   ),
                 ),
               ),
@@ -627,17 +654,25 @@ class _SettingsPageState extends State<SettingsPage> {
                 tone: _Tone.slate,
                 dark: dark,
                 label: '检查更新',
-                value: AppVersion.label,
-                onTap: () => _toast('已是最新版本 ${AppVersion.label}'),
+                value: _checkingUpdate ? '检查中…' : AppVersion.label,
+                onTap: _checkingUpdate ? null : _checkUpdate,
               ),
               _SetRow(
                 icon: Icons.settings_backup_restore_rounded,
                 tone: _Tone.slate,
                 dark: dark,
                 label: '备份与恢复',
-                hint: '导入 / 导出阅读设置与偏好',
-                value: '开发中',
-                onTap: () => _todo('备份与恢复'),
+                hint: '导出 / 导入主题、阅读偏好、搜索条件与服务器地址',
+                value: '导出 / 导入',
+                onTap: () => showBackupSheet(context),
+              ),
+              _SetRow(
+                icon: Icons.bug_report_outlined,
+                tone: _Tone.slate,
+                dark: dark,
+                label: '诊断日志',
+                hint: '启动与异常记录，出问题时复制给开发者排查',
+                onTap: _showLogs,
               ),
               _SetRow(
                 icon: Icons.info_outline_rounded,
@@ -681,6 +716,132 @@ class _SettingsPageState extends State<SettingsPage> {
                 style: TextStyle(fontSize: 10.5, color: c.muted),
               ),
             ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// 检查更新：请求 GitHub 最新 Release 并和当前版本比较
+  Future<void> _checkUpdate() async {
+    if (_checkingUpdate) return;
+    setState(() => _checkingUpdate = true);
+    try {
+      final info = await UpdateChecker.check();
+      if (!mounted) return;
+      if (info == null) {
+        _toast('已是最新版本 ${AppVersion.label}');
+        return;
+      }
+      final copyLink = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text('发现新版本 ${info.version}'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Text(
+                '当前版本 ${AppVersion.label}',
+                style: const TextStyle(fontSize: 12.5),
+              ),
+              if (info.notes.trim().isNotEmpty) ...<Widget>[
+                const SizedBox(height: 8),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxHeight: 180),
+                  child: SingleChildScrollView(
+                    child: Text(
+                      info.notes.trim(),
+                      style: const TextStyle(fontSize: 12, height: 1.5),
+                    ),
+                  ),
+                ),
+              ],
+              const SizedBox(height: 10),
+              SelectableText(
+                info.url,
+                style: TextStyle(
+                  fontSize: 11,
+                  color: context.colors.sub,
+                  height: 1.4,
+                ),
+              ),
+            ],
+          ),
+          actions: <Widget>[
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: const Text('复制链接'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text('打开下载页'),
+            ),
+          ],
+        ),
+      );
+      if (!mounted) return;
+      if (copyLink == true) {
+        await Clipboard.setData(ClipboardData(text: info.url));
+        if (mounted) _toast('已复制下载链接');
+      } else {
+        await SystemBridge.openUrl(info.url);
+      }
+    } on UpdateCheckException catch (e) {
+      if (mounted) _toast('检查更新失败：${e.message}');
+    } catch (e) {
+      if (mounted) _toast('检查更新失败：$e');
+    } finally {
+      if (mounted) setState(() => _checkingUpdate = false);
+    }
+  }
+
+  /// 诊断日志：查看最近日志，可复制给开发者或清空
+  Future<void> _showLogs() async {
+    final text = await AppLog.read(lines: 200);
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('诊断日志'),
+        content: SizedBox(
+          width: double.maxFinite,
+          height: 340,
+          child: text.trim().isEmpty
+              ? const Center(
+                  child: Text('暂无日志', style: TextStyle(fontSize: 13)),
+                )
+              : SingleChildScrollView(
+                  child: SelectableText(
+                    text,
+                    style: const TextStyle(
+                      fontSize: 10.5,
+                      height: 1.5,
+                      fontFamily: 'monospace',
+                    ),
+                  ),
+                ),
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () async {
+              Navigator.of(ctx).pop();
+              await AppLog.clear();
+              if (mounted) _toast('日志已清空');
+            },
+            child: const Text('清空'),
+          ),
+          TextButton(
+            onPressed: () async {
+              await Clipboard.setData(ClipboardData(text: text));
+              if (ctx.mounted) Navigator.of(ctx).pop();
+              if (mounted) _toast('日志已复制到剪贴板');
+            },
+            child: const Text('复制'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('关闭'),
           ),
         ],
       ),

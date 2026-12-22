@@ -7,6 +7,7 @@ import 'package:go_router/go_router.dart';
 import '../../core/api.dart';
 import '../../core/download_service.dart';
 import '../../core/export_service.dart';
+import '../../core/haptics.dart';
 import '../../core/session_scope.dart';
 import '../../core/theme.dart';
 import '../../widgets/cover_progress.dart';
@@ -66,6 +67,9 @@ class _DetailPageState extends State<DetailPage> {
   /// 封面图要手动带 Cookie，否则后端返回 401，头图会一直是破图。
   Map<String, String> _headers = const <String, String>{};
 
+  /// 本书书签（详情页只展示与跳转，新增/编辑在阅读器里）
+  List<ReadingBookmark> _bookmarks = const <ReadingBookmark>[];
+
   @override
   void initState() {
     super.initState();
@@ -108,6 +112,7 @@ class _DetailPageState extends State<DetailPage> {
         _headers = headers;
         _loading = false;
       });
+      unawaited(_loadBookmarks(api));
       if (_isOnline) _refreshJobs();
     } on ApiException catch (e) {
       if (!mounted) return;
@@ -128,6 +133,86 @@ class _DetailPageState extends State<DetailPage> {
       return await api.cookieHeaders();
     } catch (_) {
       return const <String, String>{};
+    }
+  }
+
+  Future<void> _loadBookmarks(ApiClient api) async {
+    try {
+      final list = await api.bookmarks(widget.comicId);
+      if (!mounted) return;
+      setState(() => _bookmarks = list);
+    } catch (_) {
+      // 线上书 / 后端未支持书签时静默忽略
+    }
+  }
+
+  Future<void> _openBookmark(ReadingBookmark b) async {
+    final brief = _detail?.brief ?? _brief;
+    if (brief == null) return;
+    Haptics.tap();
+    if (brief.isNovel) {
+      await context.push(
+        '/read-novel/${Uri.encodeComponent(brief.id)}'
+        '?title=${Uri.encodeComponent(brief.title)}'
+        '&chapter=${b.index}'
+        '&ratio=${b.positionRatio.toStringAsFixed(4)}',
+      );
+    } else {
+      await context.push(
+        '/read/${Uri.encodeComponent(brief.id)}'
+        '?title=${Uri.encodeComponent(brief.title)}'
+        '&page=${b.index}',
+      );
+    }
+    if (!mounted) return;
+    await _load();
+    final api = _api;
+    if (api != null) unawaited(_loadBookmarks(api));
+  }
+
+  Future<void> _removeBookmark(ReadingBookmark b) async {
+    final api = _api;
+    if (api == null) return;
+    final isNovel = _detail?.brief.isNovel ?? _brief?.isNovel ?? false;
+    final label = b.name.isNotEmpty
+        ? b.name
+        : '第 ${b.index + 1} ${isNovel ? '章' : '页'}';
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('删除书签'),
+        content: Text(
+          '确定删除书签「$label」吗？',
+          style: const TextStyle(fontSize: 13.5, height: 1.5),
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('取消'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text(
+              '删除',
+              style: TextStyle(color: Color(0xFFE5484D)),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    try {
+      await api.deleteBookmark(widget.comicId, b.id);
+      if (!mounted) return;
+      Haptics.medium();
+      setState(() {
+        _bookmarks = _bookmarks
+            .where((e) => e.id != b.id)
+            .toList(growable: false);
+      });
+      _toast('已删除书签');
+    } on ApiException catch (e) {
+      if (mounted) _toast(e.message);
     }
   }
 
@@ -381,6 +466,7 @@ class _DetailPageState extends State<DetailPage> {
     try {
       final actual = await api.toggleFavorite(widget.comicId);
       if (!mounted) return;
+      Haptics.medium();
       _applyFavorite(actual);
     } on ApiException catch (e) {
       if (!mounted) return;
@@ -420,6 +506,33 @@ class _DetailPageState extends State<DetailPage> {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(content: Text(text), behavior: SnackBarBehavior.floating),
     );
+  }
+
+  /// 带「撤销」的提示：分类 / 标签这类批量改动后可以一键退回
+  void _toastUndo(String text, Future<void> Function() undo) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(text),
+          behavior: SnackBarBehavior.floating,
+          duration: const Duration(seconds: 4),
+          action: SnackBarAction(
+            label: '撤销',
+            onPressed: () async {
+              try {
+                await undo();
+                if (mounted) _toast('已撤销');
+              } on ApiException catch (e) {
+                if (mounted) _toast('撤销失败：${e.message}');
+              } catch (e) {
+                if (mounted) _toast('撤销失败：$e');
+              }
+            },
+          ),
+        ),
+      );
   }
 
   /// 点作者 / 分类 / 标签 → 开着收窄条件的书架
@@ -477,7 +590,11 @@ class _DetailPageState extends State<DetailPage> {
       final slug = await api.categorySlug(name) ?? name;
       await api.removeComicCategory(widget.comicId, slug);
       if (!mounted) return;
-      _toast('已移除分类「$name」');
+      Haptics.medium();
+      _toastUndo('已移除分类「$name」', () async {
+        await api.addComicCategories(widget.comicId, <String>[slug]);
+        if (mounted) await _load();
+      });
       await _load();
     } on ApiException catch (e) {
       if (!mounted) return;
@@ -492,7 +609,11 @@ class _DetailPageState extends State<DetailPage> {
     try {
       await api.removeComicTag(widget.comicId, name);
       if (!mounted) return;
-      _toast('已移除标签「$name」');
+      Haptics.medium();
+      _toastUndo('已移除标签「$name」', () async {
+        await api.addComicTags(widget.comicId, <String>[name]);
+        if (mounted) await _load();
+      });
       await _load();
     } on ApiException catch (e) {
       if (!mounted) return;
@@ -512,7 +633,13 @@ class _DetailPageState extends State<DetailPage> {
     try {
       await api.addComicTags(widget.comicId, picked);
       if (!mounted) return;
-      _toast('已添加 ${picked.length} 个标签');
+      Haptics.medium();
+      _toastUndo('已添加 ${picked.length} 个标签', () async {
+        for (final name in picked) {
+          await api.removeComicTag(widget.comicId, name);
+        }
+        if (mounted) await _load();
+      });
       await _load();
     } on ApiException catch (e) {
       if (!mounted) return;
@@ -540,7 +667,13 @@ class _DetailPageState extends State<DetailPage> {
       await api.addComicCategories(widget.comicId, slugs);
       if (!mounted) return;
       final total = result.slugs.length + result.created.length;
-      _toast('已添加 $total 个分类');
+      Haptics.medium();
+      _toastUndo('已添加 $total 个分类', () async {
+        for (final slug in slugs) {
+          await api.removeComicCategory(widget.comicId, slug);
+        }
+        if (mounted) await _load();
+      });
       await _load();
     } on ApiException catch (e) {
       if (!mounted) return;
@@ -847,6 +980,27 @@ class _DetailPageState extends State<DetailPage> {
                   ],
                 ),
               ),
+            if (_bookmarks.isNotEmpty)
+              _InfoCard(
+                title: '书签',
+                trailing: '共 ${_bookmarks.length} 个 · 长按删除',
+                child: Wrap(
+                  spacing: 7,
+                  runSpacing: 7,
+                  children: <Widget>[
+                    for (final b in _bookmarks)
+                      _Pill(
+                        label: b.name.isNotEmpty
+                            ? b.name
+                            : (b.chapterTitle.isNotEmpty
+                                  ? b.chapterTitle
+                                  : '第 ${b.index + 1} ${brief.isNovel ? '章' : '页'}'),
+                        onTap: () => _openBookmark(b),
+                        onLongPress: () => _removeBookmark(b),
+                      ),
+                  ],
+                ),
+              ),
             if (desc.isNotEmpty)
               _InfoCard(
                 title: '简介',
@@ -1129,23 +1283,29 @@ class _Hero extends StatelessWidget {
       ),
     );
 
+    // 共享元素：从列表封面点进来时封面平滑放大到头图（封面为空时不挂 Hero）
+    final cover = coverUrl.isEmpty
+        ? fallback
+        : CachedNetworkImage(
+            imageUrl: coverUrl,
+            httpHeaders: headers,
+            fit: BoxFit.cover,
+            fadeInDuration: const Duration(milliseconds: 180),
+            placeholder: (_, _) => fallback,
+            errorWidget: (_, _, _) => fallback,
+          );
+    final b = brief;
+    final heroCover = b == null
+        ? cover
+        : Hero(tag: 'comic-cover-${b.id}', child: cover);
+
     return SizedBox(
       height: 356,
       child: Stack(
         fit: StackFit.expand,
         children: <Widget>[
           // 封面原图直接铺满，跟系列详情页（P15）的头图一个做法
-          if (coverUrl.isEmpty)
-            fallback
-          else
-            CachedNetworkImage(
-              imageUrl: coverUrl,
-              httpHeaders: headers,
-              fit: BoxFit.cover,
-              fadeInDuration: const Duration(milliseconds: 180),
-              placeholder: (_, _) => fallback,
-              errorWidget: (_, _, _) => fallback,
-            ),
+          heroCover,
           // 遮罩：顶 42% 暗压住状态栏 → 34% 透明 → 底 82% 暗托住标题
           const DecoratedBox(
             decoration: BoxDecoration(

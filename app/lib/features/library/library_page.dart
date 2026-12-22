@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/api.dart';
 import '../../core/back_exit.dart';
+import '../../core/haptics.dart';
 import '../../core/session_scope.dart';
 import '../../core/site_branding.dart';
 import '../../core/ui_prefs.dart';
@@ -15,6 +16,7 @@ import '../../widgets/comic_tile.dart';
 import '../../widgets/cover.dart';
 import '../../widgets/directory_picker_dialog.dart';
 import '../../widgets/cover_progress.dart';
+import '../../widgets/empty_state.dart';
 import '../../widgets/library_strip.dart';
 import '../../widgets/move_to_library_dialog.dart';
 import '../../widgets/popover.dart';
@@ -121,16 +123,24 @@ class _LibraryPageState extends State<LibraryPage> {
     _scroll.addListener(_onScroll);
     UiPrefs.onlineEnabled.addListener(_onOnlinePrefChanged);
     // 返回键优先撤销多选模式，而不是退出 App
-    BackInterceptor.register(this, _consumeBack);
+    // 作用域 0 = 首页页签：只有当前激活在首页时才会被 HomeShell 询问
+    BackInterceptor.register(this, _consumeBack, scope: 0);
   }
 
   bool _consumeBack() {
-    if (!_selecting) return false;
-    setState(() {
-      _selecting = false;
-      _selected.clear();
-    });
-    return true;
+    if (_selecting) {
+      setState(() {
+        _selecting = false;
+        _selected.clear();
+      });
+      return true;
+    }
+    // 在目录分类里下钻过子目录时，返回键先回上级目录，而不是提示退出 App
+    if (_dirPath.isNotEmpty) {
+      _dirGoUp();
+      return true;
+    }
+    return false;
   }
 
   /// 在设置里把「在线功能」关掉时，如果正停在线模式就退回本地书架，
@@ -202,6 +212,7 @@ class _LibraryPageState extends State<LibraryPage> {
   // ---------------------------------------------------------------- 多选
 
   void _enterSelection(String id) {
+    Haptics.medium();
     setState(() {
       _selecting = true;
       _selected
@@ -985,12 +996,24 @@ class _LibraryPageState extends State<LibraryPage> {
   void _jumpDir(LibraryBreadcrumb? crumb) {
     final path = crumb?.path ?? '';
     if (path == _dirPath) return;
+    Haptics.tap();
     setState(() {
       _dirPath = path;
       _dirExpandCats = false;
     });
     _loadDirs(path);
     _fetch(reset: true);
+  }
+
+  /// 返回键在目录分类里往上退一级。面包屑含当前目录自身，
+  /// 上一级 = 倒数第二段；只剩一级就回「全部作品」根。
+  void _dirGoUp() {
+    final crumbs = _dirCrumbs;
+    if (crumbs.length <= 1) {
+      _jumpDir(null);
+    } else {
+      _jumpDir(crumbs[crumbs.length - 2]);
+    }
   }
 
   /// 打开目录分类弹窗，选一层后按路径原地筛选书架。
@@ -1159,11 +1182,7 @@ class _LibraryPageState extends State<LibraryPage> {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: <Widget>[
-            Icon(
-              Icons.grid_view_rounded,
-              size: 12,
-              color: c.sub,
-            ),
+            Icon(Icons.grid_view_rounded, size: 12, color: c.sub),
             const SizedBox(width: 3),
             Text(
               '全部分类',
@@ -1708,17 +1727,23 @@ class _LibraryPageState extends State<LibraryPage> {
 
     if (_error != null && _items.isEmpty) {
       return ListView(
-        padding: EdgeInsets.fromLTRB(24, 48 + topInset, 24, 24),
+        padding: EdgeInsets.only(top: topInset),
         children: <Widget>[
-          ErrorBanner(_error!),
-          const SizedBox(height: 16),
-          PrimaryButton(label: '重试', onPressed: _refresh),
-          const SizedBox(height: 10),
-          Center(
-            child: TextButton.icon(
-              onPressed: () => context.push('/offline'),
-              icon: const Icon(Icons.offline_pin_outlined, size: 18),
-              label: const Text('进入离线书架'),
+          EmptyState(
+            icon: Icons.cloud_off_rounded,
+            title: '书架没加载出来',
+            message: _error!,
+            error: true,
+            action: Column(
+              children: <Widget>[
+                PrimaryButton(label: '重试', onPressed: _refresh),
+                const SizedBox(height: 8),
+                TextButton.icon(
+                  onPressed: () => context.push('/offline'),
+                  icon: const Icon(Icons.offline_pin_outlined, size: 18),
+                  label: const Text('进入离线书架'),
+                ),
+              ],
             ),
           ),
         ],
@@ -1728,24 +1753,14 @@ class _LibraryPageState extends State<LibraryPage> {
     if (_items.isEmpty) {
       final filtered = _filter != const ComicFilter();
       return ListView(
-        padding: EdgeInsets.fromLTRB(24, 56 + topInset, 24, 24),
+        padding: EdgeInsets.only(top: topInset),
         children: <Widget>[
-          Icon(
-            filtered
+          EmptyState(
+            icon: filtered
                 ? Icons.filter_alt_off_outlined
                 : Icons.auto_stories_outlined,
-            size: 34,
-            color: c.sub,
-          ),
-          const SizedBox(height: 14),
-          Text(
-            filtered ? '当前筛选条件下没有书' : '这个书架还是空的',
-            style: TextStyle(fontSize: 15, color: c.ink),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            filtered ? '放宽一下条件，或去搜索页按书名找。' : '去网页端上传几本书，回来下拉刷新。',
-            style: TextStyle(fontSize: 13, color: c.sub, height: 1.6),
+            title: filtered ? '当前筛选条件下没有书' : '这个书架还是空的',
+            message: filtered ? '放宽一下条件，或去搜索页按书名找。' : '去网页端上传几本书，回来下拉刷新。',
           ),
         ],
       );

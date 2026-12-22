@@ -7,6 +7,7 @@ import '../../core/api.dart';
 import '../../core/session_scope.dart';
 import '../../core/theme.dart';
 import '../../widgets/cover.dart';
+import '../../widgets/empty_state.dart';
 import '../../widgets/ui.dart';
 
 /// P15 系列列表。
@@ -205,14 +206,13 @@ class _SeriesListPageState extends State<SeriesListPage> {
     }
     if (_error != null) {
       return ListView(
-        padding: const EdgeInsets.fromLTRB(24, 64, 24, 24),
         children: <Widget>[
-          Icon(Icons.cloud_off, size: 34, color: c.sub),
-          const SizedBox(height: 14),
-          Text('系列没拉到：$_error', style: TextStyle(fontSize: 14, color: c.ink)),
-          const SizedBox(height: 14),
-          Center(
-            child: TextButton(
+          EmptyState(
+            icon: Icons.cloud_off_rounded,
+            title: '系列没拉到',
+            message: '$_error',
+            error: true,
+            action: TextButton(
               onPressed: () => _fetch(reset: true),
               child: const Text('重试'),
             ),
@@ -222,18 +222,13 @@ class _SeriesListPageState extends State<SeriesListPage> {
     }
     if (_items.isEmpty) {
       return ListView(
-        padding: const EdgeInsets.fromLTRB(24, 64, 24, 24),
         children: <Widget>[
-          Icon(Icons.collections_bookmark_outlined, size: 34, color: c.sub),
-          const SizedBox(height: 14),
-          Text(
-            _search.isEmpty ? '还没有系列' : '没有匹配「$_search」的系列',
-            style: TextStyle(fontSize: 15, color: c.ink),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            _search.isEmpty ? '同一个目录下放多本书，后端会自动聚成系列。' : '换个关键词试试。',
-            style: TextStyle(fontSize: 13, color: c.sub, height: 1.6),
+          EmptyState(
+            icon: Icons.collections_bookmark_outlined,
+            title: _search.isEmpty ? '还没有系列' : '没有匹配「$_search」的系列',
+            message: _search.isEmpty
+                ? '同一个目录下放多本书，后端会自动聚成系列。'
+                : '换个关键词试试。',
           ),
         ],
       );

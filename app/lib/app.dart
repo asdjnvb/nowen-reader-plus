@@ -126,7 +126,12 @@ class _NowenReaderAppState extends State<NowenReaderApp>
         ),
         // 搜索（P4）/ 筛选（P3）都是独立页：筛选页把 ComicFilter 作为返回值 pop 回来
         GoRoute(path: '/recommend', builder: (_, _) => const RecommendPage()),
-        GoRoute(path: '/search', builder: (_, _) => const LibrarySearchPage()),
+        GoRoute(
+          path: '/search',
+          builder: (_, state) => LibrarySearchPage(
+            initialDownload: state.uri.queryParameters['mode'] == 'download',
+          ),
+        ),
         GoRoute(path: '/server', builder: (_, _) => const ServerSettingsPage()),
         GoRoute(path: '/appearance', builder: (_, _) => const AppearancePage()),
         GoRoute(path: '/continue', builder: (_, _) => const ContinuePage()),

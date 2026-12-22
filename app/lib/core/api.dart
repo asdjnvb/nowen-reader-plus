@@ -1492,6 +1492,23 @@ class ApiClient {
     return SeriesDetail.fromJson(map);
   }
 
+  /// 保存系列分类（整组覆盖）。`categorySlugs` 是完整的 slug 列表。
+  Future<void> setSeriesCategories(
+    String seriesId,
+    List<String> categorySlugs,
+  ) => _send(
+    'PUT',
+    '/api/series/${Uri.encodeComponent(seriesId)}/categories',
+    body: <String, dynamic>{'categorySlugs': categorySlugs},
+  );
+
+  /// 保存系列标签（整组覆盖）。
+  Future<void> setSeriesTags(String seriesId, List<String> tags) => _send(
+    'PUT',
+    '/api/series/${Uri.encodeComponent(seriesId)}/tags',
+    body: <String, dynamic>{'tags': tags},
+  );
+
   /// 反查「这本书属于哪个系列、在系列里排第几卷」（P8 工具栏的上一话/下一话）。
   ///
   /// 后端单本详情**没有 seriesId**，只能客户端反查：
@@ -1538,22 +1555,57 @@ class ApiClient {
     }
   }
 
-  /// 按目录路径找系列：分页拉全部系列，用 `rootRelativePath` 做前缀匹配。
+  /// 按目录路径找系列：用 `rootRelativePath` 做前缀匹配。
   ///
-  /// 后端上限 pageSize=200，系列多的时候要翻页；找到第一个命中的就停。
+  /// 后端上限 pageSize=200，系列上万条时顺序翻页可能要 40~50 页（每页 ~0.6s，
+  /// 中文标题按拼音排在后面，实测「校花的双面生活」要翻到 40 页以后）。
+  /// 先试快速路径：系列标题通常就是顶层目录名，用 `search` 直接命中；
+  /// 搜不到再回退分页扫描（最多 50 页，5 页一批并发）。
   Future<SeriesSummary?> _findSeriesByPath(String path) async {
-    const pageSize = 200;
-    var page = 1;
-    while (page <= 50) {
-      final list = await seriesList(page: page, pageSize: pageSize);
-      if (list.items.isEmpty) return null;
+    SeriesSummary? match(SeriesPage list) {
       for (final s in list.items) {
         final root = s.rootRelativePath;
         if (root.isEmpty) continue;
         if (path == root || path.startsWith('$root/')) return s;
       }
-      if (!list.hasMore) return null;
-      page++;
+      return null;
+    }
+
+    final seg = path.split('/').first;
+    if (seg.isNotEmpty) {
+      try {
+        final hit = match(
+          await seriesList(page: 1, pageSize: 200, search: seg),
+        );
+        if (hit != null) return hit;
+      } catch (_) {
+        // 搜索失败不影响，继续走分页扫描
+      }
+    }
+
+    const pageSize = 200;
+    const maxPages = 50;
+    const concurrency = 5;
+    final first = await seriesList(page: 1, pageSize: pageSize);
+    final firstHit = match(first);
+    if (firstHit != null) return firstHit;
+    if (!first.hasMore) return null;
+    final totalPages = ((first.total + pageSize - 1) ~/ pageSize).clamp(
+      1,
+      maxPages,
+    );
+    var next = 2;
+    while (next <= totalPages) {
+      final batch = <Future<SeriesPage>>[
+        for (var p = next; p < next + concurrency && p <= totalPages; p++)
+          seriesList(page: p, pageSize: pageSize),
+      ];
+      next += batch.length;
+      final lists = await Future.wait(batch);
+      for (final list in lists) {
+        final hit = match(list);
+        if (hit != null) return hit;
+      }
     }
     return null;
   }

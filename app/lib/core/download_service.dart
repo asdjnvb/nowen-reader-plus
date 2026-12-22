@@ -5,13 +5,13 @@ import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
-import 'package:sqflite/sqflite.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'api.dart';
 import 'notice_center.dart';
 import 'offline_library.dart';
+import 'system_bridge.dart';
 
 enum DownloadStatus { queued, downloading, paused, done, failed, canceled }
 
@@ -490,6 +490,13 @@ class DownloadService {
         title: '下载完成',
         body: '《${task.title}》已存到本机，断网也能读',
         kind: 'download',
+      );
+      // 同时发一条系统通知：App 退到后台 / 开着别的页面也能看到
+      unawaited(
+        SystemBridge.notify(
+          title: '下载完成',
+          body: '《${task.title}》已存到本机，断网也能读',
+        ),
       );
     } on DioException catch (e) {
       if (CancelToken.isCancel(e)) {

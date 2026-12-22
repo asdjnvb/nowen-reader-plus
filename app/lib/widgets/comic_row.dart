@@ -78,7 +78,10 @@ class ComicRow extends StatelessWidget {
                   final url = comic.coverUrl.isNotEmpty
                       ? api.absolute(comic.coverUrl)
                       : api.thumbnailUrl(comic.id);
-                  return CoverImage(url: url, headers: headers, radius: 8);
+                  return Hero(
+                    tag: 'comic-cover-${comic.id}',
+                    child: CoverImage(url: url, headers: headers, radius: 8),
+                  );
                 },
               ),
             ),

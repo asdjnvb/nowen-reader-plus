@@ -56,6 +56,20 @@ enum ComicBackdrop {
       .firstWhere((e) => e.name == name, orElse: () => ComicBackdrop.graphite);
 }
 
+/// 阅读方向锁。全局默认锁竖屏，只在漫画阅读器里按需放开：
+/// 双页 / 宽图横过来看更舒服，退出阅读器会恢复竖屏锁定。
+enum ComicOrientation {
+  portrait('竖屏'),
+  landscape('横屏'),
+  auto('自动旋转');
+
+  const ComicOrientation(this.label);
+  final String label;
+
+  static ComicOrientation fromName(String? name) => ComicOrientation.values
+      .firstWhere((e) => e.name == name, orElse: () => ComicOrientation.portrait);
+}
+
 /// 漫画阅读器偏好。只作用于漫画阅读器，和小说阅读设置互不影响（原型 P8b 的要求）。
 class ComicSettings {
   const ComicSettings({
@@ -70,6 +84,8 @@ class ComicSettings {
     this.precacheBack = 2,
     this.precacheForward = 4,
     this.volumePrecache = 4,
+    this.orientation = ComicOrientation.portrait,
+    this.volumeKeys = true,
   });
 
   final bool doublePage;
@@ -101,6 +117,12 @@ class ComicSettings {
   /// 章节级预取：快读完一话时，提前拉下一话的前 N 页。0 = 关
   final int volumePrecache;
 
+  /// 屏幕方向：默认竖屏，可切横屏或自动旋转（只影响阅读器）
+  final ComicOrientation orientation;
+
+  /// 音量键翻页：音量下 = 下一页，音量上 = 上一页
+  final bool volumeKeys;
+
   /// 遮罩不透明度：亮度越低盖得越黑
   double get dimOpacity => (1 - brightness).clamp(0.0, 0.55);
 
@@ -116,6 +138,8 @@ class ComicSettings {
     int? precacheBack,
     int? precacheForward,
     int? volumePrecache,
+    ComicOrientation? orientation,
+    bool? volumeKeys,
   }) => ComicSettings(
     doublePage: doublePage ?? this.doublePage,
     pageMode: pageMode ?? this.pageMode,
@@ -128,6 +152,8 @@ class ComicSettings {
     precacheBack: precacheBack ?? this.precacheBack,
     precacheForward: precacheForward ?? this.precacheForward,
     volumePrecache: volumePrecache ?? this.volumePrecache,
+    orientation: orientation ?? this.orientation,
+    volumeKeys: volumeKeys ?? this.volumeKeys,
   );
 
   static const _kDouble = 'comic.reader.doublePage';
@@ -141,6 +167,8 @@ class ComicSettings {
   static const _kPrecacheBack = 'comic.reader.precacheBack';
   static const _kPrecacheForward = 'comic.reader.precacheForward';
   static const _kVolumePrecache = 'comic.reader.volumePrecache';
+  static const _kOrientation = 'comic.reader.orientation';
+  static const _kVolumeKeys = 'comic.reader.volumeKeys';
 
   /// 老版本只有「夜间减亮」开关，迁移成 0.62 的亮度
   static const _kNightLegacy = 'comic.reader.nightDim';
@@ -166,6 +194,8 @@ class ComicSettings {
           (sp.getInt(_kPrecacheForward) ?? def.precacheForward).clamp(1, 10),
       volumePrecache:
           (sp.getInt(_kVolumePrecache) ?? def.volumePrecache).clamp(0, 10),
+      orientation: ComicOrientation.fromName(sp.getString(_kOrientation)),
+      volumeKeys: sp.getBool(_kVolumeKeys) ?? def.volumeKeys,
     );
   }
 
@@ -182,6 +212,8 @@ class ComicSettings {
     await sp.setInt(_kPrecacheBack, precacheBack);
     await sp.setInt(_kPrecacheForward, precacheForward);
     await sp.setInt(_kVolumePrecache, volumePrecache);
+    await sp.setString(_kOrientation, orientation.name);
+    await sp.setBool(_kVolumeKeys, volumeKeys);
     // 老 key 清掉，免得以后又被读回来
     await sp.remove(_kNightLegacy);
   }

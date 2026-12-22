@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
@@ -11,6 +12,7 @@ import '../../core/theme.dart';
 import '../../core/ui_prefs.dart';
 import '../../widgets/comic_row.dart';
 import '../../widgets/comic_tile.dart';
+import '../../widgets/empty_state.dart';
 import '../../widgets/popover.dart';
 import 'comic_download_view.dart';
 import 'online_search_view.dart';
@@ -26,7 +28,10 @@ import '../../widgets/ui.dart';
 /// 分面（分类 / 原作 / 标签）来自 `/api/categories`、`/api/publishers`、`/api/tags`。
 /// 空关键词但有筛选条件时也会出结果 —— 这里不做「必须输入才能搜」的限制。
 class LibrarySearchPage extends StatefulWidget {
-  const LibrarySearchPage({super.key});
+  const LibrarySearchPage({super.key, this.initialDownload = false});
+
+  /// 从设置「漫画下载」入口进来：直接停在漫画下载分段
+  final bool initialDownload;
 
   @override
   State<LibrarySearchPage> createState() => _LibrarySearchPageState();
@@ -34,6 +39,8 @@ class LibrarySearchPage extends StatefulWidget {
 
 class _LibrarySearchPageState extends State<LibrarySearchPage> {
   static const String _kHistory = 'search.history';
+  static const String _kQuery = 'search.query';
+  static const String _kFilter = 'search.filter';
   static const int _historyMax = 12;
 
   final TextEditingController _ctrl = TextEditingController();
@@ -48,7 +55,7 @@ class _LibrarySearchPageState extends State<LibrarySearchPage> {
   bool _online = false;
 
   /// 第三个分段：内置漫画源（哔咔 / 禁漫）搜索下载，与在线书源无关。
-  bool _download = false;
+  late bool _download = widget.initialDownload;
   final GlobalKey<ComicDownloadViewState> _downloadView =
       GlobalKey<ComicDownloadViewState>();
 
@@ -97,7 +104,8 @@ class _LibrarySearchPageState extends State<LibrarySearchPage> {
     _scroll.addListener(_onScroll);
     UiPrefs.onlineEnabled.addListener(_onOnlinePrefChanged);
     // 返回键先收起键盘，而不是退出 App
-    BackInterceptor.register(this, _consumeBack);
+    // 作用域 1 = 搜索页签：切到别的页签后不再悄悄吞返回键
+    BackInterceptor.register(this, _consumeBack, scope: 1);
     // SessionScope 是 InheritedWidget，initState 里取不到 api
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
@@ -114,11 +122,8 @@ class _LibrarySearchPageState extends State<LibrarySearchPage> {
     return false;
   }
 
-  /// 设置里关掉在线书库后，「本地 / 在线」分段整条收起。
-  ///
-  /// 只隐藏「在线」那个 tab 不行：剩一个「本地」独占整行既没意义也难看，
-  /// 所以连分段条一起去掉，搜索框换成纯本地样式。万一当时正停在线模式，
-  /// 顺手退回本地，避免界面上没有出口。
+  /// 设置里关掉在线书库后，只隐藏「在线」分段并退回本地；
+  /// 「本地 / 漫画下载」分段条保留（漫画下载独立于在线开关）。
   void _onOnlinePrefChanged() {
     if (!mounted) return;
     setState(() {
@@ -153,7 +158,85 @@ class _LibrarySearchPageState extends State<LibrarySearchPage> {
   Future<void> _loadHistory() async {
     final sp = await SharedPreferences.getInstance();
     if (!mounted) return;
-    setState(() => _history = sp.getStringList(_kHistory) ?? const <String>[]);
+    final history = sp.getStringList(_kHistory) ?? const <String>[];
+    final savedQuery = sp.getString(_kQuery) ?? '';
+    ComicFilter? savedFilter;
+    final rawFilter = sp.getString(_kFilter);
+    if (rawFilter != null && rawFilter.isNotEmpty) {
+      try {
+        final map = jsonDecode(rawFilter);
+        if (map is Map<String, dynamic>) savedFilter = _filterFromMap(map);
+      } catch (_) {
+        // 旧版本 / 脏数据忽略，从默认筛选开始
+      }
+    }
+    final f = savedFilter;
+    setState(() {
+      _history = history;
+      if (savedQuery.isNotEmpty) {
+        _query = savedQuery;
+        _ctrl.text = savedQuery;
+      }
+      if (f != null) _filter = f;
+    });
+    // 上次停在有条件的搜索状态：进来直接恢复结果，不用重新输一遍
+    if (_active && !_online && !_download) _fetch(reset: true);
+  }
+
+  /// 把当前搜索词与筛选条件落盘，下次进搜索页自动恢复
+  Future<void> _persistState() async {
+    final sp = await SharedPreferences.getInstance();
+    if (_query.isEmpty) {
+      await sp.remove(_kQuery);
+    } else {
+      await sp.setString(_kQuery, _query);
+    }
+    if (_filter == const ComicFilter()) {
+      await sp.remove(_kFilter);
+    } else {
+      await sp.setString(_kFilter, jsonEncode(_filterToMap(_filter)));
+    }
+  }
+
+  static Map<String, dynamic> _filterToMap(ComicFilter f) => <String, dynamic>{
+    'kind': f.kind.name,
+    'favoritesOnly': f.favoritesOnly,
+    'status': f.status?.value,
+    'sort': f.sort.name,
+    'tags': f.tags,
+    'tagNames': f.tagNames,
+    'category': f.category,
+    'author': f.author,
+    'publisher': f.publisher,
+    'scopeName': f.scopeName,
+    'libraryIds': f.libraryIds,
+  };
+
+  static ComicFilter _filterFromMap(Map<String, dynamic> m) {
+    final kind = ComicKind.values.firstWhere(
+      (e) => e.name == m['kind'],
+      orElse: () => ComicKind.all,
+    );
+    final sort = ComicSort.values.firstWhere(
+      (e) => e.name == m['sort'],
+      orElse: () => ComicSort.addedAt,
+    );
+    List<String> strs(Object? raw) => raw is List
+        ? raw.whereType<String>().toList(growable: false)
+        : const <String>[];
+    return ComicFilter(
+      kind: kind,
+      favoritesOnly: m['favoritesOnly'] == true,
+      status: ReadingStatus.fromValue(m['status'] as String?),
+      sort: sort,
+      tags: strs(m['tags']),
+      tagNames: strs(m['tagNames']),
+      category: m['category'] as String?,
+      author: m['author'] as String?,
+      publisher: m['publisher'] as String?,
+      scopeName: m['scopeName'] as String?,
+      libraryIds: strs(m['libraryIds']),
+    );
   }
 
   Future<void> _remember(String raw) async {
@@ -207,6 +290,7 @@ class _LibrarySearchPageState extends State<LibrarySearchPage> {
       final q = value.trim();
       if (q == _query) return;
       setState(() => _query = q);
+      _persistState();
       _reload();
     });
   }
@@ -216,6 +300,7 @@ class _LibrarySearchPageState extends State<LibrarySearchPage> {
     final q = value.trim();
     setState(() => _query = q);
     if (q.isNotEmpty) _remember(q);
+    _persistState();
     _focus.unfocus();
     if (_download) {
       // 漫画源是「按下才搜」：源站慢，且禁漫 PID / 链接不适合边打字边搜
@@ -228,6 +313,7 @@ class _LibrarySearchPageState extends State<LibrarySearchPage> {
   void _applyFilter(ComicFilter next) {
     if (next == _filter) return;
     setState(() => _filter = next);
+    _persistState();
     _reload();
   }
 
@@ -457,11 +543,12 @@ class _LibrarySearchPageState extends State<LibrarySearchPage> {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
-    // 在线书库总开关只管 Legado 在线书源；漫画下载是独立接口，不受它影响
+    // 在线书库总开关只管 Legado 在线书源；漫画下载是独立接口，不受它影响。
+    // 分段条始终显示（本地 / 漫画下载常驻，在线分段跟随开关），
+    // 这样关掉在线功能后仍然能切到漫画下载。
     final onlineOn = UiPrefs.onlineEnabled.value;
     final showOnline = onlineOn && _online && !_download;
     final showDownload = _download;
-    final showSegments = onlineOn || showDownload;
     return Scaffold(
       appBar: AppBar(
         titleSpacing: 16,
@@ -484,13 +571,12 @@ class _LibrarySearchPageState extends State<LibrarySearchPage> {
       ),
       body: Column(
         children: <Widget>[
-          if (showSegments)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-              child: _segmented(c, onlineOn),
-            ),
           Padding(
-            padding: EdgeInsets.fromLTRB(16, showSegments ? 12 : 8, 16, 0),
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+            child: _segmented(c, onlineOn),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
             child: showDownload
                 ? _comicDownloadSearchCard(c)
                 : showOnline
@@ -1304,20 +1390,15 @@ class _LibrarySearchPageState extends State<LibrarySearchPage> {
         _filter.hasLibrary;
 
     return ListView(
-      padding: const EdgeInsets.fromLTRB(24, 56, 24, 24),
+      padding: const EdgeInsets.fromLTRB(24, 40, 24, 24),
       children: <Widget>[
-        Icon(Icons.search_off_rounded, size: 34, color: c.muted),
-        const SizedBox(height: 14),
-        Text(
-          _query.isEmpty ? '这个条件下没有书' : '没有匹配「$_query」的书',
-          textAlign: TextAlign.center,
-          style: TextStyle(fontSize: 15, color: c.ink),
-        ),
-        const SizedBox(height: 8),
-        Text(
-          hasFilter ? '换个关键词，或把筛选条件放宽一点。' : '换个关键词试试，书名的一部分也能搜到。',
-          textAlign: TextAlign.center,
-          style: TextStyle(fontSize: 13, color: c.sub, height: 1.65),
+        EmptyState(
+          icon: Icons.search_off_rounded,
+          title: _query.isEmpty ? '这个条件下没有书' : '没有匹配「$_query」的书',
+          message: hasFilter
+              ? '换个关键词，或把筛选条件放宽一点。'
+              : '换个关键词试试，书名的一部分也能搜到。',
+          padding: EdgeInsets.zero,
         ),
         const SizedBox(height: 20),
         Row(

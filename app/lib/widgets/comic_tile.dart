@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../core/api.dart';
+import '../core/haptics.dart';
 import '../core/session_scope.dart';
 import '../core/theme.dart';
 import 'cover.dart';
@@ -69,6 +70,7 @@ class _ComicTileState extends State<ComicTile> {
           ? (await api.toggleSeriesFavorite(comic.seriesId)).favorite
           : await api.toggleFavorite(comic.id);
       if (!mounted) return;
+      Haptics.medium();
       setState(() {
         _fav = result;
         _busy = false;
@@ -116,7 +118,13 @@ class _ComicTileState extends State<ComicTile> {
                         ),
                       )
                     else
-                      CoverImage(url: coverUrl, headers: widget.headers),
+                      Hero(
+                        tag: 'comic-cover-${comic.id}',
+                        child: CoverImage(
+                          url: coverUrl,
+                          headers: widget.headers,
+                        ),
+                      ),
                     Positioned(
                       left: 5,
                       top: 5,

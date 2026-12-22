@@ -50,6 +50,9 @@ class _MetadataEditPageState extends State<MetadataEditPage> {
   List<FacetItem> _allCategories = <FacetItem>[];
   List<FacetItem> _allTags = <FacetItem>[];
 
+  /// 已有原作（后端 publishers 分面），供「原作」字段选择已有数据。
+  List<FacetItem> _allPublishers = <FacetItem>[];
+
   bool _writeBack = false;
   bool _saving = false;
 
@@ -82,10 +85,12 @@ class _MetadataEditPageState extends State<MetadataEditPage> {
         _api.comic(widget.comicId),
         _api.categories(),
         _api.tags(),
+        _safePublishers(),
       ]);
       final detail = results[0] as ComicDetail;
       _allCategories = results[1] as List<FacetItem>;
       _allTags = results[2] as List<FacetItem>;
+      _allPublishers = results[3] as List<FacetItem>;
 
       _title.text = detail.brief.title;
       _author.text = detail.brief.author ?? '';
@@ -267,6 +272,35 @@ class _MetadataEditPageState extends State<MetadataEditPage> {
     return a.any((x) => !b.contains(x));
   }
 
+  /// 已有原作列表只是辅助选择，拉取失败不影响编辑页其它内容。
+  Future<List<FacetItem>> _safePublishers() async {
+    try {
+      return await _api.publishers();
+    } catch (_) {
+      return FacetItem.empty;
+    }
+  }
+
+  Future<void> _pickPublisher() async {
+    final c = context.colors;
+    final picked = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: c.card,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+      ),
+      builder: (ctx) => _PublisherPicker(
+        options: _allPublishers,
+        selected: _publisher.text.trim(),
+        colors: c,
+      ),
+    );
+    if (picked == null || !mounted) return;
+    _publisher.text = picked;
+    setState(() {});
+  }
+
   Future<void> _pickPills({required bool isCategory}) async {
     final c = context.colors;
     final seed = isCategory ? _allCategories : _allTags;
@@ -353,7 +387,26 @@ class _MetadataEditPageState extends State<MetadataEditPage> {
                 _card(<Widget>[
                   _field('书名', _title, c),
                   _field('作者', _author, c),
-                  _field('原作', _publisher, c, hint: '出版方 / 原作名'),
+                  _field(
+                    '原作',
+                    _publisher,
+                    c,
+                    hint: '出版方 / 原作名',
+                    trailing: IconButton(
+                      tooltip: '从已有原作选择',
+                      onPressed: _pickPublisher,
+                      icon: Icon(
+                        Icons.expand_more_rounded,
+                        size: 21,
+                        color: c.accentDeep,
+                      ),
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints(
+                        minWidth: 32,
+                        minHeight: 32,
+                      ),
+                    ),
+                  ),
                   _field('年份', _year, c, hint: '如 2024', numeric: true),
                 ], c),
                 if (!(_detail?.brief.isOnline ?? true) &&
@@ -599,6 +652,7 @@ class _MetadataEditPageState extends State<MetadataEditPage> {
     AppColors c, {
     String? hint,
     bool numeric = false,
+    Widget? trailing,
   }) => Row(
     children: <Widget>[
       SizedBox(
@@ -619,6 +673,7 @@ class _MetadataEditPageState extends State<MetadataEditPage> {
           ),
         ),
       ),
+      ?trailing,
     ],
   );
 
@@ -849,6 +904,140 @@ class _PillPickerState extends State<_PillPicker> {
                 ),
               ],
             ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 已有原作选择器（单选）：顶部搜索 + 按引用数排序，点一项直接填回输入框。
+class _PublisherPicker extends StatefulWidget {
+  const _PublisherPicker({
+    required this.options,
+    required this.selected,
+    required this.colors,
+  });
+
+  final List<FacetItem> options;
+  final String selected;
+  final AppColors colors;
+
+  @override
+  State<_PublisherPicker> createState() => _PublisherPickerState();
+}
+
+class _PublisherPickerState extends State<_PublisherPicker> {
+  final _controller = TextEditingController();
+  String _query = '';
+
+  @override
+  void initState() {
+    super.initState();
+    _controller.addListener(() {
+      if (mounted) {
+        setState(() => _query = _controller.text.trim().toLowerCase());
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = widget.colors;
+    final filtered = widget.options
+        .where((f) => f.name.toLowerCase().contains(_query))
+        .toList()
+      ..sort((a, b) {
+        final byCount = b.count.compareTo(a.count);
+        return byCount != 0 ? byCount : a.name.compareTo(b.name);
+      });
+    final shown = filtered.take(80).toList();
+
+    return SafeArea(
+      child: Padding(
+        padding: EdgeInsets.only(
+          left: 18,
+          right: 18,
+          top: 14,
+          bottom: MediaQuery.of(context).viewInsets.bottom + 16,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            Text(
+              '选择原作',
+              style: TextStyle(
+                fontSize: 15,
+                fontWeight: FontWeight.w700,
+                color: c.ink,
+              ),
+            ),
+            const SizedBox(height: 10),
+            UiSearchCard(
+              height: 42,
+              fill: c.fill,
+              border: Colors.transparent,
+              controller: _controller,
+              hint: '搜索已有原作；没有的请关掉后手输',
+              textStyle: TextStyle(fontSize: 13, color: c.ink),
+              hintStyle: TextStyle(fontSize: 11, color: c.muted),
+            ),
+            const SizedBox(height: 6),
+            if (shown.isEmpty)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 26),
+                child: Text(
+                  _query.isEmpty
+                      ? '还没有已有原作，直接手输即可'
+                      : '没有匹配「$_query」的已有原作，关掉后手输新建即可',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 12, color: c.muted, height: 1.6),
+                ),
+              )
+            else
+              Flexible(
+                child: ListView.builder(
+                  shrinkWrap: true,
+                  itemCount: shown.length,
+                  itemBuilder: (context, i) {
+                    final f = shown[i];
+                    final on = f.name == widget.selected;
+                    return ListTile(
+                      dense: true,
+                      title: Text(
+                        f.name,
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          color: on ? c.accentDeep : c.ink,
+                          fontWeight: on ? FontWeight.w600 : null,
+                        ),
+                      ),
+                      subtitle: Text(
+                        '${f.count} 本引用',
+                        style: TextStyle(fontSize: 10, color: c.muted),
+                      ),
+                      trailing: on
+                          ? Icon(Icons.check_rounded, size: 18, color: c.accent)
+                          : null,
+                      onTap: () => Navigator.pop(context, f.name),
+                    );
+                  },
+                ),
+              ),
+            if (filtered.length > shown.length)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text(
+                  '只显示前 ${shown.length} 项，继续输入关键词缩小范围',
+                  style: TextStyle(fontSize: 10, color: c.muted),
+                ),
+              ),
           ],
         ),
       ),

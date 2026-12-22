@@ -48,10 +48,10 @@ int _savedColumns = 3;
 bool _savedListView = false;
 
 String _sortParam(_DirSort s) => switch (s) {
-      _DirSort.name => 'name',
-      _DirSort.worksDesc => 'works_desc',
-      _DirSort.worksAsc => 'works_asc',
-    };
+  _DirSort.name => 'name',
+  _DirSort.worksDesc => 'works_desc',
+  _DirSort.worksAsc => 'works_asc',
+};
 
 class _DirectoryPickerDialog extends StatefulWidget {
   const _DirectoryPickerDialog({
@@ -254,8 +254,7 @@ class _DirectoryPickerDialogState extends State<_DirectoryPickerDialog> {
     _goTo(crumb.path, _crumbs.sublist(0, idx + 1));
   }
 
-  String _absCover(String url) =>
-      url.isEmpty ? '' : widget.api.absolute(url);
+  String _absCover(String url) => url.isEmpty ? '' : widget.api.absolute(url);
 
   @override
   Widget build(BuildContext context) {
@@ -264,27 +263,37 @@ class _DirectoryPickerDialogState extends State<_DirectoryPickerDialog> {
     final w = (size.width - 24).clamp(320.0, 880.0).toDouble();
     final h = (size.height - 96).clamp(420.0, 760.0).toDouble();
 
-    return Dialog(
-      insetPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 48),
-      backgroundColor: c.card,
-      surfaceTintColor: Colors.transparent,
-      elevation: 0,
-      clipBehavior: Clip.antiAlias,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(AppRadii.xl),
-        side: BorderSide(color: c.line),
-      ),
-      child: SizedBox(
-        width: w,
-        height: h,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: <Widget>[
-            _buildHeader(c),
-            _buildToolbar(c),
-            Expanded(child: ColoredBox(color: c.bg, child: _buildBody(c))),
-            _buildFooter(c),
-          ],
+    return PopScope(
+      // 在子目录里按返回键先回上级目录；退到「全部作品」根后才关闭弹窗
+      canPop: _crumbs.isEmpty,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) return;
+        _goUp();
+      },
+      child: Dialog(
+        insetPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 48),
+        backgroundColor: c.card,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+        clipBehavior: Clip.antiAlias,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppRadii.xl),
+          side: BorderSide(color: c.line),
+        ),
+        child: SizedBox(
+          width: w,
+          height: h,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              _buildHeader(c),
+              _buildToolbar(c),
+              Expanded(
+                child: ColoredBox(color: c.bg, child: _buildBody(c)),
+              ),
+              _buildFooter(c),
+            ],
+          ),
         ),
       ),
     );
@@ -632,10 +641,7 @@ class _DirectoryPickerDialogState extends State<_DirectoryPickerDialog> {
         title: searching ? '没有匹配的目录' : '这一层没有目录',
         message: searching ? '换个关键词试试' : null,
         action: searching
-            ? TextButton(
-                onPressed: _clearSearch,
-                child: const Text('清除搜索'),
-              )
+            ? TextButton(onPressed: _clearSearch, child: const Text('清除搜索'))
             : null,
       );
     }
@@ -710,10 +716,7 @@ class _DirectoryPickerDialogState extends State<_DirectoryPickerDialog> {
                 style: TextStyle(fontSize: 12.5, color: c.sub, height: 1.5),
               ),
             ],
-            if (action != null) ...<Widget>[
-              const SizedBox(height: 10),
-              action,
-            ],
+            if (action != null) ...<Widget>[const SizedBox(height: 10), action],
           ],
         ),
       ),
@@ -864,8 +867,7 @@ class _DirectoryPickerDialogState extends State<_DirectoryPickerDialog> {
                       ? Container(
                           decoration: BoxDecoration(
                             color: c.fill,
-                            borderRadius:
-                                BorderRadius.circular(AppRadii.xs),
+                            borderRadius: BorderRadius.circular(AppRadii.xs),
                           ),
                           alignment: Alignment.center,
                           child: Icon(
@@ -909,11 +911,7 @@ class _DirectoryPickerDialogState extends State<_DirectoryPickerDialog> {
                   ),
                 ),
                 const SizedBox(width: 6),
-                Icon(
-                  Icons.chevron_right_rounded,
-                  size: 18,
-                  color: c.muted,
-                ),
+                Icon(Icons.chevron_right_rounded, size: 18, color: c.muted),
               ],
             ),
           ),
@@ -957,12 +955,8 @@ class _DirectoryPickerDialogState extends State<_DirectoryPickerDialog> {
           ),
           const SizedBox(width: 8),
           FilledButton(
-            onPressed: () => Navigator.of(context).pop(
-              DirectoryPick(
-                _parent,
-                root ? '全部作品' : _crumbs.last.name,
-              ),
-            ),
+            onPressed: () => Navigator.of(context)
+                .pop(DirectoryPick(_parent, root ? '全部作品' : _crumbs.last.name)),
             child: Text(root ? '查看全部作品' : '查看本目录作品'),
           ),
         ],

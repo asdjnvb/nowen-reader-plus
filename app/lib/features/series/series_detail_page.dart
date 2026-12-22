@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import '../../core/api.dart';
 import '../../core/download_service.dart';
 import '../../core/export_service.dart';
+import '../../core/haptics.dart';
 import '../../core/session_scope.dart';
 import '../../core/theme.dart';
 import '../../widgets/cover.dart';
@@ -13,6 +14,7 @@ import '../../widgets/more_menu.dart';
 import '../../widgets/move_to_library_dialog.dart';
 import '../../widgets/share_dialog.dart';
 import '../../widgets/ui.dart';
+import '../detail/taxonomy_picker.dart';
 
 /// P6 版式的系列详情。
 ///
@@ -136,6 +138,181 @@ class _SeriesDetailPageState extends State<SeriesDetailPage> {
       '/library',
       extra: ComicFilter(tags: <String>[name], tagNames: <String>[name]),
     );
+  }
+
+  /// 头图「作者」→ 书架筛选（和单本详情页一样可点）
+  void _openAuthor(String name) {
+    context.push('/library', extra: ComicFilter(author: name, scopeName: name));
+  }
+
+  /// 头图「原作」→ 书架筛选（和单本详情页一样可点）
+  void _openPublisher(String name) {
+    context.push(
+      '/library',
+      extra: ComicFilter(publisher: name, scopeName: name),
+    );
+  }
+
+  // ------------------------------------------------------------ 分类 / 标签维护
+  // 和单本详情页（`detail_page.dart`）保持同一套交互：管理员长按移除、
+  // 末尾「添加」胶囊新增。系列分类/标签接口都是整组覆盖，所以先组出完整列表再 PUT。
+
+  bool get _canManage => SessionScope.of(context).user?.isAdmin ?? false;
+
+  Future<bool> _confirmRemove(String kind, String name) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('移除$kind'),
+        content: Text('确定从本系列移除$kind「$name」吗？\n只解除这个系列的关联，不会删除$kind本身。'),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('取消'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('移除', style: TextStyle(color: Color(0xFFE5484D))),
+          ),
+        ],
+      ),
+    );
+    return ok == true;
+  }
+
+  /// 分类名 → slug；后端保存接口要 slugs，详情里只有中文名。
+  Future<List<String>> _categorySlugs(
+    ApiClient api,
+    List<String> names,
+  ) async {
+    final slugs = <String>[];
+    for (final name in names) {
+      final slug = await api.categorySlug(name);
+      if (slug != null && slug.isNotEmpty && !slugs.contains(slug)) {
+        slugs.add(slug);
+      }
+    }
+    return slugs;
+  }
+
+  Future<void> _addCategory() async {
+    final api = SessionScope.of(context).apiOrNull;
+    final detail = _detail;
+    if (api == null || detail == null) return;
+    final current = detail.series.categories;
+    final result = await CategoryPicker.show(
+      context,
+      api: api,
+      current: current,
+    );
+    if (result == null || result.isEmpty || !mounted) return;
+    try {
+      final slugs = await _categorySlugs(api, current);
+      for (final slug in result.slugs) {
+        if (!slugs.contains(slug)) slugs.add(slug);
+      }
+      // 新建的分类要先落库拿到 slug，再挂到系列上
+      for (final name in result.created) {
+        final cat = await api.createCategory(name);
+        if (cat.key.isNotEmpty && !slugs.contains(cat.key)) slugs.add(cat.key);
+      }
+      if (slugs.isEmpty) return;
+      await api.setSeriesCategories(widget.seriesId, slugs);
+      if (!mounted) return;
+      Haptics.medium();
+      _tipUndo('已添加 ${result.slugs.length + result.created.length} 个分类', () async {
+        final prev = await _categorySlugs(api, current);
+        await api.setSeriesCategories(widget.seriesId, prev);
+        if (mounted) await _load();
+      });
+      await _load();
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      _tip(e.isUnauthorized ? '登录已过期，请重新登录' : '添加分类失败：${e.message}');
+    }
+  }
+
+  Future<void> _removeCategory(String name) async {
+    final api = SessionScope.of(context).apiOrNull;
+    final detail = _detail;
+    if (api == null || detail == null) return;
+    if (!await _confirmRemove('分类', name) || !mounted) return;
+    try {
+      final remaining = detail.series.categories
+          .where((n) => n != name)
+          .toList(growable: false);
+      final slugs = await _categorySlugs(api, remaining);
+      await api.setSeriesCategories(widget.seriesId, slugs);
+      if (!mounted) return;
+      Haptics.medium();
+      _tipUndo('已移除分类「$name」', () async {
+        final prev = await _categorySlugs(api, detail.series.categories);
+        await api.setSeriesCategories(widget.seriesId, prev);
+        if (mounted) await _load();
+      });
+      await _load();
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      _tip(e.isUnauthorized ? '登录已过期，请重新登录' : '移除分类失败：${e.message}');
+    }
+  }
+
+  /// 页面上展示的标签（系列层为空时回退首卷，和 build 里一致）
+  List<String> _currentTags() {
+    final detail = _detail;
+    if (detail == null) return const <String>[];
+    final series = detail.series;
+    if (series.tags.isNotEmpty) return series.tags;
+    final first = detail.volumes.isEmpty ? null : detail.volumes.first.comic;
+    return first?.tags ?? const <String>[];
+  }
+
+  Future<void> _addTag() async {
+    final api = SessionScope.of(context).apiOrNull;
+    if (api == null || _detail == null) return;
+    final current = _currentTags();
+    final picked = await TagPicker.show(context, api: api, current: current);
+    if (picked == null || picked.isEmpty || !mounted) return;
+    try {
+      final next = <String>[...current];
+      for (final name in picked) {
+        if (!next.contains(name)) next.add(name);
+      }
+      await api.setSeriesTags(widget.seriesId, next);
+      if (!mounted) return;
+      Haptics.medium();
+      _tipUndo('已添加 ${picked.length} 个标签', () async {
+        await api.setSeriesTags(widget.seriesId, current);
+        if (mounted) await _load();
+      });
+      await _load();
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      _tip(e.isUnauthorized ? '登录已过期，请重新登录' : '添加标签失败：${e.message}');
+    }
+  }
+
+  Future<void> _removeTag(String name) async {
+    final api = SessionScope.of(context).apiOrNull;
+    if (api == null || _detail == null) return;
+    if (!await _confirmRemove('标签', name) || !mounted) return;
+    try {
+      final next = _currentTags()
+          .where((n) => n != name)
+          .toList(growable: false);
+      await api.setSeriesTags(widget.seriesId, next);
+      if (!mounted) return;
+      final prevTags = _currentTags();
+      Haptics.medium();
+      _tipUndo('已移除标签「$name」', () async {
+        await api.setSeriesTags(widget.seriesId, prevTags);
+        if (mounted) await _load();
+      });
+      await _load();
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      _tip(e.isUnauthorized ? '登录已过期，请重新登录' : '移除标签失败：${e.message}');
+    }
   }
 
   /// 三点菜单：贴着按钮展开「导出 / 分享 / 刷新」浮窗（不用底部弹窗）
@@ -427,6 +604,35 @@ class _SeriesDetailPageState extends State<SeriesDetailPage> {
       );
   }
 
+  /// 带「撤销」的提示：系列分类 / 标签整组覆盖保存后可以一键回到改前状态
+  void _tipUndo(String text, Future<void> Function() undo) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(text, style: const TextStyle(fontSize: 13)),
+          behavior: SnackBarBehavior.floating,
+          duration: const Duration(seconds: 4),
+          action: SnackBarAction(
+            label: '撤销',
+            onPressed: () async {
+              try {
+                await undo();
+                if (mounted) _tip('已撤销');
+              } on ApiException catch (e) {
+                if (mounted) {
+                  _tip(e.isUnauthorized ? '登录已过期，请重新登录' : '撤销失败：${e.message}');
+                }
+              } catch (e) {
+                if (mounted) _tip('撤销失败：$e');
+              }
+            },
+          ),
+        ),
+      );
+  }
+
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
@@ -483,23 +689,19 @@ class _SeriesDetailPageState extends State<SeriesDetailPage> {
         ? ''
         : api.thumbnailUrl(coverComicId);
 
-    // 系列层字段经常是空的（后端只扫到目录这一级），作者/标签这类
-    // 信息退回首卷，比整行留白好。
+    // 系列层字段经常是空的（后端只扫到目录这一级），作者这类信息退回首卷。
     final author = series.author.isNotEmpty
         ? series.author
         : (first?.author ?? '');
-    final meta = <String>[
-      if (author.isNotEmpty) author,
-      if (series.publisher.isNotEmpty) series.publisher,
-      '${series.itemCount} 卷',
-      if (series.fileSize > 0) _fmtSize(series.fileSize),
-    ].join(' · ');
+    // 原作：系列层字段为空时退回首卷（和作者/标签一致），
+    // 改成和单本详情一样的可点按键
+    final publisher = series.publisher.trim().isNotEmpty
+        ? series.publisher.trim()
+        : (first?.publisher.trim() ?? '');
 
-    final categories = series.categories.isNotEmpty
-        ? series.categories
-        : _splitGenres(
-            series.genre.isNotEmpty ? series.genre : (first?.genre ?? ''),
-          );
+    // 「分类」只认后端显式设置的分类（series.categories），
+    // 不再用 genre（类型/标签那串词）兜底。
+    final categories = series.categories;
     final tags = series.tags.isNotEmpty
         ? series.tags
         : (first?.tags ?? const <String>[]);
@@ -518,7 +720,10 @@ class _SeriesDetailPageState extends State<SeriesDetailPage> {
             SliverToBoxAdapter(
               child: _Hero(
                 title: series.title,
-                meta: meta,
+                author: author,
+                publisher: publisher,
+                unitLabel: '${series.itemCount} 卷',
+                sizeLabel: series.fileSize > 0 ? _fmtSize(series.fileSize) : null,
                 coverUrl: coverUrl,
                 headers: _headers,
                 progress: series.progress,
@@ -527,6 +732,10 @@ class _SeriesDetailPageState extends State<SeriesDetailPage> {
                 onBack: () => Navigator.of(context).maybePop(),
                 onFav: _toggleFav,
                 onMore: _showMoreMenu,
+                onAuthor: author.isEmpty ? null : () => _openAuthor(author),
+                onPublisher: publisher.isEmpty
+                    ? null
+                    : () => _openPublisher(publisher),
               ),
             ),
             SliverToBoxAdapter(
@@ -572,38 +781,50 @@ class _SeriesDetailPageState extends State<SeriesDetailPage> {
                           ),
                       ],
                     ),
-                    if (categories.isNotEmpty) ...<Widget>[
-                      const SectionTitle(
-                        '分类',
-                        padding: EdgeInsets.fromLTRB(0, 16, 0, 6),
+                    if (categories.isNotEmpty || _canManage)
+                      _InfoCard(
+                        title: '分类',
+                        trailing: _canManage ? '长按可移除' : null,
+                        child: Wrap(
+                          spacing: 7,
+                          runSpacing: 7,
+                          children: <Widget>[
+                            for (final name in categories)
+                              _Pill(
+                                label: name,
+                                onTap: () => _openCategory(name),
+                                onLongPress: _canManage
+                                    ? () => _removeCategory(name)
+                                    : null,
+                              ),
+                            if (_canManage)
+                              _AddPill(label: '添加', onTap: _addCategory),
+                          ],
+                        ),
                       ),
-                      Wrap(
-                        spacing: 7,
-                        runSpacing: 7,
-                        children: <Widget>[
-                          for (final name in categories)
-                            _Pill(
-                              label: name,
-                              onTap: () => _openCategory(name),
-                            ),
-                        ],
+                    if (tags.isNotEmpty || _canManage)
+                      _InfoCard(
+                        title: '标签',
+                        trailing: _canManage
+                            ? '共 ${tags.length} 个 · 长按可移除'
+                            : '共 ${tags.length} 个',
+                        child: Wrap(
+                          spacing: 7,
+                          runSpacing: 7,
+                          children: <Widget>[
+                            for (final name in tags)
+                              _Pill(
+                                label: name,
+                                onTap: () => _openTag(name),
+                                onLongPress: _canManage
+                                    ? () => _removeTag(name)
+                                    : null,
+                              ),
+                            if (_canManage)
+                              _AddPill(label: '添加', onTap: _addTag),
+                          ],
+                        ),
                       ),
-                    ],
-                    if (tags.isNotEmpty) ...<Widget>[
-                      SectionTitle(
-                        '标签',
-                        action: '共 ${tags.length} 个',
-                        padding: const EdgeInsets.fromLTRB(0, 16, 0, 6),
-                      ),
-                      Wrap(
-                        spacing: 7,
-                        runSpacing: 7,
-                        children: <Widget>[
-                          for (final name in tags)
-                            _Pill(label: name, onTap: () => _openTag(name)),
-                        ],
-                      ),
-                    ],
                     if (desc.isNotEmpty) ...<Widget>[
                       const SectionTitle(
                         '简介',
@@ -799,13 +1020,6 @@ class _SeriesDetailPageState extends State<SeriesDetailPage> {
     );
   }
 
-  /// 后端 genre 是「强暴, NTR, 长篇」这种逗号串
-  static List<String> _splitGenres(String raw) => raw
-      .split(RegExp(r'[,，、/]'))
-      .map((e) => e.trim())
-      .where((e) => e.isNotEmpty)
-      .toList(growable: false);
-
   static String _fmtSize(int bytes) {
     if (bytes <= 0) return '';
     const units = <String>['B', 'KB', 'MB', 'GB'];
@@ -840,7 +1054,10 @@ String _volumeName(SeriesVolume volume) {
 class _Hero extends StatelessWidget {
   const _Hero({
     required this.title,
-    required this.meta,
+    required this.author,
+    required this.publisher,
+    required this.unitLabel,
+    this.sizeLabel,
     required this.coverUrl,
     required this.headers,
     required this.progress,
@@ -849,10 +1066,15 @@ class _Hero extends StatelessWidget {
     required this.onBack,
     required this.onFav,
     required this.onMore,
+    this.onAuthor,
+    this.onPublisher,
   });
 
   final String title;
-  final String meta;
+  final String author;
+  final String publisher;
+  final String unitLabel;
+  final String? sizeLabel;
   final String coverUrl;
   final Map<String, String> headers;
   final double progress;
@@ -863,6 +1085,10 @@ class _Hero extends StatelessWidget {
   final VoidCallback onBack;
   final VoidCallback onFav;
   final VoidCallback onMore;
+
+  /// 作者 / 原作做成可点按键：点了带着收窄条件跳书架，和单本详情页一致
+  final VoidCallback? onAuthor;
+  final VoidCallback? onPublisher;
 
   @override
   Widget build(BuildContext context) {
@@ -956,20 +1182,104 @@ class _Hero extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(height: 7),
-                Text(
-                  meta,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: Colors.white.withValues(alpha: 0.84),
-                  ),
+                _SeriesMetaLine(
+                  author: author,
+                  publisher: publisher,
+                  unitLabel: unitLabel,
+                  sizeLabel: sizeLabel,
+                  onAuthor: onAuthor,
+                  onPublisher: onPublisher,
                 ),
               ],
             ),
           ),
         ],
       ),
+    );
+  }
+}
+
+/// 系列头图底部的小字行：作者 · 原作 · N 卷 · 大小。
+/// 作者 / 原作带虚线下划线、可点（点了跳按它筛选的书架），和单本详情页同款。
+class _SeriesMetaLine extends StatelessWidget {
+  const _SeriesMetaLine({
+    required this.author,
+    required this.publisher,
+    required this.unitLabel,
+    this.sizeLabel,
+    this.onAuthor,
+    this.onPublisher,
+  });
+
+  final String author;
+  final String publisher;
+  final String unitLabel;
+  final String? sizeLabel;
+  final VoidCallback? onAuthor;
+  final VoidCallback? onPublisher;
+
+  @override
+  Widget build(BuildContext context) {
+    const base = TextStyle(fontSize: 12, height: 1.3, color: Color(0xD6FFFFFF));
+    const dot = Padding(
+      padding: EdgeInsets.symmetric(horizontal: 5),
+      child: Text(
+        '·',
+        style: TextStyle(fontSize: 12, color: Color(0x73FFFFFF)),
+      ),
+    );
+    final link = base.copyWith(
+      decoration: TextDecoration.underline,
+      decorationStyle: TextDecorationStyle.dashed,
+      decorationColor: const Color(0x80FFFFFF),
+    );
+
+    return Row(
+      children: <Widget>[
+        if (author.isNotEmpty) ...<Widget>[
+          Flexible(
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: onAuthor,
+              child: Text(
+                author,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: onAuthor == null ? base : link,
+              ),
+            ),
+          ),
+          dot,
+        ],
+        if (publisher.isNotEmpty) ...<Widget>[
+          Flexible(
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: onPublisher,
+              child: Text(
+                publisher,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: onPublisher == null ? base : link,
+              ),
+            ),
+          ),
+          dot,
+        ],
+        if (unitLabel.isNotEmpty) ...<Widget>[
+          Text(unitLabel, style: base),
+          dot,
+        ],
+        if (sizeLabel != null && sizeLabel!.isNotEmpty)
+          Flexible(
+            child: Text(
+              sizeLabel!,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: base,
+            ),
+          ),
+      ],
     );
   }
 }
@@ -1247,10 +1557,13 @@ class _ActRow extends StatelessWidget {
 
 /// P6 `.pill`：12px、fill 底、outer 描边、全圆角。
 class _Pill extends StatelessWidget {
-  const _Pill({required this.label, this.onTap});
+  const _Pill({required this.label, this.onTap, this.onLongPress});
 
   final String label;
   final VoidCallback? onTap;
+
+  /// 管理员长按移除（分类 / 标签）
+  final VoidCallback? onLongPress;
 
   @override
   Widget build(BuildContext context) {
@@ -1266,11 +1579,119 @@ class _Pill extends StatelessWidget {
       child: Text(label, style: TextStyle(fontSize: 12, color: c.text2)),
     );
 
-    if (onTap == null) return body;
+    if (onTap == null && onLongPress == null) return body;
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: onTap,
+      onLongPress: onLongPress,
       child: body,
+    );
+  }
+}
+
+/// 「+ 添加」胶囊：跟在分类 / 标签后面，和单本详情页同款。
+class _AddPill extends StatelessWidget {
+  const _AddPill({required this.label, required this.onTap});
+
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(8, 5, 10, 5),
+        decoration: BoxDecoration(
+          color: c.accent.withValues(alpha: 0.07),
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(color: c.accent.withValues(alpha: 0.45)),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            Icon(Icons.add_rounded, size: 13, color: c.accent),
+            const SizedBox(width: 3),
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w500,
+                color: c.accent,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 详情页信息分区卡片：标题（左侧竖向渐变刻度）+ 内容，样式照单本详情页 `_InfoCard`。
+/// 系列页的卡片放在页面已内缩 16 的内容列里，所以外边距只留上边距。
+class _InfoCard extends StatelessWidget {
+  const _InfoCard({required this.title, required this.child, this.trailing});
+
+  final String title;
+  final Widget child;
+  final String? trailing;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return Container(
+      margin: const EdgeInsets.only(top: 16),
+      decoration: BoxDecoration(
+        color: c.card,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: c.line),
+        boxShadow: c.cardShadow,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Padding(
+            padding: const EdgeInsets.fromLTRB(15, 13, 15, 9),
+            child: Row(
+              children: <Widget>[
+                Container(
+                  width: 3,
+                  height: 12,
+                  margin: const EdgeInsets.only(right: 7),
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(4),
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: <Color>[c.accentLight, c.accent],
+                    ),
+                  ),
+                ),
+                Text(
+                  title,
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                    color: c.ink,
+                  ),
+                ),
+                const Spacer(),
+                if (trailing != null)
+                  Text(
+                    trailing!,
+                    style: TextStyle(fontSize: 12, color: c.sub),
+                  ),
+              ],
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(15, 0, 15, 14),
+            child: child,
+          ),
+        ],
+      ),
     );
   }
 }

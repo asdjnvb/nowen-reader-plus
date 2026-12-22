@@ -830,6 +830,7 @@ class ComicBrief {
     this.libraryId = '',
     this.description = '',
     this.genre = '',
+    this.publisher = '',
     this.sourceName = '',
   });
 
@@ -884,6 +885,9 @@ class ComicBrief {
   final String description;
   final String genre;
 
+  /// 原作（出版方）。列表/系列卷接口也会带，用于系列层缺省时退回首卷。
+  final String publisher;
+
   /// 在线书的来源书源名（后端 `metadataSource`，如「笔趣阁」），封面角标用。
   /// 本地书为空串。
   final String sourceName;
@@ -933,6 +937,7 @@ class ComicBrief {
     libraryId: libraryId,
     description: description,
     genre: genre,
+    publisher: publisher,
     sourceName: sourceName,
   );
 
@@ -966,6 +971,7 @@ class ComicBrief {
       libraryId: '${json['libraryId'] ?? ''}',
       description: '${json['description'] ?? ''}',
       genre: '${json['genre'] ?? ''}',
+      publisher: '${json['publisher'] ?? ''}',
       sourceName: '${json['metadataSource'] ?? ''}',
     );
   }

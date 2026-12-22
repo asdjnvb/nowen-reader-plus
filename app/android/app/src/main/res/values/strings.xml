@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="shortcut_continue">继续阅读</string>
+    <string name="shortcut_continue_long">继续上次阅读</string>
+    <string name="shortcut_search">搜索</string>
+    <string name="shortcut_search_long">搜索书库与书源</string>
+    <string name="shortcut_offline">离线书架</string>
+    <string name="shortcut_offline_long">打开离线书架</string>
+</resources>

@@ -9,6 +9,7 @@ import 'package:go_router/go_router.dart';
 import '../../core/api.dart';
 import '../../core/offline_library.dart';
 import '../../core/progress_sync.dart';
+import '../../core/haptics.dart';
 import '../../core/session_scope.dart';
 import '../../core/theme.dart';
 import 'comic_settings.dart';
@@ -59,6 +60,15 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
   final ScrollController _stripCtrl = ScrollController();
   final FocusNode _focus = FocusNode();
 
+  /// 长条模式：ListView 本体与「已构建页」的 key，用来读出每页在视口里的真实位置。
+  /// 长条页高由图片比例决定且懒加载，不能再用「页数比例 × maxScrollExtent」估算。
+  final GlobalKey _stripViewKey = GlobalKey();
+  final Map<int, GlobalKey> _stripKeys = <int, GlobalKey>{};
+  final Set<int> _stripBuilt = <int>{};
+
+  /// 长条跳页令牌：新跳页或用户触摸都会让旧的跳页流程作废
+  int _stripJumpToken = 0;
+
   /// 每个 spread 包含的 0 基页号
   List<List<int>> _spreads = const <List<int>>[];
 
@@ -89,12 +99,83 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
   /// 正在跳下一话：到底后的继续滑动只触发一次
   bool _jumpingVolume = false;
 
+  /// 本书书签（后端 `/api/comics/:id/bookmarks`），按页号升序
+  List<ReadingBookmark> _bookmarks = const <ReadingBookmark>[];
+
+  /// 原生音量键通道：阅读器打开期间接管，实现音量键翻页
+  static const MethodChannel _keyChannel = MethodChannel('nowen/keys');
+
+  /// 当前页对应的书签（同一页只记一个）
+  ReadingBookmark? get _currentBookmark {
+    for (final b in _bookmarks) {
+      if (b.index == _index) return b;
+    }
+    return null;
+  }
+
   @override
   void initState() {
     super.initState();
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
     // 长条模式的滚动监听只挂一次，不能在 build 里重复挂
     _stripCtrl.addListener(_onStripScroll);
+    _keyChannel.setMethodCallHandler(_onKeyChannel);
+  }
+
+  /// 原生侧收到音量键（仅在接管期间发来）
+  Future<dynamic> _onKeyChannel(MethodCall call) async {
+    if (call.method != 'volumeKey') return null;
+    if (!mounted || !_settings.volumeKeys) return null;
+    if ('${call.arguments}' == 'up') {
+      _prev();
+    } else {
+      _next();
+    }
+    return null;
+  }
+
+  void _syncVolumeCapture() {
+    unawaited(() async {
+      try {
+        await _keyChannel.invokeMethod<void>(
+          'setCapture',
+          _settings.volumeKeys && mounted,
+        );
+      } catch (_) {
+        // 非 Android 宿主 / 通道不可用时忽略
+      }
+    }());
+  }
+
+  /// 只在阅读器内放开屏幕方向，退出时恢复全局竖屏锁定
+  void _syncOrientation() {
+    final list = switch (_settings.orientation) {
+      ComicOrientation.portrait => const <DeviceOrientation>[
+        DeviceOrientation.portraitUp,
+      ],
+      ComicOrientation.landscape => const <DeviceOrientation>[
+        DeviceOrientation.landscapeLeft,
+        DeviceOrientation.landscapeRight,
+      ],
+      ComicOrientation.auto => const <DeviceOrientation>[
+        DeviceOrientation.portraitUp,
+        DeviceOrientation.landscapeLeft,
+        DeviceOrientation.landscapeRight,
+      ],
+    };
+    unawaited(SystemChrome.setPreferredOrientations(list));
+  }
+
+  Future<void> _loadBookmarks() async {
+    final api = _api;
+    if (api == null) return;
+    try {
+      final list = await api.bookmarks(widget.comicId);
+      if (!mounted) return;
+      setState(() => _bookmarks = list);
+    } catch (_) {
+      // 书签接口失败不影响阅读
+    }
   }
 
   @override
@@ -120,6 +201,9 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
       _headers = headers;
     });
     _syncImmersive();
+    _syncOrientation();
+    _syncVolumeCapture();
+    unawaited(_loadBookmarks());
     await _load();
   }
 
@@ -135,33 +219,34 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
     });
     try {
       // 系列导航和页面并行取，失败也不影响阅读；
-      // 本地（离线）书别等网络反查系列，最多等 1.5 秒就按单本模式继续
-      final navFuture = api.isLocal(widget.comicId)
-          ? api
-                .seriesNavOf(widget.comicId)
-                .timeout(
-                  const Duration(milliseconds: 1500),
-                  onTimeout: () => SeriesNav.empty,
-                )
-          : api.seriesNavOf(widget.comicId);
+      // 本地（离线）书别等网络反查系列，最多等 1.5 秒就按单本模式继续。
+      // 注意：反查系列一旦要把上万条系列翻几十页，可能耗几十秒，
+      // 所以**不能 await 它再放行页面**——先渲染，nav 回来再后台补上。
+      final navFuture = (api.isLocal(widget.comicId)
+              ? api
+                    .seriesNavOf(widget.comicId)
+                    .timeout(
+                      const Duration(milliseconds: 1500),
+                      onTimeout: () => SeriesNav.empty,
+                    )
+              : api.seriesNavOf(widget.comicId))
+          .catchError((Object _) => SeriesNav.empty);
       final pages = await api.pages(widget.comicId);
-      final nav = await navFuture;
       if (!mounted) return;
 
-      _buildSpreads(pages, _settings.doublePage);
+      _buildSpreads(pages, _settings.pageMode.isDouble);
       final want = widget.startPage ?? 0;
-      final pos = _spreadOf(
-        want.clamp(0, (pages.entries.isEmpty ? 1 : pages.entries.length) - 1),
-      );
+      final maxPage = (pages.entries.isEmpty ? 1 : pages.entries.length) - 1;
+      final safeWant = want.clamp(0, maxPage);
+      final pos = _spreadOf(safeWant);
+      // 双页一屏两页：进度页码统一记这一屏的首页号
+      final startIdx = _spreads.isEmpty ? safeWant : _spreads[pos].first;
 
       setState(() {
         _pages = pages;
         _loading = false;
-        _index = want.clamp(
-          0,
-          (pages.entries.isEmpty ? 1 : pages.entries.length) - 1,
-        );
-        _nav = nav;
+        _index = startIdx;
+        _nav = SeriesNav.empty;
         _pc = PageController(initialPage: pos, keepPage: false);
       });
       // initialPage 在首帧偶发不生效（尤其 reverse / 页面重建时）：
@@ -171,13 +256,19 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
         if (_pc!.page?.round() != pos) _pc!.jumpToPage(pos);
       });
       // 长条模式没有 PageView，滚动控制器初始停在顶部（第 1 页）。
-      // 首帧后按比例滚到记录页；定位期间屏蔽滚动回调，避免它把进度写回 0。
+      // 首帧后精确滚到记录页（按真实布局位置，不再用页数比例估算）；
+      // 定位期间屏蔽滚动回调，避免它把进度写回 0。
       if (_settings.pageMode == ComicPageMode.strip) {
-        _restoreStripPage(
-          want.clamp(0, (pages.entries.isEmpty ? 1 : pages.entries.length) - 1),
-        );
+        _restoreStripPage(safeWant);
       }
       _precacheAround(pos);
+
+      // 系列信息（上一话/下一话/第几话）后台回填：晚到不影响已显示的页面
+      unawaited(navFuture.then((nav) {
+        if (!mounted || nav.isEmpty) return;
+        setState(() => _nav = nav);
+        _maybePrecacheNextVolume();
+      }));
     } on ApiException catch (e) {
       if (!mounted) return;
       setState(() {
@@ -317,6 +408,18 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
     _pc?.dispose();
     _stripCtrl.dispose();
     _focus.dispose();
+    _keyChannel.setMethodCallHandler(null);
+    // 退出阅读器：交还音量键，并把屏幕方向锁回全局竖屏
+    unawaited(() async {
+      try {
+        await _keyChannel.invokeMethod<void>('setCapture', false);
+      } catch (_) {}
+    }());
+    unawaited(
+      SystemChrome.setPreferredOrientations(<DeviceOrientation>[
+        DeviceOrientation.portraitUp,
+      ]),
+    );
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     super.dispose();
   }
@@ -399,6 +502,7 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
       _toast('已经是最后一页');
       return;
     }
+    Haptics.tap();
     _pc?.nextPage(
       duration: const Duration(milliseconds: 220),
       curve: Curves.easeOut,
@@ -416,6 +520,7 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
       _toast('已经是第一页');
       return;
     }
+    Haptics.tap();
     _pc?.previousPage(
       duration: const Duration(milliseconds: 220),
       curve: Curves.easeOut,
@@ -427,23 +532,48 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
     return _pc!.page?.round() ?? _spreadOf(_index);
   }
 
-  void _jumpTo(int pageIndex) {
-    // 长条模式没有 PageView，改成按比例滚过去
+  /// 进度条滑杆的单位：单页/长条 = 每一页；双页 = 每一屏（spread）。
+  int get _sliderSlots {
+    final pages = _pages;
+    if (pages == null || pages.entries.isEmpty) return 1;
+    if (_settings.pageMode == ComicPageMode.double && _spreads.isNotEmpty) {
+      return _spreads.length;
+    }
+    return pages.entries.length;
+  }
+
+  /// 滑杆槽位对应的 0 基页号（双页取该屏首页）。
+  int _pageOfSlot(int slot) {
+    final pages = _pages;
+    if (pages == null || pages.entries.isEmpty) return 0;
+    if (_settings.pageMode == ComicPageMode.double && _spreads.isNotEmpty) {
+      return _spreads[slot.clamp(0, _spreads.length - 1)].first;
+    }
+    return slot.clamp(0, pages.entries.length - 1);
+  }
+
+  /// 当前页在滑杆上的槽位。
+  int _slotOfPage(int pageIndex) {
+    if (_settings.pageMode == ComicPageMode.double && _spreads.isNotEmpty) {
+      return _spreadOf(pageIndex);
+    }
+    return pageIndex;
+  }
+
+  void _jumpToSlot(int slot) {
+    final pages = _pages;
+    if (pages == null || pages.entries.isEmpty) return;
+    final pageIndex = _pageOfSlot(slot);
     if (_settings.pageMode == ComicPageMode.strip) {
-      final pages = _pages;
-      if (pages != null && pages.entries.isNotEmpty && _stripCtrl.hasClients) {
-        final max = _stripCtrl.position.maxScrollExtent;
-        final ratio = pageIndex / pages.entries.length;
-        _stripCtrl.jumpTo((max * ratio).clamp(0.0, max));
-      }
-      setState(() => _index = pageIndex);
-      _scheduleSave();
+      // 长条：按真实布局位置精确跳（异步多帧校正，见 _stripJumpToPage）
+      unawaited(_stripJumpToPage(pageIndex));
       return;
     }
-    final pos = _spreadOf(pageIndex);
+    final pos = _slotOfPage(pageIndex);
     _pc?.jumpToPage(pos);
     setState(() => _index = pageIndex);
     _scheduleSave();
+    _precacheAround(pos);
   }
 
   // ---------------------------------------------------------------
@@ -478,6 +608,8 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
       }
     }
     _syncImmersive();
+    _syncOrientation();
+    _syncVolumeCapture();
     _syncAutoTimer();
     unawaited(next.save());
   }
@@ -651,58 +783,217 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
     );
   }
 
-  /// 长条模式：把滚动条定位到记录页。
+  // ---------------------------------------------------------------
+  // 长条模式：按真实布局位置跳页 / 读取当前页
+  // ---------------------------------------------------------------
+
+  void _cancelStripJump() {
+    _stripJumpToken++;
+    _restoringStrip = false;
+  }
+
+  /// 读取当前已构建页面相对滚动视口顶部（y=0）的上下边界。
   ///
-  /// 长条用 ListView.builder 懒加载、每页高度按图片比例，总高随加载变化，
-  /// 所以不能用固定像素跳。这里用「页数比例 × 当前最大滚动距离」定位，
-  /// 并在图片陆续加载后分次校正；全程屏蔽滚动回调，避免它把进度写回第 1 页。
+  /// ListView.builder 只构建可视区及缓存区内的页，但已构建页的 RenderBox
+  /// 给出的是**真实**高度与位置，不受懒加载估算影响。
+  List<_StripBox> _stripBoxes() {
+    final viewRo = _stripViewKey.currentContext?.findRenderObject();
+    if (viewRo is! RenderBox || !viewRo.attached) return const <_StripBox>[];
+    final originTop = viewRo.localToGlobal(Offset.zero).dy;
+    final out = <_StripBox>[];
+    for (final i in _stripBuilt.toList(growable: false)) {
+      final ctx = _stripKeys[i]?.currentContext;
+      if (ctx == null) {
+        // 已经滚出构建范围被回收了，顺手清理
+        _stripBuilt.remove(i);
+        continue;
+      }
+      final ro = ctx.findRenderObject();
+      if (ro is! RenderBox || !ro.attached || !ro.hasSize) continue;
+      final top = ro.localToGlobal(Offset.zero).dy - originTop;
+      out.add(_StripBox(i, top, top + ro.size.height));
+    }
+    return out;
+  }
+
+  /// 视口顶部（坐标 [y]）当前压在哪一页。找不到精确覆盖时取最近的下方页。
+  int? _stripPageAtTop(double y, List<_StripBox> boxes) {
+    if (boxes.isEmpty) return null;
+    int? below;
+    var belowTop = double.infinity;
+    for (final b in boxes) {
+      if (b.top <= y + 0.5 && b.bottom > y + 0.5) return b.index;
+      if (b.top > y && b.top < belowTop) {
+        below = b.index;
+        belowTop = b.top;
+      }
+    }
+    if (below != null) return below;
+    var best = boxes.first;
+    for (final b in boxes) {
+      if (b.bottom > best.bottom) best = b;
+    }
+    return best.index;
+  }
+
+  /// 长条模式：精确跳到某一页，并把这一页顶部对齐视口顶部。
+  ///
+  /// 页高随图片比例变化、又是懒加载，旧的「页数比例 × maxScrollExtent」完全不准
+  /// （实测拖到中间会直接跳到倒数几页）。这里：已构建的页面直接量 RenderBox
+  /// 位置，未构建时用当前可见区的页高步进逼近，目标页构建后按真实位置对齐；
+  /// 最后短暂守候，抵消相邻页图片加载引起的高度变化。全程屏蔽滚动回调。
+  Future<void> _stripJumpToPage(int page) async {
+    final pages = _pages;
+    if (pages == null || pages.entries.isEmpty) return;
+    final total = pages.entries.length;
+    final target = page.clamp(0, total - 1);
+    final token = ++_stripJumpToken;
+    _restoringStrip = true;
+    if (mounted && _index != target) setState(() => _index = target);
+
+    bool alive() => mounted && token == _stripJumpToken && _pages != null;
+
+    // 等 ListView 挂上并完成首帧布局（刚切换阅读方式 / 首次加载时）
+    for (var i = 0; i < 20; i++) {
+      if (_stripCtrl.hasClients && _stripBoxes().isNotEmpty) break;
+      await WidgetsBinding.instance.endOfFrame;
+      if (!alive()) return;
+    }
+    if (!alive()) return;
+    if (!_stripCtrl.hasClients) {
+      _restoringStrip = false;
+      return;
+    }
+
+    double? offsetAt;
+    int? pageAt;
+    for (var iter = 0; iter < 16; iter++) {
+      if (!alive()) return;
+      final pos = _stripCtrl.position;
+      final boxes = _stripBoxes();
+      if (boxes.isEmpty) {
+        await WidgetsBinding.instance.endOfFrame;
+        continue;
+      }
+      _StripBox? tb;
+      for (final b in boxes) {
+        if (b.index == target) {
+          tb = b;
+          break;
+        }
+      }
+      if (tb != null) {
+        // 目标页已构建：按它顶部与视口顶部的真实偏差对齐
+        final delta = tb.top;
+        if (delta.abs() <= 0.5) break;
+        final next = (pos.pixels + delta).clamp(
+          pos.minScrollExtent,
+          pos.maxScrollExtent,
+        );
+        if ((next - pos.pixels).abs() <= 0.5) break;
+        _stripCtrl.jumpTo(next);
+      } else {
+        // 目标页还没构建：用当前视口所在页 + 局部页高估算要滚多少
+        final cur = _stripPageAtTop(0, boxes) ?? 0;
+        if (cur == target) break;
+        final hs = <double>[
+          for (final b in boxes)
+            if (b.bottom - b.top > 1) b.bottom - b.top,
+        ]..sort();
+        var avg = hs.isEmpty ? 400.0 : hs[hs.length ~/ 2];
+        // 有两次落点后用「偏移差 / 页差」作步长，页高不一致时也能收敛
+        if (offsetAt != null && pageAt != null && cur != pageAt) {
+          final slope = (pos.pixels - offsetAt) / (cur - pageAt);
+          if (slope.isFinite && slope > 1) avg = slope;
+        }
+        offsetAt = pos.pixels;
+        pageAt = cur;
+        final next = (pos.pixels + (target - cur) * avg).clamp(
+          pos.minScrollExtent,
+          pos.maxScrollExtent,
+        );
+        if ((next - pos.pixels).abs() <= 0.5) break;
+        _stripCtrl.jumpTo(next);
+      }
+      // 等新区域完成布局、构建出目标附近的页
+      await WidgetsBinding.instance.endOfFrame;
+      if (!alive()) return;
+      await WidgetsBinding.instance.endOfFrame;
+    }
+
+    // 落点守候：上一页/目标页的图片加载后页高会变，把目标页挤离顶部，这里持续拉回；
+    // 连续多次稳定，或用户触摸（Listener 取消令牌）就停。
+    var stable = 0;
+    for (var i = 0; i < 30; i++) {
+      if (!alive()) return;
+      final boxes = _stripBoxes();
+      _StripBox? tb;
+      for (final b in boxes) {
+        if (b.index == target) {
+          tb = b;
+          break;
+        }
+      }
+      if (tb == null) break;
+      final pos = _stripCtrl.position;
+      final delta = tb.top;
+      if (delta.abs() > 1) {
+        final next = (pos.pixels + delta).clamp(
+          pos.minScrollExtent,
+          pos.maxScrollExtent,
+        );
+        if ((next - pos.pixels).abs() > 0.5) {
+          stable = 0;
+          _stripCtrl.jumpTo(next);
+          await WidgetsBinding.instance.endOfFrame;
+          continue;
+        }
+      }
+      stable++;
+      if (stable >= 6) break;
+      await Future<void>.delayed(const Duration(milliseconds: 90));
+    }
+
+    if (!alive()) return;
+    _restoringStrip = false;
+    // 以最终实际画面为准同步底栏页码：滚到底取最后一页（末页可能顶不到视口顶）
+    final pos = _stripCtrl.position;
+    final atEnd = pos.pixels > 0 && pos.extentAfter <= 1;
+    final topPage = _stripPageAtTop(0, _stripBoxes());
+    final finalPage = atEnd ? total - 1 : (topPage ?? target);
+    if (mounted && finalPage != _index) {
+      setState(() => _index = finalPage);
+      _scheduleSave();
+    }
+    _maybePrecacheNextVolume();
+  }
+
+  /// 长条模式：滚到记录页（打开 / 切到长条时调用）。
   void _restoreStripPage(int page) {
     final pages = _pages;
     if (pages == null || pages.entries.isEmpty) return;
-    _restoringStrip = true;
-
-    void doJump() {
-      if (!mounted || !_stripCtrl.hasClients) return;
-      final max = _stripCtrl.position.maxScrollExtent;
-      if (max <= 0) return;
-      final ratio = page / pages.entries.length;
-      _stripCtrl.jumpTo((max * ratio).clamp(0.0, max));
-    }
-
-    WidgetsBinding.instance.addPostFrameCallback((_) => doJump());
-    // 图片解码后总高会变，分次校正对齐（页数比例与 _onStripScroll 的估算互逆）
-    Future<void>.delayed(const Duration(milliseconds: 180), () {
-      if (mounted) doJump();
-    });
-    Future<void>.delayed(const Duration(milliseconds: 500), () {
-      doJump();
-      if (mounted) {
-        _restoringStrip = false;
-        // 以最终落点为准同步底栏页码，别让底栏和实际画面打架
-        _onStripScroll();
-      }
-    });
+    unawaited(_stripJumpToPage(page.clamp(0, pages.entries.length - 1)));
   }
 
-  /// 长条模式滚动回调：估算当前在第几页，更新进度
+  /// 长条模式滚动回调：按实际布局判断当前页，更新进度
   void _onStripScroll() {
-    // 定位到记录页期间，滚动回调会把顶部误判为第 1 页并写回进度，屏蔽掉
+    // 程序化跳页期间屏蔽，避免中间落点把进度写乱
     if (_restoringStrip) return;
     if (!_stripCtrl.hasClients) return;
     final pages = _pages;
     if (pages == null || pages.entries.isEmpty) return;
+    final total = pages.entries.length;
     final position = _stripCtrl.position;
     if (position.maxScrollExtent <= 0) return;
-    final ratio = position.pixels / position.maxScrollExtent;
+    final boxes = _stripBoxes();
+    if (boxes.isEmpty) return;
+    final atEnd = position.pixels > 0 && position.extentAfter <= 1;
     // 滚到底还继续往上拉：进下一话
-    if (ratio >= 0.998 && _nav.next != null) {
+    if (atEnd && _nav.next != null) {
       _jumpNextVolume();
       return;
     }
-    final page = (ratio * pages.entries.length).round().clamp(
-      0,
-      pages.entries.length - 1,
-    );
+    final page = atEnd ? total - 1 : (_stripPageAtTop(0, boxes) ?? _index);
     if (page == _index) return;
     setState(() => _index = page);
     _scheduleSave();
@@ -712,6 +1003,7 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
   /// 长条模式左右点击时的滚动：向下/向上滚一屏
   void _stripScroll(int dir) {
     if (!_stripCtrl.hasClients) return;
+    _cancelStripJump();
     final position = _stripCtrl.position;
     final delta = dir * MediaQuery.of(context).size.height * 0.85;
     final target = (position.pixels + delta).clamp(
@@ -727,26 +1019,48 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
       return;
     }
     _stripCtrl.jumpTo(target);
+    // jumpTo 的通知在布局前触发，等这一帧布局完再按真实位置算页码
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _onStripScroll();
+    });
   }
 
   /// 长条模式：一整条竖向长图，滚到底就是下一话。
   ///
-  /// 用 ListView.builder 懒加载，滚到哪加载到哪；进度取当前最靠中间的页。
+  /// 用 ListView.builder 懒加载，滚到哪加载到哪；当前页由 [_stripBoxes]
+  /// 读已构建页的真实位置得出。
   Widget _buildStrip(ComicPages pages) {
-    return ListView.builder(
-      controller: _stripCtrl,
-      padding: EdgeInsets.zero,
-      itemCount: pages.entries.length,
-      itemBuilder: (_, i) {
-        return _StripPage(
-          key: ValueKey<int>(i),
-          url: _urlFor(i),
-          headers: _headers,
-          onZoomChanged: (z) {
-            if (_zoomed != z) setState(() => _zoomed = z);
-          },
-        );
+    return Listener(
+      // 用户一触摸就放弃程序化跳页，把控制权交还手势
+      onPointerDown: (_) {
+        if (_restoringStrip) {
+          _cancelStripJump();
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) _onStripScroll();
+          });
+        }
       },
+      child: ListView.builder(
+        key: _stripViewKey,
+        controller: _stripCtrl,
+        padding: EdgeInsets.zero,
+        itemCount: pages.entries.length,
+        itemBuilder: (_, i) {
+          _stripBuilt.add(i);
+          final key = _stripKeys.putIfAbsent(i, () => GlobalKey());
+          return KeyedSubtree(
+            key: key,
+            child: _StripPage(
+              key: ValueKey<int>(i),
+              url: _urlFor(i),
+              headers: _headers,
+              onZoomChanged: (z) {
+                if (_zoomed != z) setState(() => _zoomed = z);
+              },
+            ),
+          );
+        },
+      ),
     );
   }
 
@@ -857,6 +1171,14 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
                   ),
                 const SizedBox(width: 14),
                 _TapIcon(
+                  icon: _currentBookmark != null
+                      ? Icons.bookmarks_rounded
+                      : Icons.bookmarks_outlined,
+                  size: 20,
+                  onTap: _openBookmarks,
+                ),
+                const SizedBox(width: 14),
+                _TapIcon(
                   icon: Icons.tune_rounded,
                   size: 20,
                   onTap: _openSettings,
@@ -878,10 +1200,15 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
     final pages = _pages;
     if (pages == null) return const SizedBox.shrink();
     final total = pages.entries.length;
-    final maxIndex = (total - 1).clamp(1, 1 << 30).toDouble();
+    // 滑杆单位：单页/长条 = 页；双页 = 一屏（spread）。
+    // 双页若仍按页号做滑杆，拖到一屏的第二页后落地会弹回上一页（定位不准）。
+    final slots = _sliderSlots;
+    final maxIndex = (slots - 1).clamp(1, 1 << 30).toDouble();
+    final baseSlot = _slotOfPage(_index);
     // 拖滑杆时先只改页码预览，松手才真的跳页——否则每挪一格就跳一次，
     // 图片来不及加载，手感像被拽着走。
-    final shown = (_slideValue ?? _index.toDouble()).clamp(0.0, maxIndex);
+    final shown = (_slideValue ?? baseSlot.toDouble()).clamp(0.0, maxIndex);
+    final shownPage = _pageOfSlot(shown.round());
 
     return AnimatedPositioned(
       duration: const Duration(milliseconds: 200),
@@ -928,7 +1255,7 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
                           SizedBox(
                             width: 34,
                             child: Text(
-                              '${shown.round() + 1}',
+                              '${shownPage + 1}',
                               textAlign: TextAlign.right,
                               style: const TextStyle(
                                 color: Color(0xF2FFFFFF),
@@ -964,7 +1291,7 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
                                       setState(() => _slideValue = v),
                                   onChangeEnd: (v) {
                                     setState(() => _slideValue = null);
-                                    _jumpTo(v.round());
+                                    _jumpToSlot(v.round());
                                     // 手动定为别的位置后重新计时，别刚定位就被自动翻走
                                     _syncAutoTimer();
                                   },
@@ -1507,6 +1834,45 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
                       ),
                     ),
                   ),
+                  sectionTitle('屏幕方向'),
+                  choices(
+                    const <String>['竖屏', '横屏', '自动旋转'],
+                    _settings.orientation.index,
+                    (i) => apply(
+                      _settings.copyWith(
+                        orientation: ComicOrientation.values[i],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 4, 10, 0),
+                    child: Row(
+                      children: <Widget>[
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: const <Widget>[
+                              Text(
+                                '音量键翻页',
+                                style: TextStyle(fontSize: 13.5, color: ink),
+                              ),
+                              SizedBox(height: 2),
+                              Text(
+                                '音量下 = 下一页，音量上 = 上一页（仅阅读器内接管）',
+                                style: TextStyle(fontSize: 10.5, color: sub),
+                              ),
+                            ],
+                          ),
+                        ),
+                        UiSwitch(
+                          value: _settings.volumeKeys,
+                          onChanged: (v) =>
+                              apply(_settings.copyWith(volumeKeys: v)),
+                        ),
+                      ],
+                    ),
+                  ),
                   const SizedBox(height: 4),
                   Padding(
                     padding: const EdgeInsets.fromLTRB(16, 4, 10, 0),
@@ -1541,6 +1907,392 @@ class _ComicReaderPageState extends State<ComicReaderPage> {
             );
           },
         ),
+      ),
+    );
+  }
+
+  // ---------------------------------------------------------------
+  // 书签 / 笔记
+  // ---------------------------------------------------------------
+
+  /// 跳到指定 0 基页号（书签跳转用）：单页 / 双页走 PageView，长条走真实布局定位
+  void _gotoPageIndex(int page) {
+    final pages = _pages;
+    if (pages == null || pages.entries.isEmpty) return;
+    final target = page.clamp(0, pages.entries.length - 1);
+    Haptics.tap();
+    if (_settings.pageMode == ComicPageMode.strip) {
+      unawaited(_stripJumpToPage(target));
+      _scheduleSave();
+      return;
+    }
+    final pos = _spreadOf(target);
+    _pc?.jumpToPage(pos);
+    setState(() => _index = _spreads.isEmpty ? target : _spreads[pos].first);
+    _scheduleSave();
+    _precacheAround(pos);
+  }
+
+  Future<({String name, String note})?> _editBookmarkDialog({
+    required String title,
+    required String initialName,
+    String initialNote = '',
+  }) async {
+    final nameCtrl = TextEditingController(text: initialName);
+    final noteCtrl = TextEditingController(text: initialNote);
+    final result = await showDialog<({String name, String note})>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(title),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            TextField(
+              controller: nameCtrl,
+              maxLength: 40,
+              decoration: const InputDecoration(
+                labelText: '书签名称',
+                counterText: '',
+              ),
+            ),
+            const SizedBox(height: 8),
+            TextField(
+              controller: noteCtrl,
+              maxLines: 3,
+              minLines: 1,
+              maxLength: 200,
+              decoration: const InputDecoration(
+                labelText: '笔记（可选）',
+                counterText: '',
+              ),
+            ),
+          ],
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(
+              ctx,
+            ).pop((name: nameCtrl.text.trim(), note: noteCtrl.text.trim())),
+            child: const Text('保存'),
+          ),
+        ],
+      ),
+    );
+    nameCtrl.dispose();
+    noteCtrl.dispose();
+    return result;
+  }
+
+  /// 给当前页加书签（弹窗可写名称和笔记）；本页已有就移除
+  Future<void> _toggleCurrentBookmark() async {
+    final api = _api;
+    final pages = _pages;
+    if (api == null || pages == null) return;
+    final existing = _currentBookmark;
+    try {
+      if (existing != null) {
+        await api.deleteBookmark(widget.comicId, existing.id);
+        if (!mounted) return;
+        Haptics.medium();
+        setState(() {
+          _bookmarks = _bookmarks
+              .where((b) => b.id != existing.id)
+              .toList(growable: false);
+        });
+        _toast('已移除本页书签');
+        return;
+      }
+      final total = pages.entries.length;
+      final entry = _index < pages.entries.length
+          ? pages.entries[_index]
+          : null;
+      final defaultName = (entry != null && entry.label.isNotEmpty)
+          ? entry.label
+          : '第 ${_index + 1} 页';
+      final draft = await _editBookmarkDialog(
+        title: '添加书签',
+        initialName: defaultName,
+      );
+      if (draft == null || !mounted) return;
+      final saved = await api.upsertBookmark(
+        widget.comicId,
+        pageIndex: _index,
+        positionRatio: total <= 1 ? 0 : _index / (total - 1),
+        chapterTitle: pages.title,
+        name: draft.name.isEmpty ? defaultName : draft.name,
+        note: draft.note,
+      );
+      if (!mounted) return;
+      Haptics.medium();
+      if (saved == null) {
+        await _loadBookmarks();
+        if (mounted) _toast('已添加书签');
+        return;
+      }
+      setState(() {
+        _bookmarks = <ReadingBookmark>[
+          ..._bookmarks.where((b) => b.id != saved.id && b.index != _index),
+          saved,
+        ]..sort((a, b) => a.index.compareTo(b.index));
+      });
+      _toast('已添加书签 · 第 ${_index + 1} 页');
+    } on ApiException catch (e) {
+      if (mounted) _toast(e.message);
+    }
+  }
+
+  Future<void> _editBookmark(ReadingBookmark b) async {
+    final api = _api;
+    if (api == null) return;
+    final fallback = '第 ${b.index + 1} 页';
+    final draft = await _editBookmarkDialog(
+      title: '编辑书签',
+      initialName: b.name.isNotEmpty ? b.name : fallback,
+      initialNote: b.note,
+    );
+    if (draft == null || !mounted) return;
+    try {
+      final name = draft.name.isEmpty ? fallback : draft.name;
+      final saved = await api.upsertBookmark(
+        widget.comicId,
+        id: b.id,
+        pageIndex: b.pageIndex,
+        chapterIndex: b.chapterIndex,
+        positionRatio: b.positionRatio,
+        chapterTitle: b.chapterTitle,
+        name: name,
+        note: draft.note,
+      );
+      if (!mounted) return;
+      Haptics.medium();
+      setState(() {
+        final updated =
+            saved ??
+            ReadingBookmark(
+              id: b.id,
+              pageIndex: b.pageIndex,
+              chapterIndex: b.chapterIndex,
+              positionRatio: b.positionRatio,
+              chapterTitle: b.chapterTitle,
+              name: name,
+              note: draft.note,
+            );
+        _bookmarks = _bookmarks
+            .map((e) => e.id == b.id ? updated : e)
+            .toList(growable: false);
+      });
+      _toast('书签已更新');
+    } on ApiException catch (e) {
+      if (mounted) _toast(e.message);
+    }
+  }
+
+  Future<void> _deleteBookmark(ReadingBookmark b) async {
+    final api = _api;
+    if (api == null) return;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('删除书签'),
+        content: Text(
+          '确定删除「${b.name.isNotEmpty ? b.name : '第 ${b.index + 1} 页'}」吗？',
+          style: const TextStyle(fontSize: 13.5, height: 1.5),
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('取消'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text(
+              '删除',
+              style: TextStyle(color: Color(0xFFE5484D)),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    try {
+      await api.deleteBookmark(widget.comicId, b.id);
+      if (!mounted) return;
+      Haptics.medium();
+      setState(() {
+        _bookmarks = _bookmarks
+            .where((e) => e.id != b.id)
+            .toList(growable: false);
+      });
+      _toast('已删除书签');
+    } on ApiException catch (e) {
+      if (mounted) _toast(e.message);
+    }
+  }
+
+  /// 书签面板：跳转 / 编辑名称与笔记 / 删除 / 给当前页加书签
+  void _openBookmarks() {
+    if (_pages == null) return;
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      isScrollControlled: true,
+      builder: (_) => StatefulBuilder(
+        builder: (sheetCtx, setSheet) {
+          final current = _currentBookmark;
+          return _Sheet(
+            title: '书签 · ${_bookmarks.length} 个',
+            subtitle: '轻点书签跳到对应页；右侧可编辑笔记或删除',
+            heightFactor: 0.68,
+            child: Column(
+              children: <Widget>[
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 8, 14, 8),
+                  child: SizedBox(
+                    width: double.infinity,
+                    child: FilledButton.icon(
+                      style: FilledButton.styleFrom(
+                        backgroundColor: const Color(0xFF4F46E5),
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(vertical: 11),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                      ),
+                      onPressed: () async {
+                        await _toggleCurrentBookmark();
+                        setSheet(() {});
+                      },
+                      icon: Icon(
+                        current != null
+                            ? Icons.bookmark_remove_outlined
+                            : Icons.bookmark_add_outlined,
+                        size: 17,
+                      ),
+                      label: Text(
+                        current != null
+                            ? '移除本页书签（第 ${_index + 1} 页）'
+                            : '给当前页加书签（第 ${_index + 1} 页）',
+                        style: const TextStyle(fontSize: 12.5),
+                      ),
+                    ),
+                  ),
+                ),
+                const Divider(height: 1, color: Color(0x14222833)),
+                Expanded(
+                  child: _bookmarks.isEmpty
+                      ? const Center(
+                          child: Padding(
+                            padding: EdgeInsets.symmetric(horizontal: 24),
+                            child: Text(
+                              '还没有书签\n读到想记住的地方，点上面的按钮加一个',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                color: Color(0xFF9AA1AD),
+                                height: 1.7,
+                              ),
+                            ),
+                          ),
+                        )
+                      : ListView.separated(
+                          padding: const EdgeInsets.symmetric(vertical: 4),
+                          itemCount: _bookmarks.length,
+                          separatorBuilder: (_, _) =>
+                              const Divider(height: 1, color: Color(0x0F222833)),
+                          itemBuilder: (_, i) {
+                            final b = _bookmarks[i];
+                            final title = b.name.isNotEmpty
+                                ? b.name
+                                : '第 ${b.index + 1} 页';
+                            final sub = <String>[
+                              if (b.chapterTitle.isNotEmpty) b.chapterTitle,
+                              if (b.note.isNotEmpty) b.note,
+                            ].join(' · ');
+                            return InkWell(
+                              onTap: () {
+                                Navigator.of(context).pop();
+                                _gotoPageIndex(b.index);
+                              },
+                              child: Padding(
+                                padding: const EdgeInsets.fromLTRB(14, 8, 4, 8),
+                                child: Row(
+                                  children: <Widget>[
+                                    const Icon(
+                                      Icons.bookmark_rounded,
+                                      size: 17,
+                                      color: Color(0xFFD9443F),
+                                    ),
+                                    const SizedBox(width: 10),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: <Widget>[
+                                          Text(
+                                            title,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(
+                                              fontSize: 13,
+                                              color: Color(0xFF1B1F27),
+                                              fontWeight: FontWeight.w500,
+                                            ),
+                                          ),
+                                          const SizedBox(height: 2),
+                                          Text(
+                                            '第 ${b.index + 1} 页${sub.isEmpty ? '' : ' · $sub'}',
+                                            maxLines: 2,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(
+                                              fontSize: 11,
+                                              color: Color(0xFF6B7280),
+                                              height: 1.4,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    IconButton(
+                                      tooltip: '编辑',
+                                      visualDensity: VisualDensity.compact,
+                                      onPressed: () async {
+                                        await _editBookmark(b);
+                                        setSheet(() {});
+                                      },
+                                      icon: const Icon(
+                                        Icons.edit_outlined,
+                                        size: 17,
+                                        color: Color(0xFF6B7280),
+                                      ),
+                                    ),
+                                    IconButton(
+                                      tooltip: '删除',
+                                      visualDensity: VisualDensity.compact,
+                                      onPressed: () async {
+                                        await _deleteBookmark(b);
+                                        setSheet(() {});
+                                      },
+                                      icon: const Icon(
+                                        Icons.delete_outline_rounded,
+                                        size: 17,
+                                        color: Color(0xFFD9455F),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                ),
+              ],
+            ),
+          );
+        },
       ),
     );
   }
@@ -1994,4 +2746,13 @@ class _NextVolumePage extends StatelessWidget {
       ),
     );
   }
+}
+
+/// 长条模式里某一页在滚动视口坐标系中的位置（顶部 / 底部，0 = 视口顶）。
+class _StripBox {
+  const _StripBox(this.index, this.top, this.bottom);
+
+  final int index;
+  final double top;
+  final double bottom;
 }

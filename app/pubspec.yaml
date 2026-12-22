@@ -1,7 +1,7 @@
 name: nowen_reader_pro
 description: "A new Flutter project."
 publish_to: 'none'
-version: 1.0.0+7
+version: 1.0.0+19
 
 environment:
   sdk: ^3.13.7
@@ -19,7 +19,6 @@ dependencies:
   flutter_cache_manager: ^3.6.0
   flutter_localizations:
     sdk: flutter
-  flutter_riverpod: ^3.5.0
   flutter_tts: ^4.2.5
   go_router: ^18.2.0
   path_provider: ^2.1.6
