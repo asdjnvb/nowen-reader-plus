@@ -139,3 +139,27 @@ html.light .library-book-card { --library-card-border: #d7dce3; --library-card-b
 
 /* DB 自定义颜色的标签：文字色走变量，便于 hover 覆盖 */
 .tag-chip-ink { color: var(--tag-ink); }
+
+/* 从详情/阅读器返回后定位到的上一本漫画：短暂高亮提示 */
+.library-card-located { position: relative; }
+.library-card-located::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 12px;
+  border: 2px solid var(--color-accent);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12), inset 0 0 24px color-mix(in srgb, var(--color-accent) 24%, transparent);
+  pointer-events: none;
+  z-index: 40;
+  animation: library-card-locate 2.4s ease-out forwards;
+}
+.library-book-card.library-card-located::after { border-radius: 8px; }
+@keyframes library-card-locate {
+  0% { opacity: 0; }
+  12% { opacity: 1; }
+  72% { opacity: 1; }
+  100% { opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .library-card-located::after { animation: none; }
+}

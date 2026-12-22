@@ -70,7 +70,9 @@ function getTagStyle(tag: string | ApiComicTag): { className?: string; style?: R
 
 interface ComicCardProps {
   comic: Comic;
-  onClick?: (comic: Comic) => void;
+  onClick?: (comic: Comic, event?: React.MouseEvent) => void;
+  /** 从详情/阅读器返回书架时短暂高亮定位 */
+  located?: boolean;
   isReal?: boolean;
   viewMode?: "grid" | "list";
   batchMode?: boolean;
@@ -489,6 +491,7 @@ function TagChips({
 const ComicCard = memo(function ComicCard({
   comic,
   onClick,
+  located = false,
   isReal,
   viewMode = "grid",
   batchMode,
@@ -540,7 +543,7 @@ const ComicCard = memo(function ComicCard({
       e.stopPropagation();
       onSelect?.(comic.id, e.shiftKey);
     }
-    onClick?.(comic);
+    onClick?.(comic, e);
   };
 
   // 通用右键处理
@@ -646,7 +649,7 @@ const ComicCard = memo(function ComicCard({
             )}
             <Link
               href={listReaderUrl}
-              onClick={() => onClick?.(comic)}
+              onClick={(e) => onClick?.(comic, e)}
               className="flex flex-1 min-w-0 items-center gap-3 sm:gap-4 rounded-xl bg-card/70 backdrop-blur-sm border border-white/[0.04] p-2.5 sm:p-3 transition-all duration-200 group-hover:bg-card-hover group-hover:border-white/[0.08] group-hover:shadow-lg group-hover:shadow-accent/5"
             >
               {/* Thumbnail */}
@@ -713,7 +716,10 @@ const ComicCard = memo(function ComicCard({
                 href={listDetailUrl}
                 className="flex-shrink-0 rounded-lg p-2 text-muted/60 sm:text-muted/40 transition-colors hover:bg-card hover:text-muted"
                 title={t.comicCard.detail}
-                onClick={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onClick?.(comic, e);
+                }}
               >
                 <Info className="h-4 w-4" />
               </Link>
@@ -748,7 +754,8 @@ const ComicCard = memo(function ComicCard({
       {draggable && !batchMode && <span className="library-book-drag" aria-hidden="true"><GripVertical size={16} /></span>}
     </>;
     return <article
-      className={`group library-book-card${isSelected && batchMode ? " library-selected" : ""} ${isDragOver ? "drag-over-target" : ""} ${isDragging ? "drag-active" : ""} ${animationIndex !== undefined ? "animate-card-in" : ""} ${isRemoving ? "animate-item-remove" : ""}`}
+      data-comic-id={comic.id}
+      className={`group library-book-card${isSelected && batchMode ? " library-selected" : ""} ${located ? " library-card-located" : ""} ${isDragOver ? "drag-over-target" : ""} ${isDragging ? "drag-active" : ""} ${animationIndex !== undefined ? "animate-card-in" : ""} ${isRemoving ? "animate-item-remove" : ""}`}
       style={animationIndex !== undefined ? { animationDelay: `${animationIndex * 40}ms` } : undefined}
       draggable={draggable}
       onContextMenu={handleContextMenu}
@@ -757,7 +764,7 @@ const ComicCard = memo(function ComicCard({
       onDrop={(e) => { e.preventDefault(); onDragEnd?.(); }}
     >
       {batchMode ? <div className="library-book-cover">{cover}</div> : <Link href={state.readerUrl} className="library-book-cover"
-        aria-label={`${t.contextMenu?.read || t.dashboard.continueAction} ${comic.title}`} onClick={() => onClick?.(comic)}>{cover}</Link>}
+        aria-label={`${t.contextMenu?.read || t.dashboard.continueAction} ${comic.title}`} onClick={(e) => onClick?.(comic, e)}>{cover}</Link>}
       <h3 className="library-book-title" title={comic.title}>
         {isReal && !batchMode ? <Link href={state.detailUrl} aria-label={`${t.comicCard.detail} ${comic.title}`}>{comic.title}</Link> : <span>{comic.title}</span>}
       </h3>
@@ -805,7 +812,8 @@ const ComicCard = memo(function ComicCard({
   // Grid view
   return (
     <div
-      className={`group relative hover:z-30 ${isDragOver ? "drag-over-target" : ""} ${isDragging ? "drag-active" : ""} ${animationIndex !== undefined ? "animate-card-in" : ""} ${isRemoving ? "animate-item-remove" : ""}`}
+      data-comic-id={comic.id}
+      className={`group relative hover:z-30 ${located ? "library-card-located" : ""} ${isDragOver ? "drag-over-target" : ""} ${isDragging ? "drag-active" : ""} ${animationIndex !== undefined ? "animate-card-in" : ""} ${isRemoving ? "animate-item-remove" : ""}`}
       style={animationIndex !== undefined ? { animationDelay: `${animationIndex * 40}ms` } : undefined}
       draggable={draggable}
       onContextMenu={handleContextMenu}
@@ -879,7 +887,7 @@ const ComicCard = memo(function ComicCard({
             <Link
               href={getReaderUrl(comic)}
               className="block"
-              onClick={() => onClick?.(comic)}
+              onClick={(e) => onClick?.(comic, e)}
             >
               <div className={`relative ${coverAspectClass} w-full overflow-hidden ${isLandscape ? "bg-black/5 dark:bg-white/5" : ""}`}>
                 {/* 骨架屏加载占位 */}
@@ -949,7 +957,10 @@ const ComicCard = memo(function ComicCard({
                 <Link
                   href={`/comic/${comic.id}`}
                   className="mb-2 block truncate text-sm font-medium text-foreground/90 transition-colors hover:text-accent text-balance"
-                  onClick={(e) => e.stopPropagation()}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onClick?.(comic, e);
+                  }}
                   title={comic.title}
                 >
                   {comic.title}

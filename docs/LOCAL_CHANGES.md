@@ -941,3 +941,19 @@ ca36706 feat: 在线书源、元数据点击跳转、刮削增强与系列信息
 - **GitHub**：两个提交已推送到 `private/nowen-reader-plus`；新建 Release `app-1.0.18`（`https://github.com/asdjnvb/nowen-reader-plus/releases/tag/app-1.0.18`），附件 `NowenReader-PRO-v1.0.18.apk`（24,997,402 字节，SHA-256 `1a8c835d…12e5c8`）和 `SHA256SUMS.txt`；确认 latest Release 指向该版本、APK 可下载（206）。
 - **NAS**：交叉编译 `linux/amd64` 静态二进制（41,672,864 字节，SHA-256 `337cdc85…a7866`），远端校验一致；旧文件备份为 `backup/nowen-reader-20261223-web`。替换 `/volume1/docker/nowen-reader-pro/nowen-reader` 后重启容器。
 - **验证**：容器 `RUNNING`，端口 `6681 → 3000` 正常；启动日志显示 `Version: nas, Commit: f0c67e0`、`Server started on http://localhost:3000/`；新前端块 `page-BZaT4bE9.js`（含「选择原作」与 GitHub 地址）已嵌入二进制。
+
+## 46. 书架「打开漫画返回定位」（2026-12-23）
+
+- **需求**：打开漫画返回后定位到之前漫画位置。
+- **实现**：
+  - `frontend/src/app/books/page.tsx`：持续把滚动位置、视口锚点卡片、打开的作品与当前列表条件签名写入 `sessionStorage`（`homeShelfSnapshot` / `favoritesShelfSnapshot`）；点击卡片链接、右键「阅读/详情」前再精确记录一次。返回书架且列表条件一致时，按锚点卡片所在视口位置恢复并多次校准（用户主动滚动或按键即取消），打开的作品短暂高亮 2.6 秒。去掉旧的卸载时保存（避免 Next 路由切换先把滚动归零）与 `?tags=` 直接跳顶部的特判，改由列表签名判断；换筛选、换页、换书库不会误跳回旧位置。
+  - `frontend/src/components/ComicCard.tsx`：卡片根节点增加 `data-comic-id`，新增 `located` 高亮属性，`onClick` 回调带上事件，封面与标题链接均触发回调。
+  - `frontend/src/components/library-book-card.css`：新增 `.library-card-located` 高亮动画。
+- **验证**：`npx tsc --noEmit`、`npm run build:all` 通过；构建块 `page-Cz_RBY9Z.js`；无头浏览器实测：在滚动 y=450 处点击视口内漫画 `60ecc16a999f` 进入 `/reader/...`，`history.back()` 返回 `/books` 后 y 恢复 450、该卡片 top 由 370.75 恢复为 370.75，并带有 `library-card-located` 高亮。
+- **部署**：仅本机 5080（`dev-20261223-shelflocate`，备份 `backup/nowen-server-20261223-before-shelflocate.exe`）；未提交 Git / 未同步 NAS/GitHub。Android 客户端 `library_page.dart` 的 `_onResume` 已会回到原滚动偏移，无需改动。
+
+## 47. 书架页「目录分类」预览默认折叠（2026-12-23）
+
+- **需求**：书架顶部「目录分类」大封面预览区默认太高，希望调小或默认折叠。
+- **实现**：`frontend/src/app/books/page.tsx` 新增 `directoryPreviewOpen` 状态（默认 `false`，折叠），展开/收起选择写入 `localStorage` 的 `booksDirectoryPreviewOpen`（`"1"` 展开）；标题行右侧新增「展开/收起」按钮（`aria-expanded`、`aria-controls="books-directory-preview"`，`ChevronDown/ChevronUp` 图标）；折叠时只隐藏封面网格，目录面包屑、返回上级/全部作品、分类数量、「查看全部 N 个分类」弹窗入口保持可见，并显示「已折叠，点「展开」查看封面」提示。原有弹窗 `DirectoryCategoryDialog` 与目录筛选逻辑不变。
+- **验证**：`npx tsc --noEmit`、`npm run build:all` 通过；构建块 `page-WfYUCZFZ.js`（含 `booksDirectoryPreviewOpen`）；本机 5080 重启后 `/api/health` 200、新构建块 `/assets/page-WfYUCZFZ.js` 200（备份 `backup/nowen-server-20261223-before-dirfold.exe`）。未提交 Git / 未同步 NAS/GitHub。

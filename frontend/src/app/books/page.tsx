@@ -25,7 +25,7 @@ import {
 } from "@/hooks/useComics";
 import { Comic } from "@/types/comic";
 import { useTranslation, useLocale } from "@/lib/i18n";
-import { CheckSquare, CheckCheck, LayoutGrid, List, Copy, Upload, Image, BookOpen, Loader2, Eye, EyeOff, Settings2, FolderTree, Folder, ChevronRight, ArrowLeft } from "lucide-react";
+import { CheckSquare, CheckCheck, LayoutGrid, List, Copy, Upload, Image, BookOpen, Loader2, Eye, EyeOff, Settings2, FolderTree, Folder, ChevronRight, ChevronDown, ChevronUp, ArrowLeft } from "lucide-react";
 import DuplicateDetector from "@/components/DuplicateDetector";
 import MergeGroupDialog from "@/components/MergeGroupDialog";
 import UploadDialog from "@/components/UploadDialog";
@@ -64,6 +64,8 @@ const DEFAULT_PAGE_SIZE = 24;
 const DIRECTORY_PREVIEW_SIZE = 8;
 /** 书架页目录分类预览固定按名称排序，与弹窗默认排序一致 */
 const DIRECTORY_PREVIEW_SORT = "name" as const;
+/** 书架页目录分类预览折叠状态（"1" 为展开，其余 / 未设置均为折叠） */
+const DIRECTORY_PREVIEW_OPEN_KEY = "booksDirectoryPreviewOpen";
 
 /** Debounce hook: delays value updates to avoid rapid-fire API calls */
 function useDebouncedValue<T>(value: T, delay: number): T {
@@ -85,6 +87,39 @@ function readStringArrayFromLocalStorage(key: string): string[] {
   } catch {
     return [];
   }
+}
+
+/** 书架「返回定位」快照：滚动位置、视口锚点卡片与打开的作品 */
+interface ShelfScrollSnapshot {
+  y: number;
+  anchorId: string | null;
+  anchorTop: number;
+  openedId: string | null;
+  signature: string;
+  ts: number;
+}
+
+function readShelfScrollSnapshot(key: string): ShelfScrollSnapshot | null {
+  try {
+    const raw = sessionStorage.getItem(key);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<ShelfScrollSnapshot>;
+    if (typeof parsed.y !== "number" || !Number.isFinite(parsed.y)) return null;
+    return {
+      y: Math.max(0, parsed.y),
+      anchorId: typeof parsed.anchorId === "string" ? parsed.anchorId : null,
+      anchorTop: typeof parsed.anchorTop === "number" && Number.isFinite(parsed.anchorTop) ? parsed.anchorTop : 0,
+      openedId: typeof parsed.openedId === "string" ? parsed.openedId : null,
+      signature: typeof parsed.signature === "string" ? parsed.signature : "",
+      ts: typeof parsed.ts === "number" ? parsed.ts : 0,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function comicCardSelector(id: string): string {
+  return `[data-comic-id="${id.replace(/["\\]/g, "\\$&")}"]`;
 }
 
 export default function BooksPage({ favoritesView = false }: { favoritesView?: boolean }) {
@@ -160,6 +195,26 @@ export default function BooksPage({ favoritesView = false }: { favoritesView?: b
   const [directoryRefreshTick, setDirectoryRefreshTick] = useState(0);
   // 目录分类弹窗：记录目标书库与打开时定位到的目录路径（null 表示关闭）
   const [directoryDialog, setDirectoryDialog] = useState<{ libraryId: string; startPath: string } | null>(null);
+  // 书架页目录分类预览网格：默认折叠，避免首屏被大封面占满；展开状态记在 localStorage
+  const [directoryPreviewOpen, setDirectoryPreviewOpen] = useState(false);
+  useEffect(() => {
+    try {
+      if (localStorage.getItem(DIRECTORY_PREVIEW_OPEN_KEY) === "1") setDirectoryPreviewOpen(true);
+    } catch {
+      // 忽略存储不可用
+    }
+  }, []);
+  const toggleDirectoryPreview = useCallback(() => {
+    setDirectoryPreviewOpen((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem(DIRECTORY_PREVIEW_OPEN_KEY, next ? "1" : "0");
+      } catch {
+        // 忽略存储不可用
+      }
+      return next;
+    });
+  }, []);
   // 在线书源书库（虚拟书库）中的书籍数量，用于渲染对应标签。
   const [onlineShelfCount, setOnlineShelfCount] = useState(0);
 
@@ -485,6 +540,78 @@ export default function BooksPage({ favoritesView = false }: { favoritesView?: b
     return selectedLibraryIds.length > 0 ? selectedLibraryIds : undefined;
   }, [onlineShelfActive, effectiveDirectoryPath, activeDirectoryLibraryId, selectedLibraryIds]);
 
+  // ── 返回定位：从详情页/阅读器回来时回到之前打开的那本漫画 ──
+  const shelfSnapshotKey = favoritesView ? "favoritesShelfSnapshot" : "homeShelfSnapshot";
+  const [locatedComicId, setLocatedComicId] = useState<string | null>(null);
+  const locatedTimerRef = useRef<number | null>(null);
+  // 仅列表条件一致时才恢复位置：换了筛选、书库、页码或排序时不应跳回旧位置
+  const shelfSignature = useMemo(
+    () => JSON.stringify([
+      favoritesView ? "favorites" : "home",
+      debouncedSearch,
+      selectedTags,
+      selectedCategory || "",
+      authorFilter || "",
+      publisherFilter || "",
+      genreFilter || "",
+      readingStatusFilter,
+      uncategorized,
+      untagged,
+      sortBy,
+      sortOrder,
+      effectiveLibraryIds ?? [],
+      effectiveDirectoryPath,
+      currentPage,
+    ]),
+    [favoritesView, debouncedSearch, selectedTags, selectedCategory, authorFilter, publisherFilter, genreFilter, readingStatusFilter, uncategorized, untagged, sortBy, sortOrder, effectiveLibraryIds, effectiveDirectoryPath, currentPage],
+  );
+  const shelfSignatureRef = useRef(shelfSignature);
+  shelfSignatureRef.current = shelfSignature;
+
+  const persistShelfPosition = useCallback(
+    (options?: { openedId?: string; anchorId?: string }) => {
+      if (typeof window === "undefined") return;
+      const signature = shelfSignatureRef.current;
+      const existing = readShelfScrollSnapshot(shelfSnapshotKey);
+      const reuseOpened = existing && existing.signature === signature ? existing.openedId : null;
+      const cards = Array.from(document.querySelectorAll<HTMLElement>("[data-comic-id]"));
+      let anchor: HTMLElement | null = null;
+      if (options?.anchorId) {
+        anchor = cards.find((el) => el.dataset.comicId === options.anchorId) ?? null;
+      }
+      if (!anchor) {
+        const viewportHeight = window.innerHeight || document.documentElement.clientHeight;
+        anchor = cards.find((el) => {
+          const rect = el.getBoundingClientRect();
+          return rect.bottom > 64 && rect.top < viewportHeight - 8;
+        }) ?? null;
+      }
+      const snapshot: ShelfScrollSnapshot = {
+        y: Math.max(0, window.scrollY),
+        anchorId: anchor?.dataset.comicId ?? null,
+        anchorTop: anchor ? anchor.getBoundingClientRect().top : 0,
+        openedId: options?.openedId ?? reuseOpened,
+        signature,
+        ts: Date.now(),
+      };
+      try {
+        sessionStorage.setItem(shelfSnapshotKey, JSON.stringify(snapshot));
+      } catch {
+        // 存储不可用时仅放弃返回定位
+      }
+    },
+    [shelfSnapshotKey],
+  );
+
+  const handleComicCardClick = useCallback(
+    (comic: Comic, event?: React.MouseEvent) => {
+      if (batchMode) return;
+      if (event && (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)) return;
+      persistShelfPosition({ openedId: comic.id, anchorId: comic.id });
+    },
+    [batchMode, persistShelfPosition],
+  );
+
   const directoryQueryKey = JSON.stringify([user?.id, user?.role, activeDirectoryLibraryId, effectiveDirectoryPath]);
   // 首页只取前 8 个分类作预览（固定名称排序），完整浏览交给 /directory 独立页
   const previewDirectoryOptions = {
@@ -786,49 +913,134 @@ export default function BooksPage({ favoritesView = false }: { favoritesView?: b
     return displayComics;
   }, [displayComics]);
 
-  // ── 滚动位置保存 & 恢复 ──
-  // 离开页面时保存滚动位置
+  // ── 滚动位置保存 & 返回定位 ──
+  // 持续记录滚动位置（不依赖组件卸载时机，避免路由切换先把滚动归零）
   useEffect(() => {
-    const handleBeforeUnload = () => {
-      sessionStorage.setItem("homeScrollY", String(window.scrollY));
+    let timer: number | null = null;
+    let lastSavedY = window.scrollY;
+    const flush = () => {
+      timer = null;
+      if (Math.abs(window.scrollY - lastSavedY) < 1) return;
+      lastSavedY = window.scrollY;
+      persistShelfPosition();
     };
-    // 使用 visibilitychange 和 beforeunload 双重保存
-    const handleVisibility = () => {
-      if (document.visibilityState === "hidden") {
-        sessionStorage.setItem("homeScrollY", String(window.scrollY));
+    const onScroll = () => {
+      if (timer !== null) return;
+      timer = window.setTimeout(flush, 100);
+    };
+    const flushNow = () => {
+      if (timer !== null) {
+        window.clearTimeout(timer);
+        timer = null;
+      }
+      persistShelfPosition();
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === "hidden") flushNow();
+    };
+    window.addEventListener("scroll", onScroll, { passive: true });
+    window.addEventListener("pagehide", flushNow);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      if (timer !== null) window.clearTimeout(timer);
+      window.removeEventListener("scroll", onScroll);
+      window.removeEventListener("pagehide", flushNow);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [persistShelfPosition]);
+
+  // 点击打开漫画的链接时，记住打开的是哪一本以及它的视口位置
+  useEffect(() => {
+    const handleDocumentClick = (event: MouseEvent) => {
+      if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      const target = event.target as Element | null;
+      const link = target?.closest?.("a[href]") as HTMLAnchorElement | null;
+      if (!link) return;
+      const href = link.getAttribute("href") || "";
+      if (!/^\/(reader|novel|comic|series)\//.test(href)) return;
+      const card = link.closest("[data-comic-id]") as HTMLElement | null;
+      if (card?.dataset.comicId) {
+        persistShelfPosition({ openedId: card.dataset.comicId, anchorId: card.dataset.comicId });
+      } else {
+        persistShelfPosition();
       }
     };
-    window.addEventListener("beforeunload", handleBeforeUnload);
-    document.addEventListener("visibilitychange", handleVisibility);
-    return () => {
-      // 组件卸载时保存（SPA 内部导航）
-      sessionStorage.setItem("homeScrollY", String(window.scrollY));
-      window.removeEventListener("beforeunload", handleBeforeUnload);
-      document.removeEventListener("visibilitychange", handleVisibility);
-    };
-  }, []);
+    document.addEventListener("click", handleDocumentClick, true);
+    return () => document.removeEventListener("click", handleDocumentClick, true);
+  }, [persistShelfPosition]);
 
-  // 数据加载完成后恢复滚动位置（仅首次加载时恢复一次）
+  // 数据加载完成后恢复位置：把离开时视口里的那本卡片（或打开的那本）放回原处
   const scrollRestoredRef = useRef(false);
+  const restoreCleanupRef = useRef<(() => void) | undefined>(undefined);
+
+  const restoreShelfPosition = useCallback(() => {
+    if (typeof window === "undefined") return;
+    const saved = readShelfScrollSnapshot(shelfSnapshotKey);
+    if (!saved || saved.signature !== shelfSignatureRef.current) return;
+    if (saved.ts > 0 && Date.now() - saved.ts > 6 * 60 * 60 * 1000) return;
+
+    let cancelled = false;
+    let located = false;
+    const stop = () => {
+      cancelled = true;
+    };
+    // 用户主动滚动或按键时不再强行拉回
+    window.addEventListener("wheel", stop, { passive: true, once: true });
+    window.addEventListener("touchstart", stop, { passive: true, once: true });
+    window.addEventListener("keydown", stop, { once: true });
+
+    const apply = () => {
+      if (cancelled) return;
+      let target = saved.y;
+      const anchorEl = saved.anchorId ? document.querySelector<HTMLElement>(comicCardSelector(saved.anchorId)) : null;
+      if (anchorEl) {
+        // 以卡片为锚点恢复，避免图片或筛选区高度变化造成像素偏移
+        target = window.scrollY + anchorEl.getBoundingClientRect().top - saved.anchorTop;
+      }
+      window.scrollTo(0, Math.max(0, target));
+      if (!located && saved.openedId && document.querySelector<HTMLElement>(comicCardSelector(saved.openedId))) {
+        located = true;
+        setLocatedComicId(saved.openedId);
+        if (locatedTimerRef.current !== null) window.clearTimeout(locatedTimerRef.current);
+        locatedTimerRef.current = window.setTimeout(() => {
+          setLocatedComicId(null);
+          locatedTimerRef.current = null;
+        }, 2600);
+      }
+    };
+
+    const timers = [0, 60, 160, 320, 600].map((delay) =>
+      window.setTimeout(() => requestAnimationFrame(apply), delay),
+    );
+    return () => {
+      cancelled = true;
+      timers.forEach((timer) => window.clearTimeout(timer));
+      window.removeEventListener("wheel", stop);
+      window.removeEventListener("touchstart", stop);
+      window.removeEventListener("keydown", stop);
+    };
+  }, [shelfSnapshotKey]);
+
   useEffect(() => {
     if (scrollRestoredRef.current) return;
     if (loading) return;
-    // 缓存已可渲染时即恢复位置，不等待后台刷新
-    // 数据已加载完成，尝试恢复滚动位置
-    const savedY = initialTags !== null && !new URLSearchParams(window.location.search).has("page")
-      ? null : sessionStorage.getItem("homeScrollY");
-    if (savedY === null && initialTags !== null) window.scrollTo(0, 0);
-    if (savedY) {
-      const y = parseInt(savedY, 10);
-      if (!isNaN(y) && y > 0) {
-        // 延迟恢复，确保 DOM 已渲染
-        requestAnimationFrame(() => {
-          window.scrollTo(0, y);
-        });
-      }
-    }
+    if (displayComics.length === 0 && fetching) return;
+    const saved = readShelfScrollSnapshot(shelfSnapshotKey);
+    if (saved && saved.signature !== shelfSignatureRef.current && !accessibleLibrariesLoaded) return;
     scrollRestoredRef.current = true;
-  }, [loading]);
+    restoreCleanupRef.current = restoreShelfPosition();
+  }, [loading, fetching, displayComics.length, accessibleLibrariesLoaded, shelfSignature, shelfSnapshotKey, restoreShelfPosition]);
+
+  useEffect(() => {
+    return () => {
+      restoreCleanupRef.current?.();
+      restoreCleanupRef.current = undefined;
+      if (locatedTimerRef.current !== null) {
+        window.clearTimeout(locatedTimerRef.current);
+        locatedTimerRef.current = null;
+      }
+    };
+  }, []);
 
   // Sort comics (server-side sorting is primary)
   const sortedComics = useMemo(() => {
@@ -1623,8 +1835,9 @@ export default function BooksPage({ favoritesView = false }: { favoritesView?: b
                     )}
                   </nav>
 
-                  {effectiveDirectoryPath && (
-                    <div className="flex items-center gap-1.5">
+                  <div className="flex items-center gap-1.5">
+                    {effectiveDirectoryPath && (
+                      <>
                       <button
                         type="button"
                         onClick={() => {
@@ -1648,23 +1861,47 @@ export default function BooksPage({ favoritesView = false }: { favoritesView?: b
                           {t.directoryNav?.allWorks || "全部作品"}
                         </button>
                       )}
-                    </div>
-                  )}
+                      </>
+                    )}
+                    {supportsDirectoryNav && (directoryListing?.directories.length ?? 0) > 0 && (
+                      <button
+                        type="button"
+                        onClick={toggleDirectoryPreview}
+                        aria-expanded={directoryPreviewOpen}
+                        aria-controls="books-directory-preview"
+                        title={directoryPreviewOpen ? "收起目录分类预览" : "展开目录分类预览"}
+                        className="inline-flex h-7 items-center gap-1 rounded-lg border border-accent/30 bg-accent/10 px-2.5 text-xs font-medium text-accent transition-colors hover:bg-accent/20"
+                      >
+                        {directoryPreviewOpen ? (
+                          <ChevronUp className="h-3.5 w-3.5" />
+                        ) : (
+                          <ChevronDown className="h-3.5 w-3.5" />
+                        )}
+                        <span>{directoryPreviewOpen ? "收起" : "展开"}</span>
+                      </button>
+                    )}
+                  </div>
                 </div>
 
-                {supportsDirectoryNav && (directoryListing?.directories.length ?? 0) > 0 && (
-                  <>
+                {supportsDirectoryNav && (directoryListing?.directories.length ?? 0) > 0 && directoryPreviewOpen && (
+                  <div id="books-directory-preview">
                     <DirectoryCategoryGrid
                       nodes={directoryListing!.directories}
                       viewMode="card"
                       variant="preview"
                       onOpen={(node) => handleNavigateDirectory(node.path)}
                     />
+                  </div>
+                )}
+
+                {supportsDirectoryNav && (directoryListing?.directories.length ?? 0) > 0 && (
+                  <>
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="text-[11px] text-muted">
                         {(directoryListing!.total ?? 0) > directoryListing!.directories.length
                           ? `仅显示前 ${directoryListing!.directories.length} 个，共 ${directoryListing!.total ?? 0} 个分类`
                           : `共 ${directoryListing!.total ?? 0} 个分类`}
+                        {!directoryPreviewOpen ? " · 已折叠，点「展开」查看封面" : ""}
                       </span>
                       <button
                         type="button"
@@ -1723,6 +1960,8 @@ export default function BooksPage({ favoritesView = false }: { favoritesView?: b
                     >
                     <ComicCard
                       comic={comic}
+                      located={locatedComicId === comic.id}
+                      onClick={handleComicCardClick}
                       isReal={useRealData}
                       viewMode={viewMode}
                       appearance="shelf"
@@ -2051,17 +2290,20 @@ export default function BooksPage({ favoritesView = false }: { favoritesView?: b
           onRead={(id) => {
             const seriesId = seriesIdFromShelfId(id);
             if (seriesId) {
+              persistShelfPosition({ openedId: id, anchorId: id });
               router.push(`/series/${seriesId}`);
               return;
             }
             const c = sortedComics.find((c) => c.id === id);
             if (c) {
+              persistShelfPosition({ openedId: id, anchorId: id });
               const isNovel = c.type === "novel" || (!c.type && c.filename && /\.(txt|epub|mobi|azw3|html|htm)$/i.test(c.filename));
               router.push(isNovel ? `/novel/${id}` : `/reader/${id}`);
             }
           }}
           onDetail={(id) => {
             const seriesId = seriesIdFromShelfId(id);
+            persistShelfPosition({ openedId: id, anchorId: id });
             router.push(seriesId ? `/series/${seriesId}` : `/comic/${id}`);
           }}
           onToggleFavorite={handleToggleFavorite}
