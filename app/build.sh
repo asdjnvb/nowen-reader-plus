@@ -6,6 +6,8 @@
 #   - 主/次版本 1.0 由人工维护（大版本手动改）
 #   - build 号 +1 每次出包自动递增，并作为显示版本第三段（v1.0.12 → v1.0.13）
 # 出包时会同步重写 lib/core/app_version.dart，让 app 内显示的版本与包一致。
+# 构建参数 --build-name 同步写入 Android versionName（1.0.13 这种），
+# 否则系统「应用信息」只会读到 pubspec 里人看的 1.0.0。
 #
 # 用法：
 #   ./build.sh            真机（默认，android-arm64）
@@ -92,15 +94,18 @@ fi
 case "${1:-}" in
   emulator|emu|--emulator)
     abi="x64"
-    "$FLUTTER" build apk --release --target-platform android-x64
+    "$FLUTTER" build apk --release --target-platform android-x64 \
+      --build-name="${major_minor}.${build_no}" --build-number="${build_no}"
     ;;
   all|--all)
     abi="all"
-    "$FLUTTER" build apk --release
+    "$FLUTTER" build apk --release \
+      --build-name="${major_minor}.${build_no}" --build-number="${build_no}"
     ;;
   *)
     abi=""
-    "$FLUTTER" build apk --release --target-platform android-arm64
+    "$FLUTTER" build apk --release --target-platform android-arm64 \
+      --build-name="${major_minor}.${build_no}" --build-number="${build_no}"
     ;;
 esac
 

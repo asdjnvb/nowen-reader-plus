@@ -1,7 +1,9 @@
 import 'dart:async';
 
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/api.dart';
@@ -10,6 +12,7 @@ import '../../core/export_service.dart';
 import '../../core/haptics.dart';
 import '../../core/session_scope.dart';
 import '../../core/theme.dart';
+import '../../widgets/cover_change_sheet.dart';
 import '../../widgets/cover_progress.dart';
 import '../../widgets/more_menu.dart';
 import '../../widgets/move_to_library_dialog.dart';
@@ -52,6 +55,9 @@ class _DetailPageState extends State<DetailPage> {
 
   /// 右上角「更多」浮窗的锚点（三点按钮）
   final GlobalKey _moreKey = GlobalKey();
+
+  /// 更换封面后自增，作为封面 URL 的查询参数绕过图片缓存
+  int _coverNonce = 0;
 
   /// 在线书（id 形如 `online:...`）的缓存全本 / 导出到书库。
   bool get _isOnline => widget.comicId.startsWith('online:');
@@ -449,8 +455,11 @@ class _DetailPageState extends State<DetailPage> {
   /// 没给才退回按 id 拼 thumbnail。小说 epub 同样走 thumbnail（后端渲染首页图）。
   String _coverImageUrl(ApiClient? api, ComicBrief? brief) {
     if (api == null || brief == null) return '';
-    if (brief.coverUrl.isNotEmpty) return api.absolute(brief.coverUrl);
-    return api.thumbnailUrl(brief.id);
+    final base = brief.coverUrl.isNotEmpty
+        ? api.absolute(brief.coverUrl)
+        : api.thumbnailUrl(brief.id);
+    if (_coverNonce == 0) return base;
+    return '$base${base.contains('?') ? '&' : '?'}v=$_coverNonce';
   }
 
   Future<void> _toggleFavorite() async {
@@ -713,10 +722,82 @@ class _DetailPageState extends State<DetailPage> {
         await _exportOriginal();
       case MoreAction.share:
         await _openShare();
+      case MoreAction.changeCover:
+        await _changeCover();
       case MoreAction.moveToLibrary:
         await _moveToLibrary();
       case MoreAction.refresh:
         await _refreshPage();
+    }
+  }
+
+  /// 更换封面：上传图片 / 第一张图 / 图片链接 / 恢复默认。
+  Future<void> _changeCover() async {
+    final api = _api;
+    if (api == null) return;
+    if (_detail?.canManage != true) {
+      _toast('你没有这本书的管理权限');
+      return;
+    }
+    final action = await showCoverChangeSheet(context);
+    if (action == null || !mounted) return;
+    String? url;
+    if (action == 'url') {
+      url = await showCoverUrlDialog(context);
+      if (url == null || url.isEmpty || !mounted) return;
+    }
+    if (action == 'upload') {
+      final picked = await FilePicker.pickFiles(type: FileType.image);
+      final path = picked.isEmpty ? null : picked.first.path;
+      if (path == null || path.isEmpty || !mounted) return;
+      try {
+        await api.uploadComicCover(widget.comicId, path);
+      } on ApiException catch (e) {
+        if (!mounted) return;
+        _toast('更换封面失败：${e.message}');
+        return;
+      }
+    } else if (action == 'url') {
+      try {
+        await api.updateComicCover(widget.comicId, url: url);
+      } on ApiException catch (e) {
+        if (!mounted) return;
+        _toast('更换封面失败：${e.message}');
+        return;
+      }
+    } else {
+      try {
+        await api.updateComicCover(
+          widget.comicId,
+          reset: action == 'reset',
+          useFirstPage: action == 'first',
+        );
+      } on ApiException catch (e) {
+        if (!mounted) return;
+        _toast('更换封面失败：${e.message}');
+        return;
+      }
+    }
+    if (!mounted) return;
+    await _evictCoverCache(api);
+    if (!mounted) return;
+    setState(() => _coverNonce++);
+    await _load();
+    if (mounted) _toast('封面已更新');
+  }
+
+  Future<void> _evictCoverCache(ApiClient api) async {
+    final brief = _detail?.brief ?? _brief;
+    final urls = <String>{
+      api.thumbnailUrl(widget.comicId),
+      if (brief != null && brief.coverUrl.isNotEmpty)
+        api.absolute(brief.coverUrl),
+      if (brief != null) api.thumbnailUrl(brief.id),
+    };
+    for (final u in urls) {
+      try {
+        await DefaultCacheManager().removeFile(u);
+      } catch (_) {}
     }
   }
 

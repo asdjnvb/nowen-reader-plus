@@ -9,8 +9,10 @@ import '../../widgets/ui.dart';
 
 /// P13 刮削元数据。
 ///
-/// 从书籍详情页进入时带 [comicId]，搜索完可以逐字段挑着写回这本书；
-/// 从设置页进入时没有 [comicId]，只能搜索预览（不能应用）。
+/// 从单本详情页进入时带 [comicId]，搜索完可以逐字段挑着写回这本书；
+/// 从系列详情页进入时带 [seriesId]，搜索/应用走 `/api/series/:id/*`，
+/// 还能选择把元数据/标签同步到全部卷；
+/// 从设置页进入时两者都没有，只能搜索预览（不能应用）。
 ///
 /// 顶部的「刮削代理」开关读写的是站点设置 `metadataProxyEnabled`，
 /// 地址则是 `metadataProxy`。开关打开但没填地址时后端会直接报
@@ -19,11 +21,13 @@ class ScrapePage extends StatefulWidget {
   const ScrapePage({
     super.key,
     this.comicId,
+    this.seriesId,
     this.initialTitle,
     this.initialAuthor,
   });
 
   final String? comicId;
+  final String? seriesId;
   final String? initialTitle;
   final String? initialAuthor;
 
@@ -40,6 +44,11 @@ class _ScrapePageState extends State<ScrapePage> {
   /// 当前书（有 comicId 时才有），用于字段对比的「原值」列
   ComicDetail? _current;
 
+  /// 当前系列（有 seriesId 时才有），用途同上
+  SeriesDetail? _series;
+
+  bool get _isSeries => widget.seriesId != null;
+
   List<Map<String, dynamic>> _providers = const <Map<String, dynamic>>[];
 
   /// 空集合 = 全部启用的源
@@ -54,7 +63,14 @@ class _ScrapePageState extends State<ScrapePage> {
   bool _proxyFromEnv = false;
   bool _proxyBusy = false;
 
-  bool get _isNovel => _current?.brief.isNovel ?? false;
+  bool get _isNovel {
+    if (_isSeries) {
+      final vols = _series?.volumes;
+      if (vols == null || vols.isEmpty) return false;
+      return vols.first.comic.isNovel;
+    }
+    return _current?.brief.isNovel ?? false;
+  }
 
   /// 按当前书的类型过滤数据源：小说只列 novel 源，漫画只列 comic 源。
   /// 后端虽然会按 contentType 自己筛，但把 18+ 漫画源摆在小说页上很误导。
@@ -133,6 +149,19 @@ class _ScrapePageState extends State<ScrapePage> {
         });
       } on ApiException {
         // 详情拿不到只影响对比列，不影响搜索
+      }
+    } else if (widget.seriesId != null) {
+      try {
+        final detail = await api.seriesDetail(widget.seriesId!);
+        if (!mounted) return;
+        setState(() {
+          _series = detail;
+          if (_query.text.trim().isEmpty) {
+            _query.text = detail.series.title;
+          }
+        });
+      } on ApiException {
+        // 系列详情拿不到只影响对比列与类型过滤，不影响搜索
       }
     }
   }
@@ -233,12 +262,19 @@ class _ScrapePageState extends State<ScrapePage> {
       _results = const <Map<String, dynamic>>[];
     });
     try {
-      final results = await api.searchMetadata(
-        q,
-        sources: _sources.toList(growable: false),
-        proxy: _proxy,
-        contentType: _isNovel ? 'novel' : 'comic',
-      );
+      final sources = _sources.toList(growable: false);
+      final results = _isSeries
+          ? await api.searchSeriesMetadata(
+              widget.seriesId!,
+              q,
+              sources: sources,
+            )
+          : await api.searchMetadata(
+              q,
+              sources: sources,
+              proxy: _proxy,
+              contentType: _isNovel ? 'novel' : 'comic',
+            );
       if (!mounted) return;
       setState(() {
         _results = results;
@@ -257,13 +293,17 @@ class _ScrapePageState extends State<ScrapePage> {
   // ---------------------------------------------------------------- 应用
 
   Future<void> _openApplySheet(Map<String, dynamic> result) async {
+    if (_isSeries) {
+      await _openSeriesApplySheet(result);
+      return;
+    }
     final comicId = widget.comicId;
     if (comicId == null) {
       _toast('从书籍详情页进入才能应用刮削结果');
       return;
     }
     final diffs = _buildDiffs(result);
-    final picked = await showModalBottomSheet<Set<String>>(
+    final picked = await showModalBottomSheet<_ApplySelection>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
@@ -275,14 +315,14 @@ class _ScrapePageState extends State<ScrapePage> {
         diffs: diffs,
       ),
     );
-    if (picked == null || picked.isEmpty) return;
+    if (picked == null || picked.fields.isEmpty) return;
     final api = _api;
     if (api == null) return;
     try {
       await api.applyMetadata(
         comicId,
         result,
-        fields: picked.toList(growable: false),
+        fields: picked.fields.toList(growable: false),
       );
       if (!mounted) return;
       final name = (result['title'] as String?)?.trim().isNotEmpty == true
@@ -290,11 +330,65 @@ class _ScrapePageState extends State<ScrapePage> {
           : '这本书';
       await NoticeCenter.add(
         title: '刮削完成',
-        body: '《$name》已写入 ${picked.length} 项元数据',
+        body: '《$name》已写入 ${picked.fields.length} 项元数据',
         kind: 'scrape',
       );
       if (!mounted) return;
-      _toast('已写入 ${picked.length} 项元数据');
+      _toast('已写入 ${picked.fields.length} 项元数据');
+      Navigator.pop(context, true);
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      _toast(e.message);
+    }
+  }
+
+  /// 系列刮削应用：字段对比 + 同步选项，写回 `/api/series/:id/apply-metadata`。
+  Future<void> _openSeriesApplySheet(Map<String, dynamic> result) async {
+    final seriesId = widget.seriesId;
+    final api = _api;
+    if (seriesId == null || api == null) return;
+    final diffs = _buildSeriesDiffs(result);
+    if (diffs.isEmpty) {
+      _toast('这条结果没有可写入的字段');
+      return;
+    }
+    final picked = await showModalBottomSheet<_ApplySelection>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => _ApplySheet(
+        title: (result['title'] as String?)?.trim().isNotEmpty == true
+            ? result['title'] as String
+            : '刮削结果',
+        source: (result['source'] as String?) ?? '',
+        diffs: diffs,
+        seriesMode: true,
+        defaultOffKeys: const <String>{'title'},
+        seriesTitle: _series?.series.title ?? widget.initialTitle ?? '',
+      ),
+    );
+    if (picked == null || picked.fields.isEmpty) return;
+    try {
+      await api.applySeriesMetadata(
+        seriesId,
+        result,
+        fields: picked.fields.toList(growable: false),
+        overwrite: true,
+        syncTags: picked.syncTags,
+        syncToVolumes: picked.syncToVolumes,
+        syncRating: picked.syncToVolumes,
+      );
+      if (!mounted) return;
+      final name = (_series?.series.title ?? widget.initialTitle ?? '').trim();
+      final label = name.isEmpty ? '这个系列' : '系列《$name》';
+      final syncNote = picked.syncToVolumes ? '，并同步到全部卷' : '';
+      await NoticeCenter.add(
+        title: '刮削完成',
+        body: '$label已写入 ${picked.fields.length} 项元数据$syncNote',
+        kind: 'scrape',
+      );
+      if (!mounted) return;
+      _toast('已写入 ${picked.fields.length} 项元数据$syncNote');
       Navigator.pop(context, true);
     } on ApiException catch (e) {
       if (!mounted) return;
@@ -326,6 +420,43 @@ class _ScrapePageState extends State<ScrapePage> {
         s(detail?.description),
         s(r['description']),
       ),
+    ];
+    return rows.where((d) => d.next.isNotEmpty).toList(growable: false);
+  }
+
+  /// 系列结果的字段对比。系列后端认的字段：title / author / publisher / year /
+  /// language / genre / tags / description / cover / rating。
+  List<_FieldDiff> _buildSeriesDiffs(Map<String, dynamic> r) {
+    final s = _series?.series;
+    String v(Object? x) => x == null ? '' : x.toString().trim();
+    final genre = v(r['genre']);
+    final cover = v(r['coverUrl']);
+    final rating = r['externalRating'];
+    final ratingMax = r['externalRatingMax'];
+    final ratingSource = v(r['externalRatingSource']);
+    final ratingText = rating is num
+        ? '${rating.toStringAsFixed(1)}'
+              '${ratingMax is num ? '/${ratingMax.toStringAsFixed(0)}' : ''}'
+              '${ratingSource.isEmpty ? '' : '（$ratingSource）'}'
+        : '';
+
+    final rows = <_FieldDiff>[
+      _FieldDiff('title', '系列名', v(s?.title), v(r['title'])),
+      _FieldDiff('author', '作者', v(s?.author), v(r['author'])),
+      _FieldDiff('publisher', '原作 / 出版', v(s?.publisher), v(r['publisher'])),
+      _FieldDiff('year', '年份', '', v(r['year'])),
+      _FieldDiff('language', '语言', '', v(r['language'])),
+      _FieldDiff('genre', '类型', v(s?.genre), genre),
+      if (genre.isNotEmpty)
+        _FieldDiff(
+          'tags',
+          '标签',
+          (s?.tags ?? const <String>[]).join('、'),
+          genre,
+        ),
+      _FieldDiff('description', '简介', v(s?.description), v(r['description'])),
+      if (cover.isNotEmpty) _FieldDiff('cover', '封面', '', '使用该封面图片'),
+      if (ratingText.isNotEmpty) _FieldDiff('rating', '外部评分', '', ratingText),
     ];
     return rows.where((d) => d.next.isNotEmpty).toList(growable: false);
   }
@@ -446,7 +577,9 @@ class _ScrapePageState extends State<ScrapePage> {
           ),
           const SizedBox(height: 10),
           Text(
-            widget.comicId == null
+            _isSeries
+                ? '结果可以逐字段挑着写入这个系列，还可以选择把元数据/标签同步到全部卷。'
+                : widget.comicId == null
                 ? '当前是预览模式：从书籍详情页进入才能把结果写回书里。'
                 : '结果可以逐字段挑着写入这本书，不会覆盖你没勾的字段。',
             style: TextStyle(fontSize: 11.5, height: 1.6, color: c.muted),
@@ -856,17 +989,40 @@ class _ResultCard extends StatelessWidget {
   }
 }
 
-/// 应用弹层：字段对比 + 勾选，返回被选中的字段名集合。
+/// 应用弹层返回的选择：勾选的字段名 + 系列模式下的同步选项。
+class _ApplySelection {
+  const _ApplySelection({
+    required this.fields,
+    this.syncTags = false,
+    this.syncToVolumes = false,
+  });
+
+  final Set<String> fields;
+  final bool syncTags;
+  final bool syncToVolumes;
+}
+
+/// 应用弹层：字段对比 + 勾选，返回 [_ApplySelection]。
 class _ApplySheet extends StatefulWidget {
   const _ApplySheet({
     required this.title,
     required this.source,
     required this.diffs,
+    this.seriesMode = false,
+    this.defaultOffKeys = const <String>{},
+    this.seriesTitle = '',
   });
 
   final String title;
   final String source;
   final List<_FieldDiff> diffs;
+
+  /// 系列刮削：多出「同步标签/元数据到所有卷」两个开关
+  final bool seriesMode;
+
+  /// 初始不勾选的字段（例如系列名，避免一键改掉系列标题）
+  final Set<String> defaultOffKeys;
+  final String seriesTitle;
 
   @override
   State<_ApplySheet> createState() => _ApplySheetState();
@@ -876,8 +1032,11 @@ class _ApplySheetState extends State<_ApplySheet> {
   late final Set<String> _picked = <String>{
     // 默认只勾「新值非空且与原值不同」的字段，避免一键把原值改成一样的东西
     for (final d in widget.diffs)
-      if (d.changed) d.key,
+      if (d.changed && !widget.defaultOffKeys.contains(d.key)) d.key,
   };
+
+  bool _syncTags = true;
+  bool _syncToVolumes = true;
 
   @override
   Widget build(BuildContext context) {
@@ -1028,6 +1187,51 @@ class _ApplySheetState extends State<_ApplySheet> {
                 },
               ),
             ),
+            if (widget.seriesMode && _picked.contains('title')) ...<Widget>[
+              Container(
+                width: double.infinity,
+                margin: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+                padding: const EdgeInsets.fromLTRB(12, 9, 12, 9),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFD97706).withValues(alpha: 0.1),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(
+                    color: const Color(0xFFD97706).withValues(alpha: 0.3),
+                  ),
+                ),
+                child: Text(
+                  '已勾选「系列名」：写入后当前系列名'
+                  '${widget.seriesTitle.isEmpty ? '' : '「${widget.seriesTitle}」'}'
+                  '会被刮削结果的标题替换。',
+                  style: const TextStyle(
+                    fontSize: 11.5,
+                    height: 1.5,
+                    color: Color(0xFFB45309),
+                  ),
+                ),
+              ),
+            ],
+            if (widget.seriesMode)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(8, 4, 8, 0),
+                child: Column(
+                  children: <Widget>[
+                    _seriesOptionRow(
+                      c,
+                      label: '同步标签到所有卷',
+                      value: _syncTags,
+                      onChanged: (v) => setState(() => _syncTags = v),
+                    ),
+                    _seriesOptionRow(
+                      c,
+                      label: '同步元数据到所有卷',
+                      hint: '已勾选的作者 / 简介 / 年份等同时写入各卷',
+                      value: _syncToVolumes,
+                      onChanged: (v) => setState(() => _syncToVolumes = v),
+                    ),
+                  ],
+                ),
+              ),
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 6, 16, 12),
               child: SizedBox(
@@ -1036,7 +1240,14 @@ class _ApplySheetState extends State<_ApplySheet> {
                 child: FilledButton(
                   onPressed: _picked.isEmpty
                       ? null
-                      : () => Navigator.pop(context, Set<String>.from(_picked)),
+                      : () => Navigator.pop(
+                          context,
+                          _ApplySelection(
+                            fields: Set<String>.from(_picked),
+                            syncTags: widget.seriesMode && _syncTags,
+                            syncToVolumes: widget.seriesMode && _syncToVolumes,
+                          ),
+                        ),
                   style: FilledButton.styleFrom(
                     backgroundColor: c.accent,
                     shape: RoundedRectangleBorder(
@@ -1051,6 +1262,61 @@ class _ApplySheetState extends State<_ApplySheet> {
                     ),
                   ),
                 ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _seriesOptionRow(
+    AppColors c, {
+    required String label,
+    String hint = '',
+    required bool value,
+    required ValueChanged<bool> onChanged,
+  }) {
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: () => onChanged(!value),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 2),
+        child: Row(
+          children: <Widget>[
+            Checkbox(
+              value: value,
+              onChanged: (v) => onChanged(v ?? false),
+              activeColor: c.accent,
+              materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              visualDensity: VisualDensity.compact,
+            ),
+            const SizedBox(width: 2),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Text(
+                    label,
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                      color: c.ink,
+                    ),
+                  ),
+                  if (hint.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 1),
+                      child: Text(
+                        hint,
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          height: 1.4,
+                          color: c.sub,
+                        ),
+                      ),
+                    ),
+                ],
               ),
             ),
           ],

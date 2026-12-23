@@ -32,6 +32,10 @@ import 'features/metadata/metadata_manage_page.dart';
 import 'features/notifications/notifications_page.dart';
 import 'features/offline/offline_bookshelf_page.dart';
 import 'features/scrape/scrape_page.dart';
+import 'features/manage/file_stats_page.dart';
+import 'features/manage/server_logs_page.dart';
+import 'features/manage/data_admin_page.dart';
+import 'features/manage/data_qa_page.dart';
 import 'features/upload/upload_page.dart';
 import 'features/resume/resume_page.dart';
 import 'features/series/series_detail_page.dart';
@@ -189,13 +193,17 @@ class _NowenReaderAppState extends State<NowenReaderApp>
           path: '/notifications',
           builder: (_, _) => const NotificationsPage(),
         ),
-        // P13 刮削：带 id 时能写回单本，不带时只能搜索预览
+        // P13 刮削：带 seriesId 写回系列（可同步全部卷），带 id 写回单本，
+        // 都不带时只能搜索预览
         GoRoute(
           path: '/scrape',
           builder: (_, state) {
             final q = state.uri.queryParameters;
             return ScrapePage(
               comicId: (q['id']?.isNotEmpty ?? false) ? q['id'] : null,
+              seriesId: (q['seriesId']?.isNotEmpty ?? false)
+                  ? q['seriesId']
+                  : null,
               initialTitle: q['title'],
             );
           },
@@ -216,6 +224,19 @@ class _NowenReaderAppState extends State<NowenReaderApp>
           path: '/offline',
           builder: (_, _) => const OfflineBookshelfPage(),
         ),
+        GoRoute(
+          path: '/manage/file-stats',
+          builder: (_, _) => const FileStatsPage(),
+        ),
+        GoRoute(
+          path: '/manage/logs',
+          builder: (_, _) => const ServerLogsPage(),
+        ),
+        GoRoute(
+          path: '/manage/data-admin',
+          builder: (_, _) => const DataAdminPage(),
+        ),
+        GoRoute(path: '/manage/data-qa', builder: (_, _) => const DataQaPage()),
         GoRoute(
           path: '/share-manage',
           builder: (_, _) => const ShareManagePage(),

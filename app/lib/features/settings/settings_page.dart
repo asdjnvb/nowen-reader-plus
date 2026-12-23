@@ -454,17 +454,55 @@ class _SettingsPageState extends State<SettingsPage> {
                 hint: '新建 / 重命名 / 合并 / 繁简统一',
                 onTap: () => context.push('/metadata-manage'),
               ),
+            ],
+          ),
+
+          // ── 管理工具（网页端「管理工具」入口；标签与分类保留在内容与书库） ──
+          _Section(
+            title: '管理工具',
+            children: <Widget>[
               _SetRow(
                 icon: Icons.auto_fix_high_outlined,
                 tone: _Tone.amber,
                 dark: dark,
-                label: '元数据刮削',
+                label: '元数据抓取',
                 hint: '在线搜索元数据、逐字段写回，含刮削代理开关',
                 onTap: () => context.push('/scrape'),
               ),
+              _SetRow(
+                icon: Icons.insert_chart_outlined_rounded,
+                tone: _Tone.amber,
+                dark: dark,
+                label: '文件统计',
+                hint: '书库格式 / 大小 / 页数分布与文件夹层级统计',
+                onTap: () => context.push('/manage/file-stats'),
+              ),
+              _SetRow(
+                icon: Icons.report_problem_outlined,
+                tone: _Tone.amber,
+                dark: dark,
+                label: '错误日志',
+                hint: '服务端接口异常记录，支持过滤、导出与清空',
+                onTap: () => context.push('/manage/logs'),
+              ),
+              _SetRow(
+                icon: Icons.storage_rounded,
+                tone: _Tone.amber,
+                dark: dark,
+                label: '数据管理',
+                hint: '存储概览、缓存清理、数据库维护与缩略图维护',
+                onTap: () => context.push('/manage/data-admin'),
+              ),
+              _SetRow(
+                icon: Icons.health_and_safety_outlined,
+                tone: _Tone.amber,
+                dark: dark,
+                label: '数据巡检',
+                hint: '检查页数、会话、孤立标签与分类，可预览并修复',
+                onTap: () => context.push('/manage/data-qa'),
+              ),
             ],
           ),
-
           // ── 在线小说与书库 ──────────────────────────────────────
           _Section(
             title: '在线小说与书源',

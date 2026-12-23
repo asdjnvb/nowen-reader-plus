@@ -268,7 +268,9 @@ class ApiClient {
       queryParameters: query,
       options: Options(
         method: method,
-        contentType: body == null ? null : Headers.jsonContentType,
+        contentType: body == null || body is FormData
+            ? null
+            : Headers.jsonContentType,
         receiveTimeout: timeout,
         sendTimeout: timeout,
       ),
@@ -1000,6 +1002,53 @@ class ApiClient {
       'skipCover': skipCover,
     },
   );
+
+  /// 在线搜索系列元数据（`POST /api/series/:id/scrape-metadata`）。
+  /// 后端按系列内容的实际类型（漫画 / 小说）自行筛选数据源，要求管理员且已开启刮削。
+  /// 和单本搜索一样给足 150 秒，慢源（Bangumi 等）别被默认 20 秒掐断。
+  Future<List<Map<String, dynamic>>> searchSeriesMetadata(
+    String seriesId,
+    String query, {
+    List<String> sources = const <String>[],
+    String lang = 'zh',
+  }) async {
+    final data = await _send(
+      'POST',
+      '/api/series/${Uri.encodeComponent(seriesId)}/scrape-metadata',
+      body: <String, dynamic>{'query': query, 'sources': sources, 'lang': lang},
+      timeout: const Duration(seconds: 150),
+    );
+    final list = data is Map ? data['results'] : null;
+    if (list is! List) return const <Map<String, dynamic>>[];
+    return list.whereType<Map<String, dynamic>>().toList(growable: false);
+  }
+
+  /// 把一条刮削结果写到系列上（`POST /api/series/:id/apply-metadata`）。
+  /// [fields] 为空表示全写，否则只写列出的字段；[syncTags] 同步标签到全部卷，
+  /// [syncToVolumes] 把已勾选的元数据字段同步到全部卷（[syncRating] 一并同步评分）。
+  Future<Map<String, dynamic>> applySeriesMetadata(
+    String seriesId,
+    Map<String, dynamic> metadata, {
+    List<String> fields = const <String>[],
+    bool overwrite = true,
+    bool syncTags = false,
+    bool syncToVolumes = false,
+    bool syncRating = false,
+  }) async {
+    final data = await _send(
+      'POST',
+      '/api/series/${Uri.encodeComponent(seriesId)}/apply-metadata',
+      body: <String, dynamic>{
+        'metadata': metadata,
+        'fields': fields,
+        'overwrite': overwrite,
+        'syncTags': syncTags,
+        'syncToVolumes': syncToVolumes,
+        'syncRating': syncRating,
+      },
+    );
+    return data is Map<String, dynamic> ? data : <String, dynamic>{};
+  }
 
   /// 站点设置。刮削开关、代理地址与开关都在这里。
   Future<Map<String, dynamic>> siteSettings() async {
@@ -2473,6 +2522,290 @@ class ApiClient {
 
   Future<void> deleteComicDownload(String id) =>
       _send('DELETE', '/api/comic-sources/jobs/${Uri.encodeComponent(id)}');
+
+  // ── 管理工具：服务端错误日志 ─────────────────────────────────
+
+  /// GET /api/logs — 服务端请求异常记录（分页 + 状态码/方法过滤）
+  Future<Map<String, dynamic>> serverLogs({
+    int page = 1,
+    int pageSize = 50,
+    int? status,
+    String? method,
+  }) async {
+    final data = await _send(
+      'GET',
+      '/api/logs',
+      query: <String, dynamic>{
+        'page': '$page',
+        'pageSize': '$pageSize',
+        if (status != null) 'status': '$status',
+        if (method != null && method.isNotEmpty) 'method': method,
+      },
+    );
+    return data is Map<String, dynamic> ? data : <String, dynamic>{};
+  }
+
+  /// GET /api/logs/stats — 状态码 / 方法 / Top 路径计数
+  Future<Map<String, dynamic>> serverLogStats() async {
+    final data = await _send('GET', '/api/logs/stats');
+    return data is Map<String, dynamic> ? data : <String, dynamic>{};
+  }
+
+  /// DELETE /api/logs — 清空服务端错误日志
+  Future<void> clearServerLogs() => _send('DELETE', '/api/logs');
+
+  /// GET /api/logs/export — 导出为 JSON / CSV 文本
+  Future<String> exportServerLogs({
+    int? status,
+    String? method,
+    String format = 'json',
+  }) async {
+    final data = await _send(
+      'GET',
+      '/api/logs/export',
+      query: <String, dynamic>{
+        'format': format,
+        if (status != null) 'status': '$status',
+        if (method != null && method.isNotEmpty) 'method': method,
+      },
+    );
+    if (data is String) return data;
+    return const JsonEncoder.withIndent('  ').convert(data);
+  }
+
+  // ── 管理工具：文件统计 ───────────────────────────────────────
+
+  /// GET /api/stats/files — 格式 / 大小 / 页数 / 时间线 / Top 列表
+  Future<Map<String, dynamic>> fileStats() async {
+    final data = await _send('GET', '/api/stats/files');
+    return data is Map<String, dynamic> ? data : <String, dynamic>{};
+  }
+
+  /// GET /api/stats/folder-tree — 文件夹层级统计树
+  Future<List<dynamic>> folderTreeStats() async {
+    final data = await _send('GET', '/api/stats/folder-tree');
+    return data is List ? data : <dynamic>[];
+  }
+
+  // ── 管理工具：数据管理（存储 / 缓存 / 数据库） ───────────────
+
+  /// GET /api/admin/storage — 缓存 / 数据库 / 磁盘总览
+  Future<Map<String, dynamic>> storageOverview({bool fresh = false}) async {
+    final data = await _send(
+      'GET',
+      '/api/admin/storage',
+      query: fresh ? <String, dynamic>{'fresh': '1'} : null,
+    );
+    return data is Map<String, dynamic> ? data : <String, dynamic>{};
+  }
+
+  /// GET /api/admin/storage/history?days=N — 存储占用趋势
+  Future<Map<String, dynamic>> storageHistory({int days = 30}) async {
+    final data = await _send(
+      'GET',
+      '/api/admin/storage/history',
+      query: <String, dynamic>{'days': '$days'},
+    );
+    return data is Map<String, dynamic> ? data : <String, dynamic>{};
+  }
+
+  /// POST /api/admin/storage/cache/clear — 按桶或条件清理缓存
+  Future<Map<String, dynamic>> clearStorageCache({
+    required String target,
+    int? olderThanDays,
+    int? largerThanMB,
+    bool? orphanOnly,
+  }) async {
+    final data = await _send(
+      'POST',
+      '/api/admin/storage/cache/clear',
+      body: <String, dynamic>{
+        'target': target,
+        if (olderThanDays != null && olderThanDays > 0)
+          'olderThanDays': olderThanDays,
+        if (largerThanMB != null && largerThanMB > 0)
+          'largerThanMB': largerThanMB,
+        if (orphanOnly == true) 'orphanOnly': true,
+      },
+      timeout: const Duration(minutes: 3),
+    );
+    return data is Map<String, dynamic> ? data : <String, dynamic>{};
+  }
+
+  /// POST /api/admin/storage/db/:action — checkpoint / analyze / vacuum / integrity
+  Future<Map<String, dynamic>> storageDbAction(String action) async {
+    final data = await _send(
+      'POST',
+      '/api/admin/storage/db/$action',
+      timeout: const Duration(minutes: 10),
+    );
+    return data is Map<String, dynamic> ? data : <String, dynamic>{};
+  }
+
+  /// PUT /api/admin/storage/threshold — 保存存储预警阈值
+  Future<Map<String, dynamic>> updateStorageThreshold({
+    required int cacheMaxMB,
+    required int dbMaxMB,
+    required int diskFreeMinMB,
+  }) async {
+    final data = await _send(
+      'PUT',
+      '/api/admin/storage/threshold',
+      body: <String, dynamic>{
+        'cacheMaxMB': cacheMaxMB,
+        'dbMaxMB': dbMaxMB,
+        'diskFreeMinMB': diskFreeMinMB,
+      },
+    );
+    return data is Map<String, dynamic> ? data : <String, dynamic>{};
+  }
+
+  /// POST /api/thumbnails/manage — stats / generate-missing / regenerate-all
+  Future<Map<String, dynamic>> manageThumbnails(String action) async {
+    final data = await _send(
+      'POST',
+      '/api/thumbnails/manage',
+      body: <String, dynamic>{'action': action},
+      timeout: const Duration(minutes: 30),
+    );
+    return data is Map<String, dynamic> ? data : <String, dynamic>{};
+  }
+
+  /// POST /api/cache — clear-thumbnails / clear-pages / clear-search / clear-all
+  Future<Map<String, dynamic>> clearServerCache(String action) async {
+    final data = await _send(
+      'POST',
+      '/api/cache',
+      body: <String, dynamic>{'action': action},
+      timeout: const Duration(minutes: 5),
+    );
+    return data is Map<String, dynamic> ? data : <String, dynamic>{};
+  }
+
+  // ── 管理工具：数据巡检（Data QA） ───────────────────────────
+
+  /// GET /api/admin/data-qa/summary
+  Future<Map<String, dynamic>> dataQaSummary() async {
+    final data = await _send('GET', '/api/admin/data-qa/summary');
+    return data is Map<String, dynamic> ? data : <String, dynamic>{};
+  }
+
+  /// GET /api/admin/data-qa/issues
+  Future<List<dynamic>> dataQaIssues() async {
+    final data = await _send('GET', '/api/admin/data-qa/issues');
+    if (data is Map && data['issues'] is List) {
+      return data['issues'] as List<dynamic>;
+    }
+    return data is List ? data : <dynamic>[];
+  }
+
+  /// POST /api/admin/data-qa/fix-preview — 干跑修复计划
+  Future<Map<String, dynamic>> dataQaFixPreview(
+    Map<String, dynamic> body,
+  ) async {
+    final data = await _send(
+      'POST',
+      '/api/admin/data-qa/fix-preview',
+      body: body,
+    );
+    return data is Map<String, dynamic> ? data : <String, dynamic>{};
+  }
+
+  /// POST /api/admin/data-qa/fix — 执行修复
+  Future<Map<String, dynamic>> dataQaFix(Map<String, dynamic> body) async {
+    final data = await _send(
+      'POST',
+      '/api/admin/data-qa/fix',
+      body: body,
+      timeout: const Duration(minutes: 5),
+    );
+    return data is Map<String, dynamic> ? data : <String, dynamic>{};
+  }
+
+  // ── 更换封面 ────────────────────────────────────────────────
+
+  /// 单本封面：url / useFirstPage / reset（三选一）
+  Future<void> updateComicCover(
+    String comicId, {
+    String? url,
+    bool reset = false,
+    bool useFirstPage = false,
+  }) => _send(
+    'POST',
+    '/api/comics/${Uri.encodeComponent(comicId)}/cover',
+    body: <String, dynamic>{
+      if (url != null && url.isNotEmpty) 'url': url,
+      if (reset) 'reset': true,
+      if (useFirstPage) 'useFirstPage': true,
+    },
+    timeout: const Duration(minutes: 2),
+  );
+
+  /// 单本封面上传（multipart：file）
+  Future<void> uploadComicCover(String comicId, String filePath) async {
+    final name = filePath.split(RegExp(r'[/\\]')).last;
+    final form = FormData.fromMap(<String, dynamic>{
+      'file': await MultipartFile.fromFile(
+        filePath,
+        filename: name.isEmpty ? 'cover.jpg' : name,
+      ),
+    });
+    await _send(
+      'POST',
+      '/api/comics/${Uri.encodeComponent(comicId)}/cover',
+      body: form,
+      timeout: const Duration(minutes: 2),
+    );
+  }
+
+  /// 系列封面：url / useFirstPage / reset；useFirstPage 需传卷 comicId
+  Future<void> updateSeriesCover(
+    String seriesId, {
+    String? url,
+    bool reset = false,
+    bool useFirstPage = false,
+    String? comicId,
+  }) => _send(
+    'POST',
+    '/api/series/${Uri.encodeComponent(seriesId)}/cover',
+    body: <String, dynamic>{
+      if (url != null && url.isNotEmpty) 'url': url,
+      if (reset) 'reset': true,
+      if (useFirstPage) 'useFirstPage': true,
+      if (comicId != null && comicId.isNotEmpty) 'comicId': comicId,
+    },
+    timeout: const Duration(minutes: 2),
+  );
+
+  /// 系列封面上传（multipart：file）
+  Future<void> uploadSeriesCover(String seriesId, String filePath) async {
+    final name = filePath.split(RegExp(r'[/\\]')).last;
+    final form = FormData.fromMap(<String, dynamic>{
+      'file': await MultipartFile.fromFile(
+        filePath,
+        filename: name.isEmpty ? 'cover.jpg' : name,
+      ),
+    });
+    await _send(
+      'POST',
+      '/api/series/${Uri.encodeComponent(seriesId)}/cover',
+      body: form,
+      timeout: const Duration(minutes: 2),
+    );
+  }
+
+  /// POST /api/admin/data-qa/pagecount-rescan — 重新统计页数
+  Future<Map<String, dynamic>> dataQaPageCountRescan(
+    Map<String, dynamic> body,
+  ) async {
+    final data = await _send(
+      'POST',
+      '/api/admin/data-qa/pagecount-rescan',
+      body: body,
+      timeout: const Duration(minutes: 5),
+    );
+    return data is Map<String, dynamic> ? data : <String, dynamic>{};
+  }
 }
 
 int? _intOf(Object? v) {

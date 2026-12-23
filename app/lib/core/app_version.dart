@@ -4,17 +4,17 @@
 /// 请勿手改。版本号唯一真源是 pubspec.yaml。
 class AppVersion {
   /// 语义版本，如 1.0.12
-  static const String version = '1.0.23';
+  static const String version = '1.0.26';
 
   /// 构建号，每次出包自动 +1
-  static const int build = 23;
+  static const int build = 26;
 
-  /// 显示版本标签，如 v1.0.23
-  static const String label = 'v1.0.23';
+  /// 显示版本标签，如 v1.0.26
+  static const String label = 'v1.0.26';
 
-  /// 完整版本（同标签），如 v1.0.23
-  static const String full = 'v1.0.23';
+  /// 完整版本（同标签），如 v1.0.26
+  static const String full = 'v1.0.26';
 
-  /// 关于页文案，如 版本 v1.0.23
-  static const String about = '版本 v1.0.23';
+  /// 关于页文案，如 版本 v1.0.26
+  static const String about = '版本 v1.0.26';
 }

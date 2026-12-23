@@ -1,5 +1,7 @@
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/api.dart';
@@ -10,6 +12,7 @@ import '../../core/orientation.dart';
 import '../../core/session_scope.dart';
 import '../../core/theme.dart';
 import '../../widgets/cover.dart';
+import '../../widgets/cover_change_sheet.dart';
 import '../../widgets/cover_progress.dart';
 import '../../widgets/more_menu.dart';
 import '../../widgets/move_to_library_dialog.dart';
@@ -44,6 +47,9 @@ class _SeriesDetailPageState extends State<SeriesDetailPage> {
 
   /// 右上角「更多」浮窗的锚点（三点按钮）
   final GlobalKey _moreKey = GlobalKey();
+
+  /// 更换封面后自增，作为封面 URL 查询参数绕过图片缓存
+  int _coverNonce = 0;
 
   /// 卷列表倒序（点「按卷序」翻转）
   bool _volumeDesc = false;
@@ -143,7 +149,10 @@ class _SeriesDetailPageState extends State<SeriesDetailPage> {
 
   /// 头图「作者」→ 书架筛选（和单本详情页一样可点）
   void _openAuthor(String name) {
-    context.push('/library', extra: ComicFilter(author: name, scopeName: name));
+    context.push(
+      '/library',
+      extra: ComicFilter(author: name, scopeName: name),
+    );
   }
 
   /// 头图「原作」→ 书架筛选（和单本详情页一样可点）
@@ -182,10 +191,7 @@ class _SeriesDetailPageState extends State<SeriesDetailPage> {
   }
 
   /// 分类名 → slug；后端保存接口要 slugs，详情里只有中文名。
-  Future<List<String>> _categorySlugs(
-    ApiClient api,
-    List<String> names,
-  ) async {
+  Future<List<String>> _categorySlugs(ApiClient api, List<String> names) async {
     final slugs = <String>[];
     for (final name in names) {
       final slug = await api.categorySlug(name);
@@ -221,11 +227,14 @@ class _SeriesDetailPageState extends State<SeriesDetailPage> {
       await api.setSeriesCategories(widget.seriesId, slugs);
       if (!mounted) return;
       Haptics.medium();
-      _tipUndo('已添加 ${result.slugs.length + result.created.length} 个分类', () async {
-        final prev = await _categorySlugs(api, current);
-        await api.setSeriesCategories(widget.seriesId, prev);
-        if (mounted) await _load();
-      });
+      _tipUndo(
+        '已添加 ${result.slugs.length + result.created.length} 个分类',
+        () async {
+          final prev = await _categorySlugs(api, current);
+          await api.setSeriesCategories(widget.seriesId, prev);
+          if (mounted) await _load();
+        },
+      );
       await _load();
     } on ApiException catch (e) {
       if (!mounted) return;
@@ -325,11 +334,80 @@ class _SeriesDetailPageState extends State<SeriesDetailPage> {
         await _exportVolumes();
       case MoreAction.share:
         await _openShare();
+      case MoreAction.changeCover:
+        await _changeCover();
       case MoreAction.moveToLibrary:
         await _moveToLibrary();
       case MoreAction.refresh:
         await _refreshPage();
     }
+  }
+
+  /// 更换系列封面：上传图片 / 第一张图（取首卷）/ 图片链接 / 恢复默认。
+  Future<void> _changeCover() async {
+    final api = SessionScope.of(context).apiOrNull;
+    if (api == null) return;
+    final detail = _detail;
+    if (detail == null) return;
+    final action = await showCoverChangeSheet(context);
+    if (action == null || !mounted) return;
+    final firstId = detail.volumes.isEmpty
+        ? null
+        : detail.volumes.first.comic.id;
+    if (action == 'upload') {
+      final picked = await FilePicker.pickFiles(type: FileType.image);
+      final path = picked.isEmpty ? null : picked.first.path;
+      if (path == null || path.isEmpty || !mounted) return;
+      try {
+        await api.uploadSeriesCover(widget.seriesId, path);
+      } on ApiException catch (e) {
+        if (!mounted) return;
+        _tip('更换封面失败：${e.message}');
+        return;
+      }
+    } else if (action == 'url') {
+      final url = await showCoverUrlDialog(context);
+      if (url == null || !mounted) return;
+      try {
+        await api.updateSeriesCover(widget.seriesId, url: url);
+      } on ApiException catch (e) {
+        if (!mounted) return;
+        _tip('更换封面失败：${e.message}');
+        return;
+      }
+    } else {
+      if (action == 'first' && (firstId == null || firstId.isEmpty)) {
+        _tip('这个系列没有可分卷，无法取第一张图');
+        return;
+      }
+      try {
+        await api.updateSeriesCover(
+          widget.seriesId,
+          reset: action == 'reset',
+          useFirstPage: action == 'first',
+          comicId: action == 'first' ? firstId : null,
+        );
+      } on ApiException catch (e) {
+        if (!mounted) return;
+        _tip('更换封面失败：${e.message}');
+        return;
+      }
+    }
+    if (!mounted) return;
+    final urls = <String>{
+      api.thumbnailUrl('series_${widget.seriesId}'),
+      if (detail.series.coverComicId.isNotEmpty)
+        api.thumbnailUrl(detail.series.coverComicId),
+    };
+    for (final u in urls) {
+      try {
+        await DefaultCacheManager().removeFile(u);
+      } catch (_) {}
+    }
+    if (!mounted) return;
+    setState(() => _coverNonce++);
+    await _load();
+    if (mounted) _tip('封面已更新');
   }
 
   /// 转移书库（整部系列）：拉可写书库、排除源库，确认后整部转移。
@@ -547,7 +625,7 @@ class _SeriesDetailPageState extends State<SeriesDetailPage> {
       }
       return;
     }
-    if (label == '刮削元数据') {
+    if (label == '编辑元数据') {
       final first = detail?.volumes.isEmpty ?? true
           ? null
           : detail!.volumes.first.comic;
@@ -557,6 +635,19 @@ class _SeriesDetailPageState extends State<SeriesDetailPage> {
       }
       final changed = await context.push<bool>(
         '/comic/${Uri.encodeComponent(first.id)}/edit-meta',
+      );
+      if (changed == true && mounted) _load();
+      return;
+    }
+    if (label == '刮削元数据') {
+      if (!_canManage) {
+        _tip('只有管理员可以刮削系列元数据');
+        return;
+      }
+      final title = detail?.series.title ?? '';
+      final changed = await context.push<bool>(
+        '/scrape?seriesId=${Uri.encodeComponent(widget.seriesId)}'
+        '&title=${Uri.encodeComponent(title)}',
       );
       if (changed == true && mounted) _load();
       return;
@@ -692,12 +783,10 @@ class _SeriesDetailPageState extends State<SeriesDetailPage> {
     final first = rawVolumes.isEmpty ? null : rawVolumes.first.comic;
     final api = SessionScope.of(context).apiOrNull;
 
-    final coverComicId = series.coverComicId.isNotEmpty
-        ? series.coverComicId
-        : (first?.id ?? '');
-    final coverUrl = (api == null || coverComicId.isEmpty)
+    final coverUrl = api == null
         ? ''
-        : api.thumbnailUrl(coverComicId);
+        : '${api.thumbnailUrl('series_${widget.seriesId}')}'
+              '${_coverNonce == 0 ? '' : '?v=$_coverNonce'}';
 
     // 系列层字段经常是空的（后端只扫到目录这一级），作者这类信息退回首卷。
     final author = series.author.isNotEmpty
@@ -733,7 +822,9 @@ class _SeriesDetailPageState extends State<SeriesDetailPage> {
                 author: author,
                 publisher: publisher,
                 unitLabel: '${series.itemCount} 卷',
-                sizeLabel: series.fileSize > 0 ? _fmtSize(series.fileSize) : null,
+                sizeLabel: series.fileSize > 0
+                    ? _fmtSize(series.fileSize)
+                    : null,
                 coverUrl: coverUrl,
                 headers: _headers,
                 progress: series.progress,
@@ -1017,6 +1108,7 @@ class _SeriesDetailPageState extends State<SeriesDetailPage> {
                       sourceHint: '本地文件',
                       cachedCount: cached,
                       totalCount: total,
+                      canScrape: _canManage,
                       onTap: _onAction,
                     );
                   },
@@ -1449,19 +1541,21 @@ class _VolumeCard extends StatelessWidget {
   }
 }
 
-/// P6 底部操作卡：离线缓存 / 刮削元数据 / 数据来源。
+/// P6 底部操作卡：离线缓存 / 编辑元数据 / 刮削元数据 / 数据来源。
 class _ActionCard extends StatelessWidget {
   const _ActionCard({
     required this.sourceHint,
     required this.onTap,
     this.cachedCount = 0,
     this.totalCount = 0,
+    this.canScrape = false,
   });
 
   final String sourceHint;
   final void Function(String label) onTap;
   final int cachedCount;
   final int totalCount;
+  final bool canScrape;
 
   @override
   Widget build(BuildContext context) {
@@ -1489,9 +1583,16 @@ class _ActionCard extends StatelessWidget {
           ),
           Divider(height: 1, thickness: 1, color: c.line),
           _ActRow(
-            icon: Icons.auto_awesome_outlined,
+            icon: Icons.edit_outlined,
+            label: '编辑元数据',
+            hint: totalCount == 0 ? '无卷可编辑' : '可编辑',
+            onTap: () => onTap('编辑元数据'),
+          ),
+          Divider(height: 1, thickness: 1, color: c.line),
+          _ActRow(
+            icon: Icons.travel_explore_outlined,
             label: '刮削元数据',
-            hint: '可编辑',
+            hint: canScrape ? '在线搜索' : '仅管理员',
             onTap: () => onTap('刮削元数据'),
           ),
           Divider(height: 1, thickness: 1, color: c.line),
@@ -1688,10 +1789,7 @@ class _InfoCard extends StatelessWidget {
                 ),
                 const Spacer(),
                 if (trailing != null)
-                  Text(
-                    trailing!,
-                    style: TextStyle(fontSize: 12, color: c.sub),
-                  ),
+                  Text(trailing!, style: TextStyle(fontSize: 12, color: c.sub)),
               ],
             ),
           ),
@@ -1793,10 +1891,7 @@ class _VolumePickDialogState extends State<_VolumePickDialog> {
           ),
           if (widget.hint != null && widget.hint!.isNotEmpty) ...<Widget>[
             const SizedBox(height: 3),
-            Text(
-              widget.hint!,
-              style: TextStyle(fontSize: 11.5, color: c.sub),
-            ),
+            Text(widget.hint!, style: TextStyle(fontSize: 11.5, color: c.sub)),
           ],
         ],
       ),
