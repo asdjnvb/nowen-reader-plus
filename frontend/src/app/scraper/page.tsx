@@ -46,7 +46,7 @@ import { useAuth } from "@/lib/auth-context";
 import { apiPath } from "@/lib/base-path";
 import { useScraperStore } from "@/hooks/useScraperStore";
 import { useSiteSettings } from "@/hooks/useSiteSettings";
-import { ADULT_COMIC_SOURCES } from "@/lib/metadata-sources";
+import { metadataSourceIcon } from "@/hooks/useMetadataProviders";
 import { GroupMetadataSearch } from "@/components/GroupMetadataSearch";
 import GroupDetailPanel from "@/components/GroupDetailPanel";
 import {
@@ -150,7 +150,7 @@ export default function ScraperPage() {
   const router = useRouter();
   const t = useTranslation();
   const { user } = useAuth();
-  const { adultSourcesEnabled } = useSiteSettings();
+  const { adultSourcesEnabled, metadataDisabledSources } = useSiteSettings();
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const scraperT = (t as any).scraper || {};
 
@@ -174,6 +174,7 @@ export default function ScraperPage() {
     writeBack,
     batchSources,
     providers,
+    providersLoading,
     currentProgress,
     batchDone,
     completedItems,
@@ -254,6 +255,13 @@ export default function ScraperPage() {
   } = useScraperStore();
 
   const isAdmin = user?.role === "admin";
+  // 系列批量刮削数据源：全部显示，默认只勾站点「元数据与翻译」中启用的源
+  const groupBatchProviders = providers.filter(
+    (p) =>
+      scraperGroupContentType === "novel"
+        ? p.contentType === "novel" || p.contentType === "both"
+        : p.contentType === "comic" || p.contentType === "both"
+  );
   const [detailRefreshKey, setDetailRefreshKey] = useState(0);
   /** 「待确认」条目正在应用的 id，以及已经人工确认过的 id。 */
   const [reviewApplying, setReviewApplying] = useState<string | null>(null);
@@ -287,8 +295,12 @@ export default function ScraperPage() {
   useEffect(() => {
     if (!stats && !statsLoading) loadStats();
     loadLibrary();
-    loadProviders();
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // 站点数据源启停变化后重新拉取可用源，并清理已关闭的勾选
+  useEffect(() => {
+    loadProviders();
+  }, [adultSourcesEnabled, metadataDisabledSources]);
 
   // 监听来自详情页/其他标签页的同步事件，自动刷新列表
   useGlobalSyncEvent((event) => {
@@ -1559,7 +1571,7 @@ export default function ScraperPage() {
                             title={
                               p.enabled
                                 ? p.displayName
-                                : `${p.displayName}（未启用：需在「元数据与翻译」里开启成人向来源或补全账号）`
+                                : `${p.displayName}（已在「元数据与翻译」中关闭，或需开启成人向来源/补全账号）`
                             }
                             onClick={() => toggleBatchSource(p.id)}
                             className={`rounded-md px-1.5 py-1 text-[10px] transition-all ${
@@ -1981,27 +1993,30 @@ export default function ScraperPage() {
               <div>
                 <label className="text-xs font-medium text-foreground/80 mb-1.5 block">数据源</label>
                 <div className="flex flex-wrap gap-1.5">
-                  {[
-                    { id: "anilist", name: "AniList", icon: "🅰" },
-                    { id: "bangumi", name: "Bangumi", icon: "🅱" },
-                    { id: "mangadex", name: "MangaDex", icon: "📖" },
-                    { id: "mangaupdates", name: "MangaUpdates", icon: "📋" },
-                    { id: "kitsu", name: "Kitsu", icon: "🦊" },
-                    ...(adultSourcesEnabled ? ADULT_COMIC_SOURCES : []),
-                  ].map((src) => (
+                  {groupBatchProviders.map((src) => (
                     <button
                       key={src.id}
+                      disabled={!src.enabled}
+                      title={src.enabled ? src.displayName : `${src.displayName}（已在「元数据与翻译」中关闭）`}
                       onClick={() => toggleGroupBatchScrapeSource(src.id)}
                       className={`px-2.5 py-1 rounded-lg text-xs flex items-center gap-1 transition-colors ${
                         groupBatchScrapeSources.includes(src.id)
                           ? "bg-accent/20 text-accent ring-1 ring-accent/30"
                           : "bg-card-hover text-muted opacity-50"
-                      }`}
+                      } ${src.enabled ? "" : "cursor-not-allowed opacity-35"}`}
                     >
-                      <span>{src.icon}</span>
-                      <span>{src.name}</span>
+                      <span>{metadataSourceIcon(src.id, src.adult)}</span>
+                      <span>{src.displayName}</span>
                     </button>
                   ))}
+                  {!providersLoading && groupBatchProviders.length === 0 && (
+                    <span className="text-[11px] text-muted">正在读取数据源…</span>
+                  )}
+                  {!providersLoading && groupBatchProviders.length > 0 && groupBatchScrapeSources.length === 0 && (
+                    <span className="text-[11px] text-muted">
+                      当前无启用数据源，请在「设置 → 元数据与翻译」中开启对应刮削源
+                    </span>
+                  )}
                 </div>
               </div>
 

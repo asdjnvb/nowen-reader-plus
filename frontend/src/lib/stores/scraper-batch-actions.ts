@@ -77,7 +77,22 @@ export async function loadProviders() {
     const res = await fetch(apiPath("/api/metadata/providers"));
     if (res.ok) {
       const data = await res.json();
-      getState().providers = data.providers || [];
+      const providers = data.providers || [];
+      getState().providers = providers;
+      // 移除已在「元数据与翻译」中关闭的源，避免旧勾选继续参与批量/系列刮削
+      const enabled = new Set(providers.filter((p: { enabled: boolean }) => p.enabled).map((p: { id: string }) => p.id));
+      const current = getState();
+      current.batchSources = current.batchSources.filter((id) => enabled.has(id));
+      current.groupBatchScrapeSources = current.groupBatchScrapeSources.filter((id) => enabled.has(id));
+      // 默认批量源全部被禁用时，自动换成当前启用的漫画源
+      if (current.groupBatchScrapeSources.length === 0) {
+        current.groupBatchScrapeSources = providers
+          .filter(
+            (p: { enabled: boolean; contentType: string }) =>
+              p.enabled && (p.contentType === "comic" || p.contentType === "both")
+          )
+          .map((p: { id: string }) => p.id);
+      }
     }
   } catch {
     // ignore：拿不到源列表时退回默认公开源即可

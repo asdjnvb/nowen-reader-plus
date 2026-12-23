@@ -53,6 +53,8 @@ func (h *MetadataHandler) Library(c *gin.Context) {
 		PageSize:    pageSize,
 		ContentType: contentType,
 		MetaFilter:  metaFilter, // SQL 层面过滤，分页准确
+		// 标记为「跳过元数据刮削」的书库不在元数据抓取页显示。
+		ExcludeScrapeSkippedLibraries: true,
 	})
 	if err != nil {
 		c.JSON(500, gin.H{"error": "Failed to get comics"})

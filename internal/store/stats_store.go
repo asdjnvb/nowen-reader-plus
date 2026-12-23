@@ -766,9 +766,13 @@ type MetadataFolderFile struct {
 // GetMetadataFolderTree 返回带有元数据状态的文件夹树形结构。
 func GetMetadataFolderTree() ([]*MetadataFolderNode, error) {
 	rows, err := db.Query(`
-		SELECT "id", "title", "filename", "fileSize", "type", "metadataSource", "author"
-		FROM "Comic"
-		ORDER BY "filename" ASC
+		SELECT c."id", c."title", c."filename", c."fileSize", c."type", c."metadataSource", c."author"
+		FROM "Comic" c
+		WHERE NOT EXISTS (
+			SELECT 1 FROM "Library" l
+			WHERE l."id" = c."libraryId" AND COALESCE(l."skipScrape", 0) = 1
+		)
+		ORDER BY c."filename" ASC
 	`)
 	if err != nil {
 		return nil, err

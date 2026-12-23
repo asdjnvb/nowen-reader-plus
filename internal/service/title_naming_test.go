@@ -174,3 +174,60 @@ func TestRunNamingRuleAction_RenamesPersisted(t *testing.T) {
 		t.Errorf("persisted title = %q, want %q", title, "作品ABC")
 	}
 }
+
+func TestRunNamingRuleAction_UsesMetadataTitle(t *testing.T) {
+	setupTestDB(t)
+	db := store.DB()
+	exec := func(q string, args ...interface{}) {
+		t.Helper()
+		if _, err := db.Exec(q, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	exec(`INSERT INTO "Library" ("id","name","type","rootPath","enabled") VALUES
+		('lib-naming','测试库','comic','/tmp/naming',1)`)
+	// 有元数据：以元数据标题为输入，且标题里的 Vol.2.5 不应被当成扩展名截掉
+	exec(`INSERT INTO "Comic" ("id","filename","title","libraryId","relativePath","pageCount","metadataSource") VALUES
+		('cn-meta','[社团A] 文件名标题.cbz','[愛上陸] 作品名 Vol.2.5 [漢化] [無修正]','lib-naming','x/[社团A] 文件名标题.cbz',10,'comicinfo')`)
+	// 无元数据：仍从文件名派生
+	exec(`INSERT INTO "Comic" ("id","filename","title","libraryId","relativePath","pageCount","metadataSource") VALUES
+		('cn-plain','[社团B] 文件名派生 [漢化].cbz','旧标题','lib-naming','x/[社团B] 文件名派生 [漢化].cbz',10,'')`)
+	// 有元数据且已干净：幂等跳过
+	exec(`INSERT INTO "Comic" ("id","filename","title","libraryId","relativePath","pageCount","metadataSource") VALUES
+		('cn-clean','whatever.cbz','已经是干净标题','lib-naming','x/whatever.cbz',10,'bika')`)
+
+	rule := &model.LibraryNamingRule{
+		Enabled:          true,
+		StripPrefixRegex: `^\[[^\]]*\]\s*`,
+		StripSuffixRegex: `\s*\[[^\]]+\].*$`,
+	}
+	if err := store.SetLibraryNamingRule("lib-naming", rule); err != nil {
+		t.Fatal(err)
+	}
+	naming := &config.NamingRuleConfig{
+		Enabled:          true,
+		StripPrefixRegex: `^\[[^\]]*\]\s*`,
+		StripSuffixRegex: `\s*\[[^\]]+\].*$`,
+		Configured:       true,
+	}
+	renamed, skipped, failed := runNamingRuleAction("batch-meta", []string{"cn-meta", "cn-plain", "cn-clean"}, naming, false)
+	if renamed != 2 || skipped != 1 || failed != 0 {
+		t.Fatalf("runNamingRuleAction = (%d,%d,%d), want (2,1,0)", renamed, skipped, failed)
+	}
+
+	want := map[string]string{
+		"cn-meta":  "作品名 Vol.2.5",
+		"cn-plain": "文件名派生",
+		"cn-clean": "已经是干净标题",
+	}
+	for id, expected := range want {
+		var got string
+		if err := db.QueryRow(`SELECT "title" FROM "Comic" WHERE "id" = ?`, id).Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		if got != expected {
+			t.Errorf("%s title = %q, want %q", id, got, expected)
+		}
+	}
+}

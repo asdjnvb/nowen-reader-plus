@@ -41,6 +41,7 @@ func effectiveNamingRule(libRule *model.LibraryNamingRule, global *config.Naming
 }
 
 // runNamingRuleAction 对每个目标 Comic 应用其所属书库的「本子名字命名规则」。
+// 有元数据的漫画以元数据标题（当前 title）为规则输入，无元数据的仍从文件名派生；
 // 流水线：正则清洗（①②③）→ 书名繁简（全局 TitleScript）→ 可选日译中（④）。
 // 返回 (renamed, skipped, failed)。
 func runNamingRuleAction(batchID string, ids []string, naming *config.NamingRuleConfig, dryRun bool) (renamed, skipped, failed int) {
@@ -82,7 +83,14 @@ func runNamingRuleAction(batchID string, ids []string, naming *config.NamingRule
 			continue
 		}
 
-		cleaned := CleanTitleByNamingRule(info.Filename, rule)
+		// 有元数据的漫画以元数据标题（当前 title）为输入运行命名规则；
+		// 无元数据的仍从文件名派生，避免把整条相对路径当作书名。
+		var cleaned string
+		if strings.TrimSpace(info.MetadataSource) != "" && strings.TrimSpace(info.Title) != "" {
+			cleaned = CleanTitleTextByNamingRule(info.Title, rule)
+		} else {
+			cleaned = CleanTitleByNamingRule(info.Filename, rule)
+		}
 		if cleaned == "" {
 			skipped++
 			_ = store.InsertScanRuleOpLog(store.ScanRuleOpLog{

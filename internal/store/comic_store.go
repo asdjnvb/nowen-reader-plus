@@ -77,8 +77,8 @@ func FilenameToSmartTitle(relPath string) string {
 	ext := filepath.Ext(base)
 	baseNoExt := normalizeWhitespace(strings.TrimSuffix(base, ext))
 
-	// 去掉文件名中的扫图组/汉化组前缀（如 "誰在乎版 YongBing-000" → "YongBing-000"）
-	baseNoExt = stripScanGroupPrefix(baseNoExt)
+	// 去掉文件名首尾的扫图组/汉化组/社团署名（与元数据标题共用同一套规则）
+	baseNoExt = StripAttributionBrackets(baseNoExt)
 
 	// 拆分父目录路径
 	dir := filepath.Dir(relPath)
@@ -104,6 +104,10 @@ func FilenameToSmartTitle(relPath string) string {
 	var seriesPrefix string
 	var volumeMiddles []string // 由内到外暂存
 	for i := len(parents) - 1; i >= 0; i-- {
+		// 纯社团/汉化组目录（如 "[50on! (愛上陸)]"）不含作品名，跳过以免拼回标题
+		if isAttributionOnly(parents[i]) {
+			continue
+		}
 		p := cleanDirName(parents[i])
 		if p == "" {
 			continue

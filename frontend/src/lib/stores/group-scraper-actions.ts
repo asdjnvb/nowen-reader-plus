@@ -20,7 +20,9 @@ export async function loadScraperGroups() {
     if (state.scraperGroupContentType) {
       params.set("contentType", state.scraperGroupContentType);
     }
-    const url = params.toString() ? `/api/groups?${params}` : "/api/groups";
+    // 元数据抓取页不显示「跳过元数据刮削」书库的内容
+    params.set("excludeSkipScrape", "true");
+    const url = `/api/groups?${params.toString()}`;
     const res = await fetch(apiPath(url));
     if (!res.ok) throw new Error("Failed to load groups");
     const data = await res.json();

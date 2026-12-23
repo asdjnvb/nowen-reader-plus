@@ -70,6 +70,8 @@ export async function loadCollectionGroups() {
   try {
     const params = new URLSearchParams();
     if (state.libraryContentType) params.set("contentType", state.libraryContentType);
+    // 元数据抓取页不显示「跳过元数据刮削」书库的内容
+    params.set("excludeSkipScrape", "true");
     const res = await fetch(apiPath(`/api/groups?${params}`));
     if (res.ok) {
       const data = await res.json();
@@ -87,7 +89,7 @@ export async function loadCollectionDetail(groupId: number) {
   getState().collectionDetailLoading = true;
   notify();
   try {
-    const res = await fetch(apiPath(`/api/groups/${groupId}`));
+    const res = await fetch(apiPath(`/api/groups/${groupId}?excludeSkipScrape=true`));
     if (res.ok) {
       const data = await res.json();
       getState().collectionDetail = data;

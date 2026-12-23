@@ -59,32 +59,33 @@ func buildComicSearchCondition(search string) (string, []interface{}) {
 
 // ComicListOptions 保存列表查询参数。
 type ComicListOptions struct {
-	comicIDs              []string // internal page hydration; never supplied by a client
-	Search                string
-	Author                string   // 作者过滤（支持逗号分隔的多个作者）
-	Genre                 string   // 类型过滤（支持逗号分隔的多个类型）
-	Publisher             string   // 出版社（界面显示为「原作」）过滤
-	Tags                  []string
-	FavoritesOnly         bool
-	SortBy                string // "title" | "addedAt" | "lastReadAt" | "rating" | "custom"
-	SortOrder             string // "asc" | "desc"
-	Page                  int
-	PageSize              int
-	Cursor                string // 可选游标分页令牌（为空时保持原有 page/pageSize 语义）
-	Category              string
-	ContentType           string   // "comic" | "novel" | "" (全部)
-	ReadingStatus         string   // "want" | "reading" | "finished" | "shelved" | "" (全部)
-	ExcludeGrouped        bool     // 是否排除已在分组中的漫画（用于分组视图）
-	MetaFilter            string   // "all" | "with" | "missing" — 按元数据状态过滤
-	UserID                string   // 当前用户ID — 用于按用户取 lastReadAt/lastReadPage/isFavorite
-	LibraryIDs            []string // 书库过滤 — 只返回这些书库下的漫画（空=不过滤）
-	FilterLibraryIDs      bool     // 如果启用，即使 LibraryIDs 为空也强制过滤（此时返回空）
-	DirectoryPath         string   // 单书库目录分类前缀过滤（按路径段边界匹配）
-	Uncategorized         bool     // 筛选没有分类关联的作品
-	Untagged              bool     // 筛选没有标签关联的作品
-	SeriesView            bool     // 是否开启目录折叠混合视图
-	MatchSeriesTags       bool     // 折叠查询内部使用：同时匹配目录作品自身标签
-	MatchSeriesCategories bool     // 折叠查询内部使用：同时匹配目录作品自身分类
+	comicIDs                      []string // internal page hydration; never supplied by a client
+	Search                        string
+	Author                        string // 作者过滤（支持逗号分隔的多个作者）
+	Genre                         string // 类型过滤（支持逗号分隔的多个类型）
+	Publisher                     string // 出版社（界面显示为「原作」）过滤
+	Tags                          []string
+	FavoritesOnly                 bool
+	SortBy                        string // "title" | "addedAt" | "lastReadAt" | "rating" | "custom"
+	SortOrder                     string // "asc" | "desc"
+	Page                          int
+	PageSize                      int
+	Cursor                        string // 可选游标分页令牌（为空时保持原有 page/pageSize 语义）
+	Category                      string
+	ContentType                   string   // "comic" | "novel" | "" (全部)
+	ReadingStatus                 string   // "want" | "reading" | "finished" | "shelved" | "" (全部)
+	ExcludeGrouped                bool     // 是否排除已在分组中的漫画（用于分组视图）
+	MetaFilter                    string   // "all" | "with" | "missing" — 按元数据状态过滤
+	UserID                        string   // 当前用户ID — 用于按用户取 lastReadAt/lastReadPage/isFavorite
+	LibraryIDs                    []string // 书库过滤 — 只返回这些书库下的漫画（空=不过滤）
+	FilterLibraryIDs              bool     // 如果启用，即使 LibraryIDs 为空也强制过滤（此时返回空）
+	ExcludeScrapeSkippedLibraries bool     // 排除标记为「跳过元数据刮削」的书库（用于元数据抓取页）
+	DirectoryPath                 string   // 单书库目录分类前缀过滤（按路径段边界匹配）
+	Uncategorized                 bool     // 筛选没有分类关联的作品
+	Untagged                      bool     // 筛选没有标签关联的作品
+	SeriesView                    bool     // 是否开启目录折叠混合视图
+	MatchSeriesTags               bool     // 折叠查询内部使用：同时匹配目录作品自身标签
+	MatchSeriesCategories         bool     // 折叠查询内部使用：同时匹配目录作品自身分类
 }
 
 // ComicListItem 是漫画在列表结果中的序列化表示。
@@ -405,6 +406,14 @@ func comicListFilter(opts ComicListOptions) (joinClause, whereClause string, joi
 				WHERE si_tag."comicId" = c."id"
 			)`)
 		}
+	}
+
+	// 标记为「跳过元数据刮削」的书库不出现在元数据抓取列表中。
+	if opts.ExcludeScrapeSkippedLibraries {
+		conditions = append(conditions, `NOT EXISTS (
+			SELECT 1 FROM "Library" l_skip
+			WHERE l_skip."id" = c."libraryId" AND COALESCE(l_skip."skipScrape", 0) = 1
+		)`)
 	}
 
 	// MetaFilter: 按元数据状态过滤

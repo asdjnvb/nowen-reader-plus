@@ -77,6 +77,12 @@ func (h *GroupHandler) ListGroups(c *gin.Context) {
 			}
 		}
 	}
+	// 元数据抓取页的合集/系列视图排除「跳过元数据刮削」的书库。
+	if c.Query("excludeSkipScrape") == "true" {
+		if allowed, ok := scrapeEligibleLibraryIDs(libraryIDs, filterLibraryIDs); ok {
+			libraryIDs, filterLibraryIDs = allowed, true
+		}
+	}
 	groups, err := store.GetAllGroupsWithOptions(store.GroupListOptions{
 		UserID:           uid,
 		ContentType:      c.Query("contentType"),
@@ -132,6 +138,16 @@ func accessibleGroup(c *gin.Context, id int) (*store.ComicGroupDetail, bool) {
 		}
 	}
 
+	if c.Query("excludeSkipScrape") == "true" {
+		allowed, ok := scrapeEligibleLibraryIDs(options.LibraryIDs, options.FilterLibraryIDs)
+		if !ok || len(allowed) == 0 {
+			c.JSON(http.StatusNotFound, gin.H{"error": "分组不存在"})
+			return nil, false
+		}
+		options.LibraryIDs = allowed
+		options.FilterLibraryIDs = true
+	}
+
 	group, err := store.GetGroupByIDWithOptions(id, options)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "获取分组详情失败"})
@@ -150,6 +166,31 @@ func accessibleGroup(c *gin.Context, id int) (*store.ComicGroupDetail, bool) {
 		return nil, false
 	}
 	return group, true
+}
+
+// scrapeEligibleLibraryIDs 返回排除「跳过元数据刮削」书库后的可见书库集合。
+// 第二个返回值表示计算是否成功；失败时调用方保持原过滤条件不变。
+func scrapeEligibleLibraryIDs(current []string, filterEnabled bool) ([]string, bool) {
+	libs, err := store.GetAllLibraries()
+	if err != nil {
+		return current, false
+	}
+	skipLibraries, _ := store.GetScrapeSkippedLibraryIDs()
+	var currentSet map[string]bool
+	if filterEnabled {
+		currentSet = make(map[string]bool, len(current))
+		for _, id := range current {
+			currentSet[id] = true
+		}
+	}
+	allowed := make([]string, 0, len(libs))
+	for _, lib := range libs {
+		if skipLibraries[lib.ID] || (currentSet != nil && !currentSet[lib.ID]) {
+			continue
+		}
+		allowed = append(allowed, lib.ID)
+	}
+	return allowed, true
 }
 
 // ============================================================

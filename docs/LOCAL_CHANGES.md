@@ -975,3 +975,49 @@ ca36706 feat: 在线书源、元数据点击跳转、刮削增强与系列信息
   - **注意**：包名变更使 Plus 与 PRO 成为两个独立 Android 应用，无法覆盖安装，需卸载旧 PRO 版。
 - **验证**：`flutter pub get --offline`、`flutter test --no-pub` 29 项全过；`./build.sh`（PUB_OFFLINE=1）出包 `NowenReader-Plus-v1.0.23.apk`（25,062,942 字节，SHA-256 `6acb5c9e…476`）；无线 adb 安装到小米手机成功（`com.nowen.reader.plus`，versionCode 23）。
 - **GitHub Release**：`app-1.0.23`（`https://github.com/asdjnvb/nowen-reader-plus/releases/tag/app-1.0.23`），附件 `NowenReader-Plus-v1.0.23.apk` + `SHA256SUMS.txt`，latest 指向该版本，下载 206。
+
+## 50. 入库阶段自动剥离社团/作者署名标题（2026-12-24）
+
+- **需求**：入库阶段就按社团格式自动剥掉方括号署名（如 `[50on! (愛上陸)]夢見ル乙女.cbz` → `夢見ル乙女`），同时有元数据的继续使用元数据标题。
+- **实现**（`internal/store/group_detect.go`、`internal/store/comic_store.go`）：
+  - 新增 `isCreatorTag`：识别社团/作者署名/语言版本类方括号标签（`[50on! (愛上陸)]`、`[夕鍋進行中 (田辺京)]`、`[八尋ぽち]`、`[中文]`、`[無修正]` 等），排除卷号/格式/状态标签与纯编号；未并入 `isScanGroupTag`，不影响分组与版本键逻辑。
+  - `stripScanGroupPrefix` 方括号前缀改为可连续剥除多个标签，且条件放宽为 `isScanGroupTag || isCreatorTag`；修复形式 2 返回 `orig` 覆盖形式 1 结果的缺陷。
+  - 新增 `stripTrailingCreatorTag`：`FilenameToSmartTitle` 同时剥除文件名末尾的社团/组别标签。
+  - 新增 `isAttributionOnly`：`FilenameToSmartTitle` 父目录循环跳过纯社团目录，避免社团名被当作作品名前缀拼回标题。
+  - 元数据优先级不变：`enrichNewImportsWithEmbeddedMetadata`（默认开启 `localMetadataEnabled`）用 ComicInfo.xml / epub OPF 标题覆盖文件名派生标题（此节最初只清洗文件名派生路径，第 51 节已扩展为元数据标题同样运行命名规则）。
+- **验证**：`go test ./internal/store/... ./internal/service/...` 全过，新增 8 条社团格式用例；用 NAS「本子」库 581 本无元数据漫画只读试算，458 本标题被正确清洗，0 本变空、0 本仍以 `[` 开头。
+- **部署**：本机 5080（备份 `backup/nowen-server-20261224-before-creatorstrip.exe`，health 200）；NAS 6681 交叉编译静态二进制 `41,681,056` 字节（SHA-256 `277801c29db7d9e623b8ae9cdedd19dc1585dfaa8219381c83cd446d7fa7eda6`），旧文件备份为 `backup/nowen-reader-20261224-creatorstrip`，替换后重启容器，日志 `Version: nas, Commit: dev-20261224-creatorstrip`，`RUNNING`、6681 端口正常。未提交 Git / 未推 GitHub；历史数据未改动。
+
+## 51. 元数据标题同样运行命名规则（2026-12-24）
+
+- **需求**：有元数据的漫画不再跳过命名规则，而是以元数据标题作为输入运行同一套规则（不再用文件名派生覆盖元数据标题，也不整串豁免）。
+- **实现**：
+  - `internal/store/group_detect.go`：新增导出 `StripAttributionBrackets`，统一供文件名派生标题与元数据标题调用；新增 `languageEditionTags` 与 `isTrailingAttributionTag`，尾部标签比开头保守（组别/语言/版本词或长度≥4、含括号/拉丁/数字的社团署名才剥），避免误删作品名内短强调词（如 `沙織お嬢様の【秘薬】`）。
+  - `internal/service/scanner.go`：`enrichNewImportsWithEmbeddedMetadata` 用元数据标题覆盖前先经 `store.StripAttributionBrackets`，剥后为空则保留原串。
+  - `internal/service/title_naming.go`：新增 `CleanTitleTextByNamingRule`（纯文本清洗，不去目录/扩展名，避免元数据标题里的 `Vol.2.5` 被截掉）；`CleanTitleByNamingRule` 复用内部 helper，行为不变。
+  - `internal/store/library_naming_rule.go`：`NamingComicInfo` 增加 `MetadataSource`，SQL 补读 `metadataSource`。
+  - `internal/service/scan_rules_naming.go`：`runNamingRuleAction` 对有元数据的漫画以 `info.Title` 为规则输入，无元数据仍从 `info.Filename` 派生。
+- **验证**：`go test ./internal/store/... ./internal/service/...` 全过（新增 `TestStripAttributionBrackets`、`TestEnrichNewImportsWithEmbeddedMetadata_AppliesNamingRule`、`TestRunNamingRuleAction_UsesMetadataTitle`）；NAS「本子」库 1508 条元数据标题只读试算 459 条会变化、0 条变空，`【秘薬】` 等保留。
+- **部署**：本机 5080（备份 `backup/nowen-server-20261224-before-metarule.exe`，health 200）；NAS 6681 交叉编译 `41,685,152` 字节（SHA-256 `26cbba6f9f356bb0cb4def01e4b7c2f32cd483502d74dafa94009c14c9a75f5c`），旧文件备份 `backup/nowen-reader-20261224-metarule`，重启后日志 `Version: nas, Commit: dev-20261224-metarule`，`RUNNING`、6681 正常。未提交 Git / 未推 GitHub；历史数据未改动。
+
+## 52. 元数据抓取页隐藏「跳过元数据刮削」书库（2026-12-24）
+
+- **需求**：书库开启「跳过元数据刮削」后，管理工具 →「元数据抓取」（`/scraper`）中不再显示该书库的内容。
+- **实现**：
+  - `internal/store/comic_query.go`：`ComicListOptions` 新增 `ExcludeScrapeSkippedLibraries`，`comicListFilter` 用 `NOT EXISTS (... Library.skipScrape = 1)` 在 SQL 层排除，分页/统计准确；`internal/handler/metadata_library_handler.go` 的 `GET /api/metadata/library` 启用该选项。
+  - `internal/store/stats_store.go`：`GetMetadataFolderTree` 的 SQL 同样排除跳过书库（仅用于 `/api/metadata/folder-tree`）。
+  - `internal/handler/group_crud_handler.go`：`GET /api/groups` 与 `GET /api/groups/:id` 支持可选 `excludeSkipScrape=true`，通过 `scrapeEligibleLibraryIDs` 将可见书库限定为非跳过书库；不影响默认接口与其他页面。
+  - 前端 `frontend/src/lib/stores/collection-actions.ts`、`group-scraper-actions.ts`：`loadCollectionGroups`、`loadCollectionDetail`、`loadScraperGroups` 请求加 `excludeSkipScrape=true`。
+  - `/api/metadata/stats` 此前已排除统计口径，顶部「已排除 N 项」提示保留。
+- **验证**：新增 `TestMetadataScrapePageHidesSkipScrapeLibraries` 集成测试，覆盖列表、文件夹树、合集/系列列表与详情；`go test ./internal/store/... ./internal/handler/... ./internal/service/...` 全过；`npx tsc --noEmit`、`npm run build:all` 通过（前端块 `page-D4ZYeMs3.js`）。
+- **部署**：本机 5080（备份 `backup/nowen-server-20261224-before-skipvis.exe`，health 200）；NAS 6681 交叉编译 `41,685,152` 字节（SHA-256 `ea9af64884073550b251c59aa9b78e051632a2475aeee4ee90e20bdcea30c322`），旧文件备份 `backup/nowen-reader-20261224-skipvis`，重启日志 `Version: nas, Commit: dev-20261224-skipvis`。按 NAS 数据库副本统计，6288 本中 2175 本（7 个 skipScrape 书库）将从元数据抓取页隐藏，剩余 4113 本。未提交 Git / 未推 GitHub；历史数据未改动。
+
+## 53. 系列/管理工具刮削数据源统一遵循「元数据与翻译」逐源启停（2026-12-24）
+
+- **问题**：后端 `gatedMetadataProvider.Enabled()` 与 `doSearch` 已按 `metadataDisabledSources` 过滤，但前端多处写死数据源列表并默认全选，导致关闭的源仍显示且默认勾选、看起来未生效（本机当前 5 个漫画源 + Google Books 已关闭，仅 bika/jm 与小说源启用）。
+- **实现**：
+  - 新增 `frontend/src/hooks/useMetadataProviders.ts`：统一从 `GET /api/metadata/providers` 读取数据源（`enabled` 已叠加站点逐源启停、成人源总开关与凭据状态），随 `useSiteSettings` 变化自动刷新；提供 `metadataSourceIcon`。
+  - `GroupMetadataSearch.tsx`（系列/合集详情刮削）、`MetadataSearch.tsx`（管理工具单本精准刮削）、`scraper/page.tsx`（系列批量刮削弹窗）、`scraper-batch-actions.ts`、`scraper-core.ts`：数据源**全部显示**，站点已关闭的源默认不勾选、灰显不可选并带 tooltip 说明；默认勾选=当前已启用源，站点设置保存后自动同步清理旧勾选。
+  - `scraper/page.tsx` 批量刮削数据源 tooltip 补充「已在元数据与翻译中关闭」说明。
+- **验证**：`npx tsc --noEmit`、`npm run build:all` 通过（新块 `GroupMetadataSearch-DXivrSq0.js` 等）；本机 `/api/metadata/providers` 返回已关闭源 `enabled:false`。
+- **部署**：本机 5080（备份 `backup/nowen-server-20261224-before-srcgate.exe`，health 200）；NAS 6681 交叉编译 `41,689,248` 字节（SHA-256 `f1772c8263acb8a56c1b3c850864728e54512b04c915848e06fd24a5ecd1b870`），旧文件备份 `backup/nowen-reader-20261224-srcgate`，重启日志 `Version: nas, Commit: dev-20261224-srcgate`，6681 正常。未提交 Git / 未推 GitHub。

@@ -265,7 +265,10 @@ func enrichNewImportsWithEmbeddedMetadata(items []newComicRow, libraryOf map[str
 		result[items[i].ID] = meta
 		if title := strings.TrimSpace(meta.Title); title != "" {
 			if !isCalibre || !strings.Contains(items[i].Title, title) {
-				items[i].Title = title
+				// 元数据标题同样运行署名/组别命名规则，不再整串豁免
+				if cleaned := store.StripAttributionBrackets(title); cleaned != "" {
+					items[i].Title = cleaned
+				}
 			}
 		}
 	}

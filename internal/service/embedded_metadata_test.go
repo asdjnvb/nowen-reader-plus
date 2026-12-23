@@ -73,6 +73,33 @@ func TestEnrichNewImportsWithEmbeddedMetadata(t *testing.T) {
 	}
 }
 
+// TestEnrichNewImportsWithEmbeddedMetadata_AppliesNamingRule 验证元数据标题同样运行署名命名规则。
+func TestEnrichNewImportsWithEmbeddedMetadata_AppliesNamingRule(t *testing.T) {
+	dir := t.TempDir()
+	cbzPath := filepath.Join(dir, "vol2.cbz")
+	writeTestZip(t, cbzPath, map[string]string{
+		"001.jpg": "x",
+		"ComicInfo.xml": `<ComicInfo>
+			<Title>[50on! (愛上陸)] 夢見ル乙女 [中文] [無修正]</Title>
+			<Writer>愛上陸</Writer>
+		</ComicInfo>`,
+	})
+
+	items := []newComicRow{
+		{ID: "c1", Filename: "vol2.cbz", Title: "vol2", FileSize: 1},
+	}
+	libraryOf := map[string]string{"c1": "lib1"}
+	rootsOf := func(libraryID string) []string { return []string{dir} }
+
+	embedded := enrichNewImportsWithEmbeddedMetadata(items, libraryOf, rootsOf)
+	if embedded["c1"] == nil {
+		t.Fatal("未读到内嵌元数据")
+	}
+	if items[0].Title != "夢見ル乙女" {
+		t.Fatalf("元数据标题未应用署名规则: %q, want %q", items[0].Title, "夢見ル乙女")
+	}
+}
+
 func TestReadEmbeddedMetadataIgnoresUnsupported(t *testing.T) {
 	dir := t.TempDir()
 	pdf := filepath.Join(dir, "a.pdf")

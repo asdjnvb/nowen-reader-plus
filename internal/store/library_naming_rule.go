@@ -10,10 +10,11 @@ import (
 
 // NamingComicInfo 是命名规则引擎需要的 Comic 最小字段集。
 type NamingComicInfo struct {
-	ID        string
-	Filename  string
-	Title     string
-	LibraryID string
+	ID             string
+	Filename       string
+	Title          string
+	LibraryID      string
+	MetadataSource string
 }
 
 // GetComicsForNaming 按 ID 批量取命名所需字段（分批，避免 IN 参数过多）。
@@ -33,7 +34,7 @@ func GetComicsForNaming(ids []string) (map[string]NamingComicInfo, error) {
 			args[j] = id
 		}
 		rows, err := db.Query(
-			fmt.Sprintf(`SELECT "id", "filename", "title", COALESCE("libraryId", '') FROM "Comic" WHERE "id" IN (%s)`, strings.Join(placeholders, ",")),
+			fmt.Sprintf(`SELECT "id", "filename", "title", COALESCE("libraryId", ''), COALESCE("metadataSource", '') FROM "Comic" WHERE "id" IN (%s)`, strings.Join(placeholders, ",")),
 			args...,
 		)
 		if err != nil {
@@ -41,7 +42,7 @@ func GetComicsForNaming(ids []string) (map[string]NamingComicInfo, error) {
 		}
 		for rows.Next() {
 			var info NamingComicInfo
-			if rows.Scan(&info.ID, &info.Filename, &info.Title, &info.LibraryID) == nil {
+			if rows.Scan(&info.ID, &info.Filename, &info.Title, &info.LibraryID, &info.MetadataSource) == nil {
 				result[info.ID] = info
 			}
 		}

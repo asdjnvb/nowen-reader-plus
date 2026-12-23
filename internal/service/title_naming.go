@@ -31,7 +31,19 @@ func CleanTitleByNamingRule(filename string, rule *model.LibraryNamingRule) stri
 	if ext := path.Ext(base); ext != "" {
 		base = strings.TrimSuffix(base, ext)
 	}
+	return cleanTitleTextByNamingRule(base, rule)
+}
 
+// CleanTitleTextByNamingRule 对已经是书名的纯文本运行命名规则（不去目录、不去扩展名）。
+// 有元数据的漫画以元数据标题作为规则输入，避免把标题里的小数点/卷号误当扩展名截掉。
+func CleanTitleTextByNamingRule(title string, rule *model.LibraryNamingRule) string {
+	if rule == nil || !rule.Enabled {
+		return ""
+	}
+	return cleanTitleTextByNamingRule(strings.TrimSpace(title), rule)
+}
+
+func cleanTitleTextByNamingRule(base string, rule *model.LibraryNamingRule) string {
 	// apply 返回 (结果, 是否成功)。正则非法时 ok=false，调用方直接放弃这本，
 	// 绝不能用「没清洗过的原串」继续改名——那会把整库书名写成文件名。
 	apply := func(pattern, s string) (string, bool) {

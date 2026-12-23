@@ -704,6 +704,146 @@ func isScanGroupTag(s string) bool {
 	return false
 }
 
+// languageEditionTags 是文件名/元数据标题中常见的语言与版本标签（小写）。
+var languageEditionTags = map[string]bool{
+	"cn": true, "jp": true, "en": true, "tw": true, "hk": true, "kr": true,
+	"sc": true, "tc": true, "zh": true, "ja": true,
+	"中文": true, "日文": true, "英文": true, "繁体": true, "简体": true, "繁中": true, "简中": true,
+	"中国翻訳": true, "中国翻译": true, "中国語": true, "中国语": true, "chinese": true,
+	"無修正": true, "无修正": true, "dl版": true, "全彩": true, "彩色": true,
+}
+
+// isCreatorTag 判断方括号内容是否像"社团/作者署名/语言版本"标签。
+// 同人作品常见格式：[50on! (愛上陸)]、[夕鍋進行中 (田辺京)]、[八尋ぽち]、[薬味紅生姜]、[中文]、[CN]。
+// 只用于入库文件名派生标题时的署名剥离，不并入 isScanGroupTag，以免影响分组/版本键等已有逻辑。
+func isCreatorTag(s string) bool {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return false
+	}
+	if isScanGroupTag(s) || isStatusTag(s) || isFormatTag(s) || isVolumePartName(s) {
+		return false
+	}
+	if languageEditionTags[strings.ToLower(s)] {
+		return true
+	}
+	r := []rune(s)
+	if len(r) < 2 || len(r) > 40 {
+		return false
+	}
+	letters := 0
+	hasLatin := false
+	hasDigit := false
+	for _, ch := range r {
+		if unicode.IsLetter(ch) || unicode.IsDigit(ch) {
+			letters++
+		}
+		if unicode.Is(unicode.Latin, ch) {
+			hasLatin = true
+		}
+		if unicode.IsDigit(ch) {
+			hasDigit = true
+		}
+	}
+	if letters < 2 || isLikelyCode(s) {
+		return false
+	}
+	if containsCJK(s) {
+		return true
+	}
+	return hasLatin && (hasDigit || len(r) >= 4)
+}
+
+// isAttributionOnly 判断整个字符串是否只是一个署名方括号标签（如 "[50on! (愛上陸)]"）。
+// 用于跳过纯社团目录，避免把社团名当作作品名拼进标题。
+func isAttributionOnly(s string) bool {
+	r := []rune(strings.TrimSpace(s))
+	if len(r) < 3 {
+		return false
+	}
+	var closeRune rune
+	switch r[0] {
+	case '[':
+		closeRune = ']'
+	case '【':
+		closeRune = '】'
+	case '「':
+		closeRune = '」'
+	case '『':
+		closeRune = '』'
+	default:
+		return false
+	}
+	if r[len(r)-1] != closeRune {
+		return false
+	}
+	inside := strings.TrimSpace(string(r[1 : len(r)-1]))
+	return isScanGroupTag(inside) || isCreatorTag(inside)
+}
+
+// isTrailingAttributionTag 判断末尾方括号标签是否可安全剥除。
+// 尾部比开头保守：明确命中组别/语言/版本词，或长度≥4、含括号/拉丁/数字的社团署名才剥，
+// 避免把作品名里的短强调词（如 "沙織お嬢様の【秘薬】"）误当署名删掉。
+func isTrailingAttributionTag(s string) bool {
+	if isScanGroupTag(s) || languageEditionTags[strings.ToLower(s)] {
+		return true
+	}
+	if !isCreatorTag(s) {
+		return false
+	}
+	return len([]rune(s)) >= 4 || strings.ContainsAny(s, "()（）")
+}
+
+// stripTrailingCreatorTag 剥除文件名末尾的社团/作者/组别方括号标签。
+// 只对明确命中的署名/组别标签生效，剥后正文为空时保留原样。
+func stripTrailingCreatorTag(s string) string {
+	orig := s
+	s = strings.TrimSpace(s)
+	for {
+		r := []rune(s)
+		if len(r) < 3 {
+			break
+		}
+		var openRune rune
+		switch r[len(r)-1] {
+		case ']':
+			openRune = '['
+		case '】':
+			openRune = '【'
+		case '」':
+			openRune = '「'
+		case '』':
+			openRune = '『'
+		}
+		if openRune == 0 {
+			break
+		}
+		openIdx := -1
+		for i := len(r) - 2; i >= 0; i-- {
+			if r[i] == openRune {
+				openIdx = i
+				break
+			}
+			if r[i] == ']' || r[i] == '】' || r[i] == '」' || r[i] == '』' {
+				break
+			}
+		}
+		if openIdx < 1 {
+			break
+		}
+		inside := strings.TrimSpace(string(r[openIdx+1 : len(r)-1]))
+		rest := strings.TrimSpace(string(r[:openIdx]))
+		if rest == "" || !isTrailingAttributionTag(inside) {
+			break
+		}
+		s = rest
+	}
+	if s == "" {
+		return orig
+	}
+	return s
+}
+
 // stripScanGroupPrefix 去掉文件名/标题前缀里的扫图组署名。
 // 例如："誰在乎版 YongBing-000" → "YongBing-000"
 //
@@ -717,27 +857,40 @@ func stripScanGroupPrefix(s string) string {
 		return orig
 	}
 
-	// 形式 1：方括号包裹的前缀，如 "[誰在乎版] xxx" / "【誰在乎版】xxx"
-	for _, pair := range [][2]rune{{'[', ']'}, {'【', '】'}, {'「', '」'}, {'『', '』'}} {
-		if r := []rune(s); len(r) > 0 && r[0] == pair[0] {
-			runes := r
-			closeIdx := -1
-			for i := 1; i < len(runes); i++ {
-				if runes[i] == pair[1] {
-					closeIdx = i
-					break
-				}
-			}
-			if closeIdx > 1 {
-				inside := strings.TrimSpace(string(runes[1:closeIdx]))
-				if isScanGroupTag(inside) {
-					rest := strings.TrimSpace(string(runes[closeIdx+1:]))
-					if rest != "" {
-						return rest
-					}
-				}
+	// 形式 1：方括号包裹的前缀，如 "[誰在乎版] xxx" / "【誰在乎版】xxx" / "[50on! (愛上陸)] xxx"
+	// 支持连续多个署名标签（如 "[社团][汉化组]作品名"），只剥开头且剥后仍有正文。
+prefixLoop:
+	for {
+		runes := []rune(s)
+		var closeRune rune
+		switch {
+		case len(runes) > 0 && runes[0] == '[':
+			closeRune = ']'
+		case len(runes) > 0 && runes[0] == '【':
+			closeRune = '】'
+		case len(runes) > 0 && runes[0] == '「':
+			closeRune = '」'
+		case len(runes) > 0 && runes[0] == '『':
+			closeRune = '』'
+		default:
+			break prefixLoop
+		}
+		closeIdx := -1
+		for i := 1; i < len(runes); i++ {
+			if runes[i] == closeRune {
+				closeIdx = i
+				break
 			}
 		}
+		if closeIdx <= 1 {
+			break prefixLoop
+		}
+		inside := strings.TrimSpace(string(runes[1:closeIdx]))
+		rest := strings.TrimSpace(string(runes[closeIdx+1:]))
+		if rest == "" || (!isScanGroupTag(inside) && !isCreatorTag(inside)) {
+			break prefixLoop
+		}
+		s = rest
 	}
 
 	// 形式 2：以扫图组词开头 + 空白 + 其余内容，如 "誰在乎版 YongBing-000"
@@ -756,11 +909,22 @@ func stripScanGroupPrefix(s string) string {
 			break
 		}
 	}
-	return orig
+	if s == strings.TrimSpace(orig) {
+		return orig
+	}
+	return s
 }
 
 // StripScanGroupPrefix 是 stripScanGroupPrefix 的导出版本，供其他包复用。
 func StripScanGroupPrefix(s string) string { return stripScanGroupPrefix(s) }
+
+// StripAttributionBrackets 对任意标题统一运行署名/组别标签剥离（首尾）。
+// 入库阶段的文件名派生标题与内嵌元数据标题共用同一套命名规则。
+func StripAttributionBrackets(s string) string {
+	s = stripScanGroupPrefix(s)
+	s = stripTrailingCreatorTag(s)
+	return normalizeWhitespace(s)
+}
 
 // IsScanGroupTag 是 isScanGroupTag 的导出版本，供其他包复用。
 func IsScanGroupTag(s string) bool { return isScanGroupTag(s) }

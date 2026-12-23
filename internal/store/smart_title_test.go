@@ -41,11 +41,44 @@ func TestFilenameToSmartTitle(t *testing.T) {
 		// 期望：作品名取 "佣兵天下(潮華版)"，文件名前缀的"誰在乎版"被剥除
 		{"【已完结】佣兵天下(潮華版)[黃玉郎][誰在乎版]/誰在乎版 YongBing-000.cbz", "佣兵天下(潮華版) YongBing-000"},
 		{"[漢化組]火影忍者/[漢化組] NARUTO 01.zip", "火影忍者 NARUTO 01"},
+
+		// === 7. 社团/作者署名格式：入库阶段自动剥除，纯社团目录不拼回标题 ===
+		{"[50on! (愛上陸)]/[50on! (愛上陸)]夢見ル乙女.cbz", "夢見ル乙女"},
+		{"[50on! (愛上陸)]/[50on! (愛上陸)] 復讐催眠/復讐催眠～ #4.cbz", "復讐催眠～ #4"},
+		{"[夕鍋進行中 (田辺京)]/[夕鍋進行中 (田辺京)] 放課後.cbz", "放課後"},
+		{"[八尋ぽち]/[八尋ぽち] やさしいメスガキ.cbz", "やさしいメスガキ"},
+		{"作品名 [八尋ぽち].cbz", "作品名"},
+		{"[漢化組] 作品名 [八尋ぽち].cbz", "作品名"},
+		// 尾部语言/版本类方括号标签同样视为署名噪声剥除
+		{"[50on! (愛上陸)] 作品名 [中文].cbz", "作品名"},
+		// 保护：卷号/格式标签不当作社团署名
+		{"[第1卷] 海贼王.cbz", "[第1卷] 海贼王"},
 	}
 	for _, tc := range cases {
 		got := FilenameToSmartTitle(tc.relPath)
 		if got != tc.want {
 			t.Errorf("FilenameToSmartTitle(%q) = %q, want %q", tc.relPath, got, tc.want)
+		}
+	}
+}
+
+// TestStripAttributionBrackets 覆盖元数据标题与文件名共用的署名剥离规则。
+func TestStripAttributionBrackets(t *testing.T) {
+	cases := []struct {
+		in   string
+		want string
+	}{
+		{"[愛上陸] イジラレ～復讐催眠～#1~ [漢化整合版] [CN]", "イジラレ～復讐催眠～#1~"},
+		{"[50on! (愛上陸)] 濁音1 -呪術催眠- (呪術廻戦) [空気系☆漢化]", "濁音1 -呪術催眠- (呪術廻戦)"},
+		{"[50on! (愛上陸)]夢見ル乙女", "夢見ル乙女"},
+		{"灰原同学想被吃掉", "灰原同学想被吃掉"},
+		{"沙織お嬢様の【秘薬】", "沙織お嬢様の【秘薬】"}, // 作品名内短强调词不误删
+		{"作品名 [八尋ぽち]", "作品名"},
+		{"[誰在乎版]", "[誰在乎版]"}, // 剥后为空时保留原样，避免标题被清空
+	}
+	for _, tc := range cases {
+		if got := StripAttributionBrackets(tc.in); got != tc.want {
+			t.Errorf("StripAttributionBrackets(%q) = %q, want %q", tc.in, got, tc.want)
 		}
 	}
 }

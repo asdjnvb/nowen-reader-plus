@@ -1,12 +1,11 @@
 "use client";
 
 import { apiPath } from "@/lib/base-path";
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import { useTranslation, useLocale } from "@/lib/i18n";
 import { Search, Download, Check, Loader2, BookOpen, FileSearch, Filter } from "lucide-react";
 import { emitScrapeApplied } from "@/lib/sync-event";
-import { ADULT_COMIC_SOURCES } from "@/lib/metadata-sources";
-import { useSiteSettings } from "@/hooks/useSiteSettings";
+import { useMetadataProviders, metadataSourceIcon } from "@/hooks/useMetadataProviders";
 
 interface MetadataResult {
   title?: string;
@@ -26,25 +25,6 @@ function isNovelFile(filename?: string): boolean {
   const ext = filename.toLowerCase();
   return ext.endsWith(".txt") || ext.endsWith(".epub") || ext.endsWith(".mobi") || ext.endsWith(".azw3") || ext.endsWith(".html") || ext.endsWith(".htm");
 }
-
-// 漫画数据源
-const COMIC_SOURCES = [
-  { id: "anilist", name: "AniList", icon: "🅰" },
-  { id: "bangumi", name: "Bangumi", icon: "🅱" },
-  { id: "mangadex", name: "MangaDex", icon: "📖" },
-  { id: "mangaupdates", name: "MangaUpdates", icon: "📋" },
-  { id: "kitsu", name: "Kitsu", icon: "🦊" },
-] as const;
-
-// 小说数据源
-const NOVEL_SOURCES = [
-  { id: "googlebooks", name: "Google Books", icon: "📚" },
-  { id: "bangumi_novel", name: "Bangumi", icon: "🅱" },
-  { id: "anilist_novel", name: "AniList", icon: "🅰" },
-] as const;
-
-const DEFAULT_COMIC_SOURCES = COMIC_SOURCES.map((s) => s.id);
-const DEFAULT_NOVEL_SOURCES = NOVEL_SOURCES.map((s) => s.id);
 
 const SOURCE_COLORS: Record<string, string> = {
   anilist: "bg-blue-500/15 text-blue-600 dark:text-blue-400",
@@ -69,15 +49,19 @@ interface Props {
 export function MetadataSearch({ comicId, comicTitle, filename, comicType, onApplied }: Props) {
   const t = useTranslation();
   const { locale } = useLocale();
-  const { adultSourcesEnabled } = useSiteSettings();
+  const { providers, usableProviders, loading: providersLoading } = useMetadataProviders();
 
   // 优先使用数据库 type 字段判断，fallback 到文件后缀
   const isNovel = comicType ? comicType === "novel" : isNovelFile(filename);
-  const availableSources = isNovel ? NOVEL_SOURCES : (adultSourcesEnabled ? [...COMIC_SOURCES, ...ADULT_COMIC_SOURCES] : COMIC_SOURCES);
-  const defaultSources = isNovel ? DEFAULT_NOVEL_SOURCES : DEFAULT_COMIC_SOURCES;
+  const matchesType = (p: { contentType: string }) =>
+    p.contentType === (isNovel ? "novel" : "comic") || p.contentType === "both";
+  const availableProviders = providers.filter(matchesType);
+  const defaultSourceIds = usableProviders.filter(matchesType).map((p) => p.id);
 
   const getSourceName = (id: string) => {
-    return (t.metadata?.sources as Record<string, string>)?.[id] || id;
+    return (t.metadata?.sources as Record<string, string>)?.[id] ||
+      providers.find((p) => p.id === id)?.displayName ||
+      id;
   };
   const [query, setQuery] = useState(comicTitle);
   const [results, setResults] = useState<MetadataResult[]>([]);
@@ -86,9 +70,14 @@ export function MetadataSearch({ comicId, comicTitle, filename, comicType, onApp
   const [applying, setApplying] = useState<number | null>(null);
   const [applied, setApplied] = useState<number | null>(null);
   const [error, setError] = useState("");
-  const [enabledSources, setEnabledSources] = useState<string[]>(defaultSources as unknown as string[]);
+  const [enabledSources, setEnabledSources] = useState<string[]>([]);
   const [showSourceFilter, setShowSourceFilter] = useState(false);
   const [skipCover, setSkipCover] = useState(false); // P2-A: 不替换封面
+
+  const defaultSourceKey = defaultSourceIds.join(",");
+  useEffect(() => {
+    setEnabledSources(defaultSourceKey ? defaultSourceKey.split(",") : []);
+  }, [defaultSourceKey]);
 
   const toggleSource = (id: string) => {
     setEnabledSources((prev) =>
@@ -227,23 +216,33 @@ export function MetadataSearch({ comicId, comicTitle, filename, comicType, onApp
         </div>
       </div>
 
-      {/* Source filter panel */}
+      {/* Source filter panel：全部显示，站点关闭的源默认不勾选且不可选 */}
       {showSourceFilter && (
         <div className="flex flex-wrap gap-1.5 p-2 bg-card border border-border rounded-lg">
-          {availableSources.map((src) => (
+          {availableProviders.map((src) => (
             <button
               key={src.id}
+              disabled={!src.enabled}
+              title={src.enabled ? getSourceName(src.id) : `${getSourceName(src.id)}（已在「元数据与翻译」中关闭）`}
               onClick={() => toggleSource(src.id)}
               className={`px-2 py-1 rounded text-xs flex items-center gap-1 transition-colors ${
                 enabledSources.includes(src.id)
                   ? SOURCE_COLORS[src.id] || "bg-accent/20 text-accent"
                   : "bg-card-hover text-muted opacity-50"
-              }`}
+              } ${src.enabled ? "" : "cursor-not-allowed opacity-35"}`}
             >
-              <span>{src.icon}</span>
+              <span>{metadataSourceIcon(src.id, src.adult)}</span>
               <span>{getSourceName(src.id)}</span>
             </button>
           ))}
+          {!providersLoading && availableProviders.length === 0 && (
+            <span className="text-[11px] text-muted">正在读取数据源…</span>
+          )}
+          {!providersLoading && availableProviders.length > 0 && defaultSourceIds.length === 0 && (
+            <span className="text-[11px] text-muted">
+              当前无启用数据源，请在「设置 → 元数据与翻译」中开启对应刮削源
+            </span>
+          )}
         </div>
       )}
 
